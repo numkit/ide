@@ -1,7 +1,6 @@
 #pragma once
 
 #include <guikit/context.hpp>
-#include <guikit/core/main_window.hpp>
 #include <keel/array.h>
 #include <keel/core.h>
 #include <keel/function.h>
@@ -21,7 +20,7 @@ struct CachedDirNode {
     keel::Array<keel::Arc<CachedDirNode>> children{};
 };
 
-/// Current Folder file browser docked on the left with cached tree navigation and script creation.
+/// Current Folder file browser dock panel with cached directory tree, file actions, and New/Rename modals.
 class CurrentFolderPanel {
 public:
     using OpenFileCallback = keel::Function<void(keel::StringRef full_path)>;
@@ -33,7 +32,6 @@ public:
     void render(
         guikit::Context& ui,
         EngineSession& session,
-        guikit::MainWindow* window,
         OpenFileCallback on_open_file,
         RunScriptCallback on_run_script = {}
     );
@@ -43,9 +41,9 @@ public:
 private:
     void populateDirectory(CachedDirNode& dir_node) const;
     void syncToCwd(keel::StringRef cwd);
+    void syncToCwdIfNeeded(const EngineSession& session);
 
     keel::String m_rootPath{};
-    keel::String m_pathInput{};
     keel::String m_filter{};
     keel::u64 m_syncedCwdRev = 0u;
     bool m_needsReload = true;

@@ -1,17 +1,12 @@
-#include <numkit/ide/views/workspace_panel.hpp>
+#include <numkit/ide/views/panels/workspace_panel.hpp>
 
 #include <guikit/actions/button.hpp>
 #include <guikit/actions/menu_button.hpp>
-#include <guikit/actions/segmented.hpp>
 #include <guikit/display/heading.hpp>
-#include <guikit/display/tag.hpp>
-#include <guikit/display/text.hpp>
 #include <guikit/fields/input_field.hpp>
 #include <guikit/layout/column.hpp>
 #include <guikit/layout/row.hpp>
-#include <guikit/layout/scroll_area.hpp>
 #include <guikit/layout/spacer.hpp>
-#include <guikit/layout/wrap.hpp>
 #include <guikit/overlays/context_menu.hpp>
 #include <guikit/overlays/modal.hpp>
 #include <guikit/surfaces/card.hpp>
@@ -146,8 +141,8 @@ void WorkspacePanel::render(
         .width = guikit::SizeMode::Stretch,
         .height = guikit::SizeMode::Stretch
     })) {
-        // ── 1. Search & View Mode Controls ──────────────────────────────────
-        if (auto top_row = guikit::Row(ui, {.gap = 6.0f, .align = guikit::Alignment::Center})) {
+        // ── 1. Search & Toolbar Controls ────────────────────────────────────
+        {
             guikit::InputFieldOptions filter_opts;
             filter_opts.placeholder = "Filter variables...";
             filter_opts.prefix.icon = guikit::Icon::Search();
@@ -155,9 +150,6 @@ void WorkspacePanel::render(
             filter_opts.size = guikit::UiSize::Sm;
             filter_opts.width = guikit::SizeMode::Stretch;
             guikit::InputField(ui, m_filter, filter_opts);
-
-            const keel::StringRef modes[] = {"List", "Cards"};
-            guikit::Segmented(ui, m_viewMode, modes, {.size = guikit::UiSize::Sm});
         }
 
         if (auto act_row = guikit::Row(ui, {.gap = 6.0f, .align = guikit::Alignment::Center})) {
@@ -174,19 +166,17 @@ void WorkspacePanel::render(
                 sort_menu.Checkbox("Ascending", m_sortAsc, {.keepOpen = true});
             }
 
-            if (m_viewMode == 0) {
-                if (auto col_menu = guikit::MenuButton(ui, {
-                    .text = "Columns",
-                    .trailingIcon = guikit::Icon::ChevronDown(),
-                    .size = guikit::UiSize::Sm,
-                    .style = guikit::ButtonStyle::Outline
-                })) {
-                    const keel::StringRef col_names[kColCount] = {
-                        "Value", "Size", "Bytes", "Class", "Min", "Max", "Mean", "Median", "Mode", "Std"
-                    };
-                    for (keel::usize i = 0u; i < kColCount; ++i) {
-                        col_menu.Checkbox(col_names[i], m_showCols[i], {.keepOpen = true});
-                    }
+            if (auto col_menu = guikit::MenuButton(ui, {
+                .text = "Columns",
+                .trailingIcon = guikit::Icon::ChevronDown(),
+                .size = guikit::UiSize::Sm,
+                .style = guikit::ButtonStyle::Outline
+            })) {
+                const keel::StringRef col_names[kColCount] = {
+                    "Value", "Size", "Bytes", "Class", "Min", "Max", "Mean", "Median", "Mode", "Std"
+                };
+                for (keel::usize i = 0u; i < kColCount; ++i) {
+                    col_menu.Checkbox(col_names[i], m_showCols[i], {.keepOpen = true});
                 }
             }
 
@@ -240,8 +230,8 @@ void WorkspacePanel::render(
             }
         };
 
-        if (m_viewMode == 0) {
-            // ── List Table View ─────────────────────────────────────────────
+        // ── 2. Workspace Table View ─────────────────────────────────────────
+        {
             keel::Array<guikit::TableColumn> cols;
             keel::Array<WsColId> active_col_ids;
             cols.push_back({.title = "Name", .width = 112.0f, .minWidth = 70.0f});
@@ -297,75 +287,6 @@ void WorkspacePanel::render(
                     }
                     if (auto menu = guikit::ContextMenuOnRightClick(ui, row.GetResponse())) {
                         emitVarContextMenu(menu, entry);
-                    }
-                }
-            }
-        } else {
-            // ── Cards Grid View ─────────────────────────────────────────────
-            if (auto scroll = guikit::ScrollArea(ui, {
-                .gap = 6.0f,
-                .width = guikit::SizeMode::Stretch,
-                .height = guikit::SizeMode::Stretch
-            })) {
-                if (visible_idx.empty()) {
-                    guikit::Text(
-                        ui,
-                        session.isConnected() ? "(workspace empty)" : "(engine disconnected)",
-                        {.role = guikit::TextRole::BodySmall, .variant = guikit::UiVariant::Muted}
-                    );
-                } else if (auto wrap = guikit::Wrap(ui, {
-                    .gap = 8.0f,
-                    .runGap = 8.0f,
-                    .align = guikit::Alignment::Stretch,
-                    .width = guikit::SizeMode::Stretch,
-                    .height = guikit::SizeMode::Fit
-                })) {
-                    for (keel::usize vi = 0u; vi < visible_idx.size(); ++vi) {
-                        const WorkspaceVarEntry& entry = all_vars[visible_idx[vi]];
-                        auto id_scope = ui.IdScope(entry.name.as_ref());
-                        if (auto card = guikit::Card(ui, {
-                            .gap = 4.0f,
-                            .padding = guikit::Padding::All(10.0f),
-                            .width = 210.0f,
-                            .height = guikit::SizeMode::Fit,
-                            .surface = guikit::SurfaceRole::Raised
-                        })) {
-                            if (auto hdr = guikit::Row(ui, {.gap = 6.0f, .align = guikit::Alignment::Center})) {
-                                guikit::Text(ui, entry.name.as_ref(), {.role = guikit::TextRole::LabelLarge});
-                                guikit::Spacer(ui);
-                                guikit::Tag(ui, entry.class_name.as_ref(), {.size = guikit::UiSize::Xs, .variant = guikit::UiVariant::Info});
-                            }
-                            guikit::Text(
-                                ui,
-                                ui.Format("{}  ({})", formatDims(entry.dims, arena), formatBytes(entry.bytes, arena)),
-                                {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Secondary}
-                            );
-                            if (!entry.preview.empty()) {
-                                guikit::Text(ui, entry.preview.as_ref(), {.role = guikit::TextRole::CodeSmall});
-                            }
-                            if (entry.stats.has_basic) {
-                                guikit::Text(
-                                    ui,
-                                    ui.Format("[{} .. {}]",
-                                              formatStat(entry.stats.min_val, true, arena),
-                                              formatStat(entry.stats.max_val, true, arena)),
-                                    {.role = guikit::TextRole::BodySmall, .variant = guikit::UiVariant::Muted}
-                                );
-                            }
-                            if (auto foot = guikit::Row(ui, {.gap = 4.0f, .justify = guikit::Justify::End})) {
-                                if (guikit::Button(ui, {
-                                    .text = "Inspect",
-                                    .size = guikit::UiSize::Xs,
-                                    .style = guikit::ButtonStyle::Soft,
-                                    .variant = guikit::UiVariant::Primary
-                                })) {
-                                    pending_inspect = entry.name.clone();
-                                }
-                            }
-                            if (auto menu = guikit::ContextMenuOnRightClick(ui)) {
-                                emitVarContextMenu(menu, entry);
-                            }
-                        }
                     }
                 }
             }

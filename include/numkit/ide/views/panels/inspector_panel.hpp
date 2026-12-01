@@ -7,8 +7,8 @@
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
 #include <numkit/ide/ide_protocol.hpp>
-#include <numkit/ide/views/matrix_grid.hpp>
-#include <numkit/ide/views/struct_inspector.hpp>
+#include <numkit/ide/views/widgets/matrix_grid_view.hpp>
+#include <numkit/ide/views/widgets/struct_inspector_view.hpp>
 
 namespace numkit::ide {
 
@@ -25,6 +25,7 @@ struct InspectorDocument {
     InspectorDocument& operator=(const InspectorDocument&) = delete;
 
     keel::Arc<bool> alive{keel::make_arc<bool>(true)};
+    keel::String dock_id{};
     keel::String root_name{};
     keel::Array<InspectStep> path{};
 
@@ -34,8 +35,13 @@ struct InspectorDocument {
     keel::u64 synced_generation = 0u;
     keel::String error_msg{};
 
-    MatrixGridState matrix_state{};
-    StructInspectorState struct_state{};
+    MatrixGridView matrix_view{};
+    StructInspectorView struct_view{};
+
+    void resetViewsForTarget() noexcept {
+        matrix_view.resetForTarget();
+        struct_view.resetForTarget();
+    }
 
     void invalidateInspect() noexcept {
         inspect_pending = false;
@@ -52,11 +58,17 @@ public:
     /// Closes an inspector tab if the variable was deleted.
     void closeVariable(keel::StringRef root_name) noexcept;
 
-    /// Renders tabs, Breadcrumb trail, and active MatrixGrid / StructInspector.
-    void render(guikit::Context& ui, EngineSession& session);
+    /// Closes the inspector tab at `idx`.
+    void closeDocument(keel::usize idx) noexcept;
 
+    /// Renders a single variable document (Breadcrumb + MatrixGridView/StructInspectorView) inside its DockArea tab.
+    void renderDocument(guikit::Context& ui, InspectorDocument& doc, EngineSession& session);
+
+    [[nodiscard]] keel::ArrayRef<keel::Arc<InspectorDocument>> documents() const noexcept { return m_docs; }
     [[nodiscard]] keel::usize documentCount() const noexcept { return m_docs.size(); }
     [[nodiscard]] keel::i32 activeIndex() const noexcept { return m_activeTab; }
+    void setActiveIndex(keel::i32 idx) noexcept;
+    [[nodiscard]] bool consumeActivationRequest() noexcept;
     [[nodiscard]] const InspectorDocument* activeDocument() const noexcept {
         if (m_activeTab >= 0 && keel::as<keel::usize>(m_activeTab) < m_docs.size()) {
             return m_docs[keel::as<keel::usize>(m_activeTab)].get();
@@ -75,6 +87,8 @@ private:
 
     keel::Array<keel::Arc<InspectorDocument>> m_docs{};
     keel::i32 m_activeTab = 0;
+    keel::u64 m_nextDockId = 1u;
+    bool m_activationPending = false;
 };
 
 } // namespace numkit::ide

@@ -1,4 +1,4 @@
-#include <numkit/ide/views/matrix_grid.hpp>
+#include <numkit/ide/views/widgets/matrix_grid_view.hpp>
 
 #include <guikit/actions/button.hpp>
 #include <guikit/actions/menu_button.hpp>
@@ -19,6 +19,8 @@
 namespace numkit::ide {
 
 namespace {
+
+using MatrixGridState = MatrixGridView::State;
 
 inline constexpr keel::f32 kRowHeight = 24.0f;
 inline constexpr keel::f32 kColHeaderHeight = 26.0f;
@@ -402,15 +404,39 @@ void submitCellMutation(
 
 } // namespace
 
-void renderMatrixGrid(
+MatrixGridView::~MatrixGridView() noexcept {
+    if (m_state.alive) {
+        *m_state.alive = false;
+    }
+}
+
+void MatrixGridView::resetForTarget() noexcept {
+    m_state.cache.invalidateAll();
+    m_state.scroll_row = 0.0;
+    m_state.scroll_col = 0.0;
+    m_state.current_page = 0u;
+    m_state.stats_fetched_page = kInvalidPage;
+    m_state.stats_pending_page = kInvalidPage;
+    m_state.synced_generation = 0u;
+    m_state.has_selection = false;
+    m_state.dragging_selection = false;
+    m_state.edit_seeded_valid = false;
+    m_state.formula_buf.clear();
+    m_state.mutation_error.clear();
+    m_state.col_widths.clear();
+    m_state.vscroll = {};
+    m_state.hscroll = {};
+}
+
+void MatrixGridView::render(
     guikit::Context& ui,
     EngineSession& session,
-    MatrixGridState& st,
     keel::StringRef root_name,
     keel::ArrayRef<InspectStep> path,
     const WorkspaceVarEntry& meta,
-    MatrixDrillCallback on_drill
+    DrillCallback on_drill
 ) {
+    State& st = m_state;
     keel::u64 total_rows = 0u;
     keel::u64 total_cols = 0u;
     keel::u64 total_pages = 1u;

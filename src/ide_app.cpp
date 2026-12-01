@@ -1,11 +1,7 @@
 #include <numkit/ide/ide_app.hpp>
 
-#include <guikit/display/text.hpp>
 #include <guikit/layout/column.hpp>
-#include <guikit/surfaces/menu_bar.hpp>
-#include <guikit/surfaces/status_bar.hpp>
-#include <keel/format.h>
-#include <numkit/ide/value_formatter.hpp>
+#include <keel/optional.h>
 
 namespace numkit::ide {
 
@@ -21,16 +17,54 @@ void IdeApp::resetLayout() {
     m_layout.Clear();
     m_showFiles = true;
     m_showWorkspace = true;
-    m_showEditor = true;
-    m_showInspector = true;
     m_showCommand = true;
 
-    (void)m_layout.DockPanel("editor", guikit::DockSide::Center, {}, 0.5f);
-    (void)m_layout.DockPanel("command", guikit::DockSide::Bottom, "editor", 0.30f);
-    (void)m_layout.DockPanel("inspector", guikit::DockSide::Right, "editor", 0.48f);
-    (void)m_layout.DockPanelToRoot("files", guikit::DockSide::Left, 0.22f);
-    (void)m_layout.DockPanel("workspace", guikit::DockSide::Bottom, "files", 0.50f);
-    (void)m_layout.SetActivePanel("editor");
+    const auto docs = m_editor.documents();
+    const auto vars = m_inspector.documents();
+
+    if (!docs.empty()) {
+        const keel::StringRef primary_doc = docs[0u]->dock_id.as_ref();
+        (void)m_layout.DockPanel(primary_doc, guikit::DockSide::Center, {}, 0.5f);
+        (void)m_layout.DockPanel("command", guikit::DockSide::Bottom, primary_doc, 0.30f);
+        for (keel::usize i = 1u; i < docs.size(); ++i) {
+            (void)m_layout.DockPanel(docs[i]->dock_id.as_ref(), guikit::DockSide::Center, primary_doc);
+        }
+        for (keel::usize i = 0u; i < vars.size(); ++i) {
+            if (i == 0u) {
+                (void)m_layout.DockPanel(vars[0u]->dock_id.as_ref(), guikit::DockSide::Right, primary_doc, 0.48f);
+            } else {
+                (void)m_layout.DockPanel(vars[i]->dock_id.as_ref(), guikit::DockSide::Center, vars[0u]->dock_id.as_ref());
+            }
+        }
+        (void)m_layout.DockPanelToRoot("files", guikit::DockSide::Left, 0.22f);
+        (void)m_layout.DockPanel("workspace", guikit::DockSide::Bottom, "files", 0.50f);
+        if (const ScriptDocument* active = m_editor.activeDocument()) {
+            (void)m_layout.SetActivePanel(active->dock_id.as_ref());
+        }
+    } else {
+        (void)m_layout.DockPanel("command", guikit::DockSide::Center, {}, 0.5f);
+        for (keel::usize i = 0u; i < vars.size(); ++i) {
+            if (i == 0u) {
+                (void)m_layout.DockPanel(vars[0u]->dock_id.as_ref(), guikit::DockSide::Top, "command", 0.70f);
+            } else {
+                (void)m_layout.DockPanel(vars[i]->dock_id.as_ref(), guikit::DockSide::Center, vars[0u]->dock_id.as_ref());
+            }
+        }
+        (void)m_layout.DockPanelToRoot("files", guikit::DockSide::Left, 0.22f);
+        (void)m_layout.DockPanel("workspace", guikit::DockSide::Bottom, "files", 0.50f);
+    }
+
+    (void)m_editor.consumeActivationRequest();
+    (void)m_inspector.consumeActivationRequest();
+
+    m_trackedDocIds.clear();
+    for (keel::usize i = 0u; i < docs.size(); ++i) {
+        m_trackedDocIds.push_back(docs[i]->dock_id.clone());
+    }
+    m_trackedVarIds.clear();
+    for (keel::usize i = 0u; i < vars.size(); ++i) {
+        m_trackedVarIds.push_back(vars[i]->dock_id.clone());
+    }
 }
 
 bool IdeApp::startEngine(keel::StringRef explicit_exe, EngineSession::WakeFn ui_wake) {
@@ -51,12 +85,115 @@ bool IdeApp::startEngine(keel::StringRef explicit_exe, EngineSession::WakeFn ui_
     return res.is_ok();
 }
 
+void IdeApp::syncDocumentTabsToLayout() {
+    const auto docs = m_editor.documents();
+    const auto vars = m_inspector.documents();
+
+    // 1. Prune removed script documents from DockLayout
+    for (keel::usize i = 0u; i < m_trackedDocIds.size(); ++i) {
+        bool still_exists = false;
+        for (keel::usize j = 0u; j < docs.size(); ++j) {
+            if (docs[j]->dock_id == m_trackedDocIds[i]) {
+                still_exists = true;
+                break;
+            }
+        }
+        if (!still_exists) {
+            (void)m_layout.RemovePanel(m_trackedDocIds[i].as_ref());
+        }
+    }
+
+    // 2. Prune removed inspector variable documents from DockLayout
+    for (keel::usize i = 0u; i < m_trackedVarIds.size(); ++i) {
+        bool still_exists = false;
+        for (keel::usize j = 0u; j < vars.size(); ++j) {
+            if (vars[j]->dock_id == m_trackedVarIds[i]) {
+                still_exists = true;
+                break;
+            }
+        }
+        if (!still_exists) {
+            (void)m_layout.RemovePanel(m_trackedVarIds[i].as_ref());
+        }
+    }
+
+    // 3. Dock newly created/opened script documents as flat native DockArea tabs
+    keel::StringRef doc_anchor{};
+    for (keel::usize i = 0u; i < docs.size(); ++i) {
+        if (m_layout.HasDockedPanel(docs[i]->dock_id.as_ref())) {
+            doc_anchor = docs[i]->dock_id.as_ref();
+            break;
+        }
+    }
+    keel::StringRef var_anchor{};
+    for (keel::usize i = 0u; i < vars.size(); ++i) {
+        if (m_layout.HasDockedPanel(vars[i]->dock_id.as_ref())) {
+            var_anchor = vars[i]->dock_id.as_ref();
+            break;
+        }
+    }
+
+    for (keel::usize i = 0u; i < docs.size(); ++i) {
+        const keel::StringRef id = docs[i]->dock_id.as_ref();
+        if (!m_layout.HasPanel(id)) {
+            if (!doc_anchor.empty()) {
+                (void)m_layout.DockPanel(id, guikit::DockSide::Center, doc_anchor);
+            } else if (!var_anchor.empty()) {
+                (void)m_layout.DockPanel(id, guikit::DockSide::Left, var_anchor, 0.52f);
+            } else if (m_layout.HasDockedPanel("command")) {
+                (void)m_layout.DockPanel(id, guikit::DockSide::Top, "command", 0.70f);
+            } else {
+                (void)m_layout.DockPanel(id, guikit::DockSide::Center);
+            }
+            doc_anchor = id;
+        }
+    }
+    if (m_editor.consumeActivationRequest()) {
+        if (const ScriptDocument* active = m_editor.activeDocument()) {
+            (void)m_layout.SetActivePanel(active->dock_id.as_ref());
+        }
+    }
+
+    // 4. Dock newly opened variable inspector tabs as flat native DockArea tabs
+    for (keel::usize i = 0u; i < vars.size(); ++i) {
+        const keel::StringRef id = vars[i]->dock_id.as_ref();
+        if (!m_layout.HasPanel(id)) {
+            if (!var_anchor.empty()) {
+                (void)m_layout.DockPanel(id, guikit::DockSide::Center, var_anchor);
+            } else if (!doc_anchor.empty()) {
+                (void)m_layout.DockPanel(id, guikit::DockSide::Right, doc_anchor, 0.48f);
+            } else if (m_layout.HasDockedPanel("command")) {
+                (void)m_layout.DockPanel(id, guikit::DockSide::Top, "command", 0.70f);
+            } else {
+                (void)m_layout.DockPanel(id, guikit::DockSide::Center);
+            }
+            var_anchor = id;
+        }
+    }
+    if (m_inspector.consumeActivationRequest()) {
+        if (const InspectorDocument* active = m_inspector.activeDocument()) {
+            (void)m_layout.SetActivePanel(active->dock_id.as_ref());
+        }
+    }
+
+    // 5. Snapshot current document IDs
+    m_trackedDocIds.clear();
+    for (keel::usize i = 0u; i < docs.size(); ++i) {
+        m_trackedDocIds.push_back(docs[i]->dock_id.clone());
+    }
+    m_trackedVarIds.clear();
+    for (keel::usize i = 0u; i < vars.size(); ++i) {
+        m_trackedVarIds.push_back(vars[i]->dock_id.clone());
+    }
+}
+
 void IdeApp::render(
     guikit::Context& ui,
     guikit::MainWindow* window,
     keel::StringRef backend_summary
 ) {
     m_session.poll();
+    syncDocumentTabsToLayout();
 
     if (auto root = guikit::Column(ui, {
         .gap = 0.0f,
@@ -64,132 +201,80 @@ void IdeApp::render(
         .width = guikit::SizeMode::Stretch,
         .height = guikit::SizeMode::Stretch
     })) {
-        // ── 1. Menu Bar ─────────────────────────────────────────────────────
-        if (auto mb = guikit::MenuBar(ui, {.style = guikit::MenuBarStyle::Header})) {
-            if (auto file = mb.Menu("File")) {
-                if (file.Item("New Script", {.shortcut = "Ctrl+N", .icon = guikit::Icon::Plus()})) {
+        const ScriptDocument* active_doc = m_editor.activeDocument();
+
+        // ── 1. Window Title Bar (CSD) ───────────────────────────────────────
+        m_titleBar.render(ui, window, TitleBarParams{
+            .window_title = "NumKit IDE",
+            .active_document_title = (active_doc != nullptr) ? active_doc->title.as_ref() : keel::StringRef{},
+            .active_document_dirty = (active_doc != nullptr) && active_doc->isDirty()
+        });
+
+        // ── 2. Unified Top IDE Toolbar ──────────────────────────────────────
+        const bool has_active_doc = (active_doc != nullptr);
+        const bool can_save_doc = has_active_doc && (active_doc->isDirty() || active_doc->file_path.empty());
+        m_toolbar.render(
+            ui,
+            m_session,
+            window,
+            has_active_doc,
+            can_save_doc,
+            m_editor.stopOnErrorRef(),
+            IdeViewToggles{
+                .show_files = &m_showFiles,
+                .show_workspace = &m_showWorkspace,
+                .show_command = &m_showCommand,
+                .dark_theme = &m_darkTheme
+            },
+            IdeToolbarCallbacks{
+                .on_new_script = [this]() {
                     m_editor.newUntitled();
-                    m_showEditor = true;
-                    (void)m_layout.ReopenPanel("editor");
-                    (void)m_layout.SetActivePanel("editor");
-                }
-                if (window != nullptr) {
-                    if (file.Item("Open Script...", {.shortcut = "Ctrl+O", .icon = guikit::Icon::Folder()})) {
-                        const guikit::FileDialogFilter filters[2] = {
-                            {.name = "NumKit / MATLAB Scripts", .pattern = "*.m;*.nk"},
-                            {.name = "All Files", .pattern = "*.*"}
-                        };
-                        guikit::FileDialogOptions fopts;
-                        fopts.kind = guikit::FileDialogKind::OpenFile;
-                        fopts.title = "Open Script";
-                        fopts.defaultPath = m_session.cwd();
-                        fopts.filters = keel::ArrayRef<guikit::FileDialogFilter>(filters, 2u);
-                        const guikit::FileDialogResult sel = window->ShowFileDialog(fopts);
-                        if (sel.accepted && !sel.paths.empty()) {
-                            if (m_editor.openFile(sel.paths[0u].as_ref())) {
-                                m_showEditor = true;
-                                (void)m_layout.ReopenPanel("editor");
-                                (void)m_layout.SetActivePanel("editor");
-                            }
-                        }
-                    }
-                }
-                if (file.Item("Save Script", {.shortcut = "Ctrl+S", .disabled = m_editor.activeDocument() == nullptr})) {
+                },
+                .on_open_script = [this](keel::StringRef path) {
+                    (void)m_editor.openFile(path);
+                },
+                .on_save_script = [this, window]() {
                     (void)m_editor.saveActiveDocument(window, [this]() {
                         m_folder.refresh();
                     });
-                }
-                if (window != nullptr) {
-                    file.Separator();
-                    if (file.Item("Select numkit Executable...", {.icon = guikit::Icon::Folder()})) {
-                        guikit::FileDialogOptions fopts;
-                        fopts.kind = guikit::FileDialogKind::OpenFile;
-                        fopts.title = "Select numkit executable";
-                        const guikit::FileDialogResult sel = window->ShowFileDialog(fopts);
-                        if (sel.accepted && !sel.paths.empty()) {
-                            (void)startEngine(sel.paths[0u].as_ref());
-                        }
-                    }
-                }
-                file.Separator();
-                if (file.Item("Exit", {.shortcut = "Alt+F4", .variant = guikit::UiVariant::Danger})) {
+                },
+                .on_select_engine_exe = [this](keel::StringRef exe_path) {
+                    (void)startEngine(exe_path);
+                },
+                .on_restart_engine = [this]() {
+                    (void)startEngine();
+                },
+                .on_exit = [this, window]() {
                     m_session.stop();
                     if (window != nullptr) {
                         window->Close();
                     }
-                }
-            }
-
-            if (auto eng = mb.Menu("Engine")) {
-                const bool connected = m_session.isConnected();
-                const bool paused = m_session.isDebugPaused();
-                const bool busy = m_session.isBusy();
-
-                if (eng.Item("Run Active Script", {
-                    .shortcut = "F5",
-                    .icon = guikit::Icon::Play(),
-                    .disabled = !connected || busy || paused || m_editor.activeDocument() == nullptr
-                })) {
-                    m_editor.runActiveScript(m_session, false);
-                }
-                if (eng.Item("Continue Debugging", {
-                    .shortcut = "F8",
-                    .icon = guikit::Icon::Play(),
-                    .disabled = !paused
-                })) {
-                    m_session.debugStep({.action = WireDebugAction::Continue});
-                }
-                if (eng.Item("Step Over", {.shortcut = "F10", .disabled = !paused})) {
-                    m_session.debugStep({.action = WireDebugAction::StepOver});
-                }
-                if (eng.Item("Step Into", {.shortcut = "F11", .disabled = !paused})) {
-                    m_session.debugStep({.action = WireDebugAction::StepInto});
-                }
-                if (eng.Item("Step Out", {.shortcut = "Shift+F11", .disabled = !paused})) {
-                    m_session.debugStep({.action = WireDebugAction::StepOut});
-                }
-                if (eng.Item("Interrupt / Stop", {
-                    .shortcut = "Ctrl+C",
-                    .icon = guikit::Icon::Stop(),
-                    .disabled = !paused && !busy
-                })) {
-                    if (paused) {
-                        m_session.debugStep({.action = WireDebugAction::Stop});
-                    } else {
-                        m_session.cancelEval();
-                    }
-                }
-                eng.Separator();
-                if (eng.Item("Refresh Workspace", {.icon = guikit::Icon::Refresh(), .disabled = !connected})) {
-                    (void)m_session.refreshWorkspace();
-                }
-                if (eng.Item("Clear Workspace", {.icon = guikit::Icon::Trash(), .variant = guikit::UiVariant::Danger, .disabled = !connected || paused})) {
-                    (void)m_session.resetWorkspace();
-                }
-                eng.Separator();
-                if (eng.Item("Restart Engine Process", {.icon = guikit::Icon::Play()})) {
-                    (void)startEngine();
-                }
-            }
-
-            if (auto view = mb.Menu("View")) {
-                view.Checkbox("Current Folder", m_showFiles, {.keepOpen = true});
-                view.Checkbox("Workspace", m_showWorkspace, {.keepOpen = true});
-                view.Checkbox("Script Editor", m_showEditor, {.keepOpen = true});
-                view.Checkbox("Variable Inspector", m_showInspector, {.keepOpen = true});
-                view.Checkbox("Command Window", m_showCommand, {.keepOpen = true});
-                view.Separator();
-                if (view.Item("Reset Layout")) {
+                },
+                .on_reset_layout = [this]() {
                     resetLayout();
-                }
-                view.Separator();
-                if (view.Checkbox("Dark Theme", m_darkTheme, {.keepOpen = true})) {
-                    ui.SetThemeMode(m_darkTheme ? guikit::ThemeMode::Dark : guikit::ThemeMode::Light);
+                },
+                .on_run_script = [this](bool force_debug_step) {
+                    m_editor.runActiveScript(m_session, force_debug_step);
+                },
+                .on_run_section = [this]() {
+                    m_editor.runActiveSection(m_session);
+                },
+                .on_debug_action = [this](WireDebugAction action) {
+                    m_editor.dispatchDebugAction(m_session, action);
+                },
+                .on_open_virtual_folder_picker = [this](keel::StringRef cur_dir) {
+                    m_folderPicker.open(cur_dir);
+                },
+                .on_cwd_changed = [this](keel::StringRef) {
+                    m_folder.refresh();
                 }
             }
-        }
+        );
 
-        // ── 2. Central Docking Workspace ────────────────────────────────────
+        // ── 3. Central Docking Workspace (flat native tabs, zero nested TabBars) ─
+        keel::Optional<keel::usize> pending_close_doc;
+        keel::Optional<keel::usize> pending_close_var;
+
         if (auto dock = guikit::DockArea(ui, m_layout, {
             .sashSize = 5.0f,
             .minPaneSize = 140.0f,
@@ -197,6 +282,9 @@ void IdeApp::render(
             .width = guikit::SizeMode::Stretch,
             .height = guikit::SizeMode::Stretch
         })) {
+            const keel::StringRef active_dock_id = dock.ActivePanelId();
+            const keel::StringRef closed_dock_id = dock.ClosedPanelId();
+
             if (auto p_files = dock.Panel("files", m_showFiles, {
                 .title = "Current Folder",
                 .closable = true
@@ -204,19 +292,11 @@ void IdeApp::render(
                 m_folder.render(
                     ui,
                     m_session,
-                    window,
                     [this](keel::StringRef file_path) {
-                        if (m_editor.openFile(file_path)) {
-                            m_showEditor = true;
-                            (void)m_layout.ReopenPanel("editor");
-                            (void)m_layout.SetActivePanel("editor");
-                        }
+                        (void)m_editor.openFile(file_path);
                     },
                     [this](keel::StringRef script_path) {
                         if (m_editor.openFile(script_path)) {
-                            m_showEditor = true;
-                            (void)m_layout.ReopenPanel("editor");
-                            (void)m_layout.SetActivePanel("editor");
                             m_editor.runActiveScript(m_session, false);
                         }
                     }
@@ -231,10 +311,7 @@ void IdeApp::render(
                     ui,
                     m_session,
                     [this](keel::StringRef var_name) {
-                        m_showInspector = true;
                         m_inspector.openVariable(var_name);
-                        (void)m_layout.ReopenPanel("inspector");
-                        (void)m_layout.SetActivePanel("inspector");
                     },
                     [this](keel::StringRef deleted_name) {
                         m_inspector.closeVariable(deleted_name);
@@ -242,71 +319,84 @@ void IdeApp::render(
                 );
             }
 
-            if (auto p_ed = dock.Panel("editor", m_showEditor, {
-                .title = "Editor",
-                .closable = true
-            })) {
-                m_editor.render(ui, m_session, window, [this]() {
-                    m_folder.refresh();
+            // First-class script document tabs directly in DockArea
+            const auto docs = m_editor.documents();
+            for (keel::usize i = 0u; i < docs.size(); ++i) {
+                ScriptDocument& doc = *docs[i];
+                const keel::StringRef doc_id = doc.dock_id.as_ref();
+                const keel::StringRef tab_title = doc.isDirty()
+                    ? ui.Format("{} *", doc.title)
+                    : doc.title.as_ref();
+
+                if (active_dock_id == doc_id) {
+                    m_editor.setActiveIndex(keel::as<keel::i32>(i));
+                }
+
+                auto p_doc = dock.Panel(doc_id, {
+                    .title = tab_title,
+                    .closable = true
                 });
+                if (p_doc.Closed() || closed_dock_id == doc_id) {
+                    pending_close_doc = i;
+                } else if (p_doc) {
+                    m_editor.renderDocument(ui, doc, m_session, window, [this]() {
+                        m_folder.refresh();
+                    });
+                }
             }
 
-            if (auto p_insp = dock.Panel("inspector", m_showInspector, {
-                .title = "Variable Inspector",
-                .closable = true
-            })) {
-                m_inspector.render(ui, m_session);
+            // First-class variable inspector tabs directly in DockArea
+            const auto vars = m_inspector.documents();
+            for (keel::usize i = 0u; i < vars.size(); ++i) {
+                InspectorDocument& var_doc = *vars[i];
+                const keel::StringRef var_id = var_doc.dock_id.as_ref();
+
+                if (active_dock_id == var_id) {
+                    m_inspector.setActiveIndex(keel::as<keel::i32>(i));
+                }
+
+                auto p_var = dock.Panel(var_id, {
+                    .title = var_doc.root_name.as_ref(),
+                    .closable = true
+                });
+                if (p_var.Closed() || closed_dock_id == var_id) {
+                    pending_close_var = i;
+                } else if (p_var) {
+                    m_inspector.renderDocument(ui, var_doc, m_session);
+                }
             }
 
             if (auto p_cmd = dock.Panel("command", m_showCommand, {
                 .title = "Command Window",
                 .closable = true
             })) {
-                m_command.render(ui, m_session, [this]() {
-                    (void)startEngine();
-                });
+                m_command.render(ui, m_session);
             }
         }
 
-        // ── 3. Bottom Status Bar ────────────────────────────────────────────
-        if (auto sb = guikit::StatusBar(ui, {.size = guikit::UiSize::Sm})) {
-            const bool paused = m_session.isDebugPaused();
-            const guikit::Color led = !m_session.isConnected()
-                ? ui.GetTheme().GetVariant(guikit::UiVariant::Danger).text
-                : ((paused || m_session.isBusy())
-                    ? ui.GetTheme().GetVariant(guikit::UiVariant::Warning).text
-                    : ui.GetTheme().GetVariant(guikit::UiVariant::Success).text);
-
-            const keel::StringRef conn_text = !m_session.isConnected()
-                ? (!m_session.lastError().empty() ? m_session.lastError() : keel::StringRef("Disconnected"))
-                : (paused
-                    ? keel::StringRef("Paused (Debug)")
-                    : (m_session.isBusy() ? keel::StringRef("Engine Busy") : keel::StringRef("Engine Connected (IPC)")));
-            sb.Segment({.text = conn_text, .dotColor = led});
-            sb.Separator();
-
-            keel::u64 total_bytes = 0u;
-            const auto ws = m_session.workspace();
-            for (keel::usize i = 0u; i < ws.size(); ++i) {
-                total_bytes += ws[i].bytes;
+        if (pending_close_doc.has_value()) {
+            const auto docs = m_editor.documents();
+            if (*pending_close_doc < docs.size()) {
+                (void)m_layout.RemovePanel(docs[*pending_close_doc]->dock_id.as_ref());
+                m_editor.closeDocument(*pending_close_doc);
             }
-            sb.Segment({
-                .text = ui.Format("{} vars ({})", ws.size(), formatBytes(total_bytes, ui.GetArena()))
-            });
-
-            if (!m_session.cwd().empty()) {
-                sb.Separator();
-                sb.Segment({.text = m_session.cwd(), .priority = -1});
-            }
-
-            sb.Spacer();
-
-            if (window != nullptr) {
-                sb.Segment({.text = window->GetMetrics().GetStatusString(), .priority = -1});
-                sb.Separator();
-            }
-            sb.Segment({.text = backend_summary, .priority = -2});
         }
+        if (pending_close_var.has_value()) {
+            const auto vars = m_inspector.documents();
+            if (*pending_close_var < vars.size()) {
+                (void)m_layout.RemovePanel(vars[*pending_close_var]->dock_id.as_ref());
+                m_inspector.closeDocument(*pending_close_var);
+            }
+        }
+
+        // ── 4. Bottom Status Bar ────────────────────────────────────────────
+        m_statusBar.render(ui, m_session, window, backend_summary);
+
+        // ── 5. Virtual-FS Folder Picker Modal (Web / desktop fallback) ──────
+        m_folderPicker.render(ui, [this](keel::StringRef selected_dir) {
+            (void)m_session.setCwd(selected_dir);
+            m_folder.refresh();
+        });
     }
 }
 

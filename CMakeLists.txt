@@ -107,13 +107,21 @@ set(NUMKIT_IDE_CORE_SOURCES
     src/value_formatter.cpp
     src/tile_cache.cpp
     src/engine_session.cpp
-    src/views/matrix_grid.cpp
-    src/views/struct_inspector.cpp
-    src/views/inspector_panel.cpp
-    src/views/workspace_panel.cpp
-    src/views/command_panel.cpp
-    src/views/current_folder_panel.cpp
-    src/views/script_editor_panel.cpp
+    src/views/chrome/title_bar.cpp
+    src/views/chrome/ide_toolbar.cpp
+    src/views/chrome/ide_status_bar.cpp
+    src/views/widgets/folder_picker_dialog.cpp
+    src/views/widgets/working_dir_bar.cpp
+    src/views/widgets/run_controls_bar.cpp
+    src/views/widgets/command_console_view.cpp
+    src/views/widgets/debug_drawer.cpp
+    src/views/widgets/matrix_grid_view.cpp
+    src/views/widgets/struct_inspector_view.cpp
+    src/views/panels/current_folder_panel.cpp
+    src/views/panels/workspace_panel.cpp
+    src/views/panels/script_editor_panel.cpp
+    src/views/panels/inspector_panel.cpp
+    src/views/panels/command_panel.cpp
     src/ide_app.cpp
 )
 

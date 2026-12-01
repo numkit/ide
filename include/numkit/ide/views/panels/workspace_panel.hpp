@@ -12,7 +12,7 @@
 
 namespace numkit::ide {
 
-/// Workspace browser panel with List/Cards view, live filter, sorting, and customizable stats columns.
+/// Workspace browser panel with live filter, sorting, and customizable stats columns.
 class WorkspacePanel {
 public:
     enum class SortKey : keel::u8 {
@@ -33,9 +33,6 @@ public:
         DeleteNotifyCallback on_deleted = {}
     );
 
-    [[nodiscard]] keel::i32 viewMode() const noexcept { return m_viewMode; }
-    void setViewMode(keel::i32 mode) noexcept { m_viewMode = mode; }
-
     [[nodiscard]] SortKey sortKey() const noexcept { return m_sortKey; }
     void setSortKey(SortKey key) noexcept { m_sortKey = key; }
 
@@ -46,7 +43,6 @@ private:
     ) const;
 
     keel::String m_filter{};
-    keel::i32 m_viewMode = 0; // 0 = List, 1 = Cards
     SortKey m_sortKey = SortKey::Name;
     bool m_sortAsc = true;
 

@@ -1,15 +1,8 @@
-#include <numkit/ide/views/script_editor_panel.hpp>
+#include <numkit/ide/views/panels/script_editor_panel.hpp>
 
-#include <guikit/actions/button.hpp>
-#include <guikit/actions/tab_bar.hpp>
-#include <guikit/display/separator.hpp>
 #include <guikit/display/tag.hpp>
-#include <guikit/display/text.hpp>
-#include <guikit/fields/input_field.hpp>
 #include <guikit/layout/column.hpp>
 #include <guikit/layout/row.hpp>
-#include <guikit/layout/spacer.hpp>
-#include <guikit/surfaces/card.hpp>
 #include <keel/format.h>
 #include <keel/fs.h>
 
@@ -37,6 +30,7 @@ ScriptEditorPanel::ScriptEditorPanel() {
 
 void ScriptEditorPanel::newUntitled(keel::StringRef initial_code) {
     keel::Arc<ScriptDocument> doc = keel::make_arc<ScriptDocument>();
+    doc->dock_id = keel::format("doc_{}", m_nextDockId++);
     doc->title = keel::format("Untitled{}.m", m_untitledCounter++);
     if (!initial_code.empty()) {
         doc->text_doc.SetText(initial_code);
@@ -46,6 +40,7 @@ void ScriptEditorPanel::newUntitled(keel::StringRef initial_code) {
     doc->syntax_checked_revision = initial_code.empty() ? doc->saved_revision : 0u;
     m_docs.push_back(keel::move(doc));
     m_activeTab = keel::as<keel::i32>(m_docs.size() - 1u);
+    m_activationPending = true;
 }
 
 bool ScriptEditorPanel::openFile(keel::StringRef path) {
@@ -53,6 +48,7 @@ bool ScriptEditorPanel::openFile(keel::StringRef path) {
     for (keel::usize i = 0u; i < m_docs.size(); ++i) {
         if (m_docs[i]->file_path == norm) {
             m_activeTab = keel::as<keel::i32>(i);
+            m_activationPending = true;
             return true;
         }
     }
@@ -64,6 +60,7 @@ bool ScriptEditorPanel::openFile(keel::StringRef path) {
     }
 
     keel::Arc<ScriptDocument> doc = keel::make_arc<ScriptDocument>();
+    doc->dock_id = keel::format("doc_{}", m_nextDockId++);
     doc->file_path = norm.clone();
     doc->title = keel::String::from(keel::path_basename(norm.as_ref()));
     doc->text_doc.SetText(text_res.value().as_ref());
@@ -72,8 +69,23 @@ bool ScriptEditorPanel::openFile(keel::StringRef path) {
     doc->syntax_checked_revision = 0u;
     m_docs.push_back(keel::move(doc));
     m_activeTab = keel::as<keel::i32>(m_docs.size() - 1u);
+    m_activationPending = true;
     m_ioError.clear();
     return true;
+}
+
+void ScriptEditorPanel::setActiveIndex(keel::i32 idx) noexcept {
+    if (m_docs.empty()) {
+        m_activeTab = 0;
+        return;
+    }
+    m_activeTab = keel::clamp(idx, 0, keel::as<keel::i32>(m_docs.size()) - 1);
+}
+
+bool ScriptEditorPanel::consumeActivationRequest() noexcept {
+    const bool pending = m_activationPending;
+    m_activationPending = false;
+    return pending;
 }
 
 void ScriptEditorPanel::closeDocument(keel::usize idx) noexcept {
@@ -155,15 +167,26 @@ keel::Array<keel::u16> ScriptEditorPanel::collectU16Breakpoints(const ScriptDocu
 }
 
 void ScriptEditorPanel::addWatch(keel::StringRef expr) {
-    const keel::StringRef trimmed = expr.trim_left().trim_right();
-    if (trimmed.empty()) return;
-    for (keel::usize i = 0u; i < m_watches.size(); ++i) {
-        if (m_watches[i] == trimmed) return;
-    }
-    m_watches.push_back(keel::String::from(trimmed));
+    m_debugDrawer.addWatch(expr);
 }
 
-void ScriptEditorPanel::dispatchDebugAction(
+void ScriptEditorPanel::dispatchDebugAction(EngineSession& session, WireDebugAction action) {
+    if (ScriptDocument* doc = activeDocument()) {
+        dispatchDebugActionForDoc(session, *doc, action);
+        return;
+    }
+    DebugStepRequest sreq;
+    sreq.action = action;
+    sreq.stop_on_error = m_stopOnError;
+    const auto watches = m_debugDrawer.watches();
+    sreq.watches.reserve(watches.size());
+    for (keel::usize i = 0u; i < watches.size(); ++i) {
+        sreq.watches.push_back(watches[i].clone());
+    }
+    (void)session.debugStep(sreq);
+}
+
+void ScriptEditorPanel::dispatchDebugActionForDoc(
     EngineSession& session,
     ScriptDocument& doc,
     WireDebugAction action
@@ -172,9 +195,10 @@ void ScriptEditorPanel::dispatchDebugAction(
     sreq.action = action;
     sreq.breakpoints = collectU16Breakpoints(doc);
     sreq.stop_on_error = m_stopOnError;
-    sreq.watches.reserve(m_watches.size());
-    for (keel::usize i = 0u; i < m_watches.size(); ++i) {
-        sreq.watches.push_back(m_watches[i].clone());
+    const auto watches = m_debugDrawer.watches();
+    sreq.watches.reserve(watches.size());
+    for (keel::usize i = 0u; i < watches.size(); ++i) {
+        sreq.watches.push_back(watches[i].clone());
     }
     (void)session.debugStep(sreq);
 }
@@ -196,9 +220,10 @@ void ScriptEditorPanel::runActiveScript(EngineSession& session, bool force_debug
         dreq.breakpoints = collectU16Breakpoints(*doc);
         dreq.stop_on_error = m_stopOnError;
         dreq.step_first_line = force_debug_step;
-        dreq.watches.reserve(m_watches.size());
-        for (keel::usize i = 0u; i < m_watches.size(); ++i) {
-            dreq.watches.push_back(m_watches[i].clone());
+        const auto watches = m_debugDrawer.watches();
+        dreq.watches.reserve(watches.size());
+        for (keel::usize i = 0u; i < watches.size(); ++i) {
+            dreq.watches.push_back(watches[i].clone());
         }
         (void)session.debugStart(dreq);
     } else {
@@ -252,8 +277,9 @@ void ScriptEditorPanel::runActiveSection(EngineSession& session) {
     (void)session.eval(snippet.as_ref(), false, fdir, {});
 }
 
-void ScriptEditorPanel::render(
+void ScriptEditorPanel::renderDocument(
     guikit::Context& ui,
+    ScriptDocument& doc,
     EngineSession& session,
     guikit::MainWindow* window,
     SavedCallback on_saved
@@ -264,178 +290,27 @@ void ScriptEditorPanel::render(
         .width = guikit::SizeMode::Stretch,
         .height = guikit::SizeMode::Stretch
     })) {
-        if (m_docs.empty()) {
-            if (auto bar = guikit::Row(ui, {.gap = 6.0f, .padding = guikit::Padding::Symmetric(6.0f, 4.0f)})) {
-                if (guikit::Button(ui, {.text = "New Script", .icon = guikit::Icon::Plus(), .size = guikit::UiSize::Sm})) {
-                    newUntitled();
-                }
-            }
-            if (auto empty = guikit::Column(ui, {
-                .align = guikit::Alignment::Center,
-                .justify = guikit::Justify::Center,
-                .width = guikit::SizeMode::Stretch,
-                .height = guikit::SizeMode::Stretch
-            })) {
-                guikit::Text(ui, "Open a .m script from Current Folder or create a New Script.",
-                             {.role = guikit::TextRole::BodyMedium, .variant = guikit::UiVariant::Muted});
-            }
-            return;
-        }
-
-        m_activeTab = keel::clamp(m_activeTab, 0, keel::as<keel::i32>(m_docs.size()) - 1);
-
-        // ── 1. Document Tabs ────────────────────────────────────────────────
-        keel::Array<guikit::TabItem> tabs;
-        tabs.reserve(m_docs.size());
-        for (keel::usize i = 0u; i < m_docs.size(); ++i) {
-            const ScriptDocument& d = *m_docs[i];
-            tabs.push_back(guikit::TabItem{
-                .text = d.isDirty() ? ui.Format("{} *", d.title) : d.title.as_ref(),
-                .closable = true
-            });
-        }
-        const guikit::TabBarResponse tab_res = guikit::TabBar(ui, m_activeTab, tabs.as_ref(), {
-            .style = guikit::TabBarStyle::Card,
-            .size = guikit::UiSize::Sm
-        });
-        if (tab_res.closedIndex.has_value()) {
-            closeDocument(*tab_res.closedIndex);
-            if (m_docs.empty()) return;
-            m_activeTab = keel::clamp(m_activeTab, 0, keel::as<keel::i32>(m_docs.size()) - 1);
-        }
-
-        ScriptDocument& doc = *m_docs[keel::as<keel::usize>(m_activeTab)];
         const bool paused = session.isDebugPaused();
 
-        // ── 2. Editor & Debugger Toolbar ────────────────────────────────────
-        if (auto tb = guikit::Row(ui, {
-            .gap = 4.0f,
-            .padding = guikit::Padding::Symmetric(4.0f, 2.0f),
-            .align = guikit::Alignment::Center
-        })) {
-            if (guikit::Button(ui, {
-                .icon = guikit::Icon::Plus(),
-                .square = true,
-                .tooltip = "New Script",
-                .size = guikit::UiSize::Sm,
-                .style = guikit::ButtonStyle::Ghost
+        // ── 1. Compact Diagnostics / I/O Error Banner (only when non-empty) ─
+        if (!doc.diagnostics.empty() || !m_ioError.empty()) {
+            if (auto err_row = guikit::Row(ui, {
+                .gap = 6.0f,
+                .padding = guikit::Padding::Symmetric(4.0f, 2.0f),
+                .align = guikit::Alignment::Center
             })) {
-                newUntitled();
-            }
-
-            if (guikit::Button(ui, {
-                .text = "Save",
-                .icon = guikit::Icon::Save(),
-                .disabled = !doc.isDirty() && !doc.file_path.empty(),
-                .size = guikit::UiSize::Sm,
-                .style = guikit::ButtonStyle::Outline
-            })) {
-                if (saveDocument(keel::as<keel::usize>(m_activeTab), window) && on_saved) {
-                    on_saved();
+                if (!doc.diagnostics.empty()) {
+                    guikit::Tag(ui, ui.Format("{} error(s)", doc.diagnostics.size()), {
+                        .size = guikit::UiSize::Sm,
+                        .variant = guikit::UiVariant::Danger
+                    });
                 }
-            }
-
-            guikit::Separator(ui, {.orientation = guikit::Orientation::Vertical, .extentRatio = 0.7f});
-
-            if (paused) {
-                if (guikit::Button(ui, {
-                    .text = "Continue",
-                    .icon = guikit::Icon::DebugContinue(),
-                    .size = guikit::UiSize::Sm,
-                    .style = guikit::ButtonStyle::Soft,
-                    .variant = guikit::UiVariant::Success
-                })) {
-                    dispatchDebugAction(session, doc, WireDebugAction::Continue);
+                if (!m_ioError.empty()) {
+                    guikit::Tag(ui, m_ioError.as_ref(), {
+                        .size = guikit::UiSize::Sm,
+                        .variant = guikit::UiVariant::Danger
+                    });
                 }
-                if (guikit::Button(ui, {
-                    .icon = guikit::Icon::StepOver(),
-                    .square = true,
-                    .tooltip = "Step Over (F10)",
-                    .size = guikit::UiSize::Sm,
-                    .style = guikit::ButtonStyle::Outline
-                })) {
-                    dispatchDebugAction(session, doc, WireDebugAction::StepOver);
-                }
-                if (guikit::Button(ui, {
-                    .icon = guikit::Icon::StepInto(),
-                    .square = true,
-                    .tooltip = "Step Into (F11)",
-                    .size = guikit::UiSize::Sm,
-                    .style = guikit::ButtonStyle::Outline
-                })) {
-                    dispatchDebugAction(session, doc, WireDebugAction::StepInto);
-                }
-                if (guikit::Button(ui, {
-                    .icon = guikit::Icon::StepOut(),
-                    .square = true,
-                    .tooltip = "Step Out (Shift+F11)",
-                    .size = guikit::UiSize::Sm,
-                    .style = guikit::ButtonStyle::Outline
-                })) {
-                    dispatchDebugAction(session, doc, WireDebugAction::StepOut);
-                }
-                if (guikit::Button(ui, {
-                    .text = "Stop",
-                    .icon = guikit::Icon::Stop(),
-                    .size = guikit::UiSize::Sm,
-                    .style = guikit::ButtonStyle::Soft,
-                    .variant = guikit::UiVariant::Danger
-                })) {
-                    dispatchDebugAction(session, doc, WireDebugAction::Stop);
-                }
-            } else {
-                if (guikit::Button(ui, {
-                    .text = "Run",
-                    .icon = guikit::Icon::Play(),
-                    .disabled = !session.isConnected() || session.isBusy(),
-                    .size = guikit::UiSize::Sm,
-                    .style = guikit::ButtonStyle::Soft,
-                    .variant = guikit::UiVariant::Primary
-                })) {
-                    runActiveScript(session, false);
-                }
-                if (guikit::Button(ui, {
-                    .text = "Run Section",
-                    .disabled = !session.isConnected() || session.isBusy(),
-                    .size = guikit::UiSize::Sm,
-                    .style = guikit::ButtonStyle::Outline
-                })) {
-                    runActiveSection(session);
-                }
-                if (guikit::Button(ui, {
-                    .text = "Step In",
-                    .icon = guikit::Icon::StepInto(),
-                    .disabled = !session.isConnected() || session.isBusy(),
-                    .size = guikit::UiSize::Sm,
-                    .style = guikit::ButtonStyle::Outline
-                })) {
-                    runActiveScript(session, true);
-                }
-            }
-
-            if (guikit::Button(ui, {
-                .text = "Stop on Error",
-                .active = m_stopOnError,
-                .size = guikit::UiSize::Sm,
-                .style = m_stopOnError ? guikit::ButtonStyle::Soft : guikit::ButtonStyle::Ghost,
-                .variant = m_stopOnError ? guikit::UiVariant::Warning : guikit::UiVariant::Default
-            })) {
-                m_stopOnError = !m_stopOnError;
-            }
-
-            guikit::Spacer(ui);
-
-            if (!doc.diagnostics.empty()) {
-                guikit::Tag(ui, ui.Format("{} error(s)", doc.diagnostics.size()), {
-                    .size = guikit::UiSize::Sm,
-                    .variant = guikit::UiVariant::Danger
-                });
-            }
-            if (!m_ioError.empty()) {
-                guikit::Tag(ui, m_ioError.as_ref(), {
-                    .size = guikit::UiSize::Sm,
-                    .variant = guikit::UiVariant::Danger
-                });
             }
         }
 
@@ -574,29 +449,34 @@ void ScriptEditorPanel::render(
         doc.cursor_line = ed_res.cursorLine;
 
         if (ed_res.focused && ui.ConsumeShortcut(guikit::Key::S, true)) {
-            if (saveDocument(keel::as<keel::usize>(m_activeTab), window) && on_saved) {
-                on_saved();
+            for (keel::usize i = 0u; i < m_docs.size(); ++i) {
+                if (m_docs[i].get() == &doc) {
+                    if (saveDocument(i, window) && on_saved) {
+                        on_saved();
+                    }
+                    break;
+                }
             }
         }
 
         switch (ed_res.debugAction) {
             case guikit::CodeDebugAction::Continue:
-                if (paused) dispatchDebugAction(session, doc, WireDebugAction::Continue);
+                if (paused) dispatchDebugActionForDoc(session, doc, WireDebugAction::Continue);
                 else runActiveScript(session, false);
                 break;
             case guikit::CodeDebugAction::StepOver:
-                if (paused) dispatchDebugAction(session, doc, WireDebugAction::StepOver);
+                if (paused) dispatchDebugActionForDoc(session, doc, WireDebugAction::StepOver);
                 else runActiveScript(session, true);
                 break;
             case guikit::CodeDebugAction::StepInto:
-                if (paused) dispatchDebugAction(session, doc, WireDebugAction::StepInto);
+                if (paused) dispatchDebugActionForDoc(session, doc, WireDebugAction::StepInto);
                 else runActiveScript(session, true);
                 break;
             case guikit::CodeDebugAction::StepOut:
-                if (paused) dispatchDebugAction(session, doc, WireDebugAction::StepOut);
+                if (paused) dispatchDebugActionForDoc(session, doc, WireDebugAction::StepOut);
                 break;
             case guikit::CodeDebugAction::Stop:
-                if (paused) dispatchDebugAction(session, doc, WireDebugAction::Stop);
+                if (paused) dispatchDebugActionForDoc(session, doc, WireDebugAction::Stop);
                 else session.cancelEval();
                 break;
             case guikit::CodeDebugAction::Restart:
@@ -608,102 +488,8 @@ void ScriptEditorPanel::render(
                 break;
         }
 
-        // ── 6. Debugger Call Stack & Watch Strip ────────────────────────────
-        if (paused || !m_watches.empty()) {
-            if (auto dbg_row = guikit::Row(ui, {
-                .gap = 6.0f,
-                .height = 140.0f
-            })) {
-                // Call Stack (left)
-                if (auto stack_card = guikit::Card(ui, {
-                    .gap = 4.0f,
-                    .padding = guikit::Padding::All(6.0f),
-                    .width = guikit::SizeMode::Stretch,
-                    .height = guikit::SizeMode::Stretch,
-                    .surface = guikit::SurfaceRole::Flat
-                })) {
-                    guikit::Text(ui, "Call Stack", {.role = guikit::TextRole::LabelMedium});
-                    const guikit::TableColumn scols[] = {
-                        {.title = "Function", .width = 0.0f, .flex = 1.5f, .minWidth = 80.0f},
-                        {.title = "Line", .width = 64.0f, .minWidth = 48.0f, .align = guikit::Align::End},
-                    };
-                    guikit::TableOptions sopts;
-                    sopts.totalRows = paused ? dbg.frames.size() : 0u;
-                    sopts.size = guikit::UiSize::Xs;
-                    sopts.stickyHeader = true;
-                    sopts.emptyText = "(not paused)";
-                    if (auto stbl = guikit::Table(ui, m_stackTableState, scols, sopts)) {
-                        while (auto row = stbl.NextRow()) {
-                            const keel::usize fidx = row.RowIndex();
-                            const WireStackFrame& wf = dbg.frames[fidx];
-                            const bool active_frame = (fidx == dbg.selected_depth);
-                            stbl.TextCellAt(0u, active_frame ? ui.Format("> {}", wf.function_name) : wf.function_name.as_ref(), {});
-                            stbl.TextCellAt(1u, ui.Format("{}", wf.line), {});
-                            if (row.Clicked()) {
-                                (void)session.debugSelectFrame(keel::as<keel::u32>(fidx));
-                            }
-                        }
-                    }
-                }
-
-                // Watch Expressions (right)
-                if (auto watch_card = guikit::Card(ui, {
-                    .gap = 4.0f,
-                    .padding = guikit::Padding::All(6.0f),
-                    .width = guikit::SizeMode::Stretch,
-                    .height = guikit::SizeMode::Stretch,
-                    .surface = guikit::SurfaceRole::Flat
-                })) {
-                    if (auto w_add = guikit::Row(ui, {.gap = 4.0f, .align = guikit::Alignment::Center})) {
-                        guikit::Text(ui, "Watches", {.role = guikit::TextRole::LabelMedium});
-                        const guikit::Response wr = guikit::InputField(ui, m_newWatchBuf, {
-                            .placeholder = "Add watch expr...",
-                            .size = guikit::UiSize::Xs,
-                            .width = guikit::SizeMode::Stretch
-                        });
-                        const bool add_click = guikit::Button(ui, {
-                            .icon = guikit::Icon::Plus(),
-                            .square = true,
-                            .disabled = m_newWatchBuf.empty(),
-                            .size = guikit::UiSize::Xs
-                        });
-                        if ((wr.submitted || add_click) && !m_newWatchBuf.empty()) {
-                            addWatch(m_newWatchBuf.as_ref());
-                            m_newWatchBuf.clear();
-                            if (paused) {
-                                (void)session.debugSelectFrame(dbg.selected_depth);
-                            }
-                        }
-                    }
-
-                    const guikit::TableColumn wcols[] = {
-                        {.title = "Expr", .width = 110.0f, .minWidth = 64.0f},
-                        {.title = "Value", .width = 0.0f, .flex = 1.6f, .minWidth = 80.0f},
-                    };
-                    guikit::TableOptions wopts;
-                    wopts.totalRows = m_watches.size();
-                    wopts.size = guikit::UiSize::Xs;
-                    wopts.stickyHeader = true;
-                    if (auto wtbl = guikit::Table(ui, m_watchTableState, wcols, wopts)) {
-                        while (auto row = wtbl.NextRow()) {
-                            const keel::usize wi = row.RowIndex();
-                            const keel::StringRef expr_s = m_watches[wi].as_ref();
-                            keel::StringRef val_s = "-";
-                            if (paused) {
-                                for (keel::usize k = 0u; k < dbg.watches.size(); ++k) {
-                                    if (dbg.watches[k].expr == expr_s) {
-                                        val_s = dbg.watches[k].value.as_ref();
-                                        break;
-                                    }
-                                }
-                            }
-                            wtbl.TextCellAt(0u, expr_s, {});
-                            wtbl.TextCellAt(1u, val_s, {});
-                        }
-                    }
-                }
-            }
-        }
+        // ── 6. Debugger Call Stack & Watch Drawer ───────────────────────────
+        m_debugDrawer.render(ui, session);
     }
 }
 

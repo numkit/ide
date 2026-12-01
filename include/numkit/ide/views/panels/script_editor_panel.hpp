@@ -4,7 +4,6 @@
 #include <guikit/core/main_window.hpp>
 #include <guikit/core/text_document.hpp>
 #include <guikit/fields/text_area.hpp>
-#include <guikit/views/table.hpp>
 #include <keel/array.h>
 #include <keel/core.h>
 #include <keel/function.h>
@@ -12,6 +11,7 @@
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
 #include <numkit/ide/ide_protocol.hpp>
+#include <numkit/ide/views/widgets/debug_drawer.hpp>
 
 namespace numkit::ide {
 
@@ -28,6 +28,7 @@ struct ScriptDocument {
     ScriptDocument& operator=(const ScriptDocument&) = delete;
 
     keel::Arc<bool> alive{keel::make_arc<bool>(true)};
+    keel::String dock_id{};
     keel::String file_path{};
     keel::String title{};
     guikit::TextDocument text_doc{};
@@ -73,39 +74,48 @@ public:
     /// Runs only the `%%` section containing the active cursor line.
     void runActiveSection(EngineSession& session);
 
+    /// Dispatches a debugger step/continue/stop action with active document breakpoints & watches.
+    void dispatchDebugAction(EngineSession& session, WireDebugAction action);
+
     /// Adds a debugger watch expression.
     void addWatch(keel::StringRef expr);
 
-    void render(
+    /// Renders a single script document body (diagnostics banner, CodeEditor, and DebugDrawer) inside its DockArea tab.
+    void renderDocument(
         guikit::Context& ui,
+        ScriptDocument& doc,
         EngineSession& session,
         guikit::MainWindow* window = nullptr,
         SavedCallback on_saved = {}
     );
 
+    [[nodiscard]] keel::ArrayRef<keel::Arc<ScriptDocument>> documents() const noexcept { return m_docs; }
     [[nodiscard]] keel::usize documentCount() const noexcept { return m_docs.size(); }
     [[nodiscard]] keel::i32 activeIndex() const noexcept { return m_activeTab; }
+    void setActiveIndex(keel::i32 idx) noexcept;
+    [[nodiscard]] bool consumeActivationRequest() noexcept;
     [[nodiscard]] ScriptDocument* activeDocument() noexcept;
     [[nodiscard]] const ScriptDocument* activeDocument() const noexcept;
 
     [[nodiscard]] bool stopOnError() const noexcept { return m_stopOnError; }
+    [[nodiscard]] bool& stopOnErrorRef() noexcept { return m_stopOnError; }
     void setStopOnError(bool enabled) noexcept { m_stopOnError = enabled; }
     [[nodiscard]] keel::StringRef lastError() const noexcept { return m_ioError.as_ref(); }
+    [[nodiscard]] DebugDrawer& debugDrawer() noexcept { return m_debugDrawer; }
 
 private:
-    void dispatchDebugAction(EngineSession& session, ScriptDocument& doc, WireDebugAction action);
+    void dispatchDebugActionForDoc(EngineSession& session, ScriptDocument& doc, WireDebugAction action);
     [[nodiscard]] keel::Array<keel::u16> collectU16Breakpoints(const ScriptDocument& doc) const;
 
     keel::Array<keel::Arc<ScriptDocument>> m_docs{};
     keel::i32 m_activeTab = 0;
     keel::u32 m_untitledCounter = 1u;
+    keel::u64 m_nextDockId = 1u;
+    bool m_activationPending = false;
 
     bool m_stopOnError = false;
-    keel::Array<keel::String> m_watches{};
-    keel::String m_newWatchBuf{};
+    DebugDrawer m_debugDrawer{};
     keel::String m_ioError{};
-    guikit::TableViewState m_stackTableState{};
-    guikit::TableViewState m_watchTableState{};
 
     keel::Array<keel::String> m_diagCodeOwners{};
     keel::Array<keel::String> m_diagMsgOwners{};

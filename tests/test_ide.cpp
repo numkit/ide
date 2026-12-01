@@ -83,7 +83,7 @@ int main() {
         app.render(ui, nullptr, "TestDriver");
     }, 2u);
 
-    // ── Test 1: Evaluate setup script & verify Workspace List + Cards ───────
+    // ── Test 1: Evaluate setup script & verify Workspace Table ──────────────
     (void)app.session().eval(
         "M = reshape(1:5000, 100, 50);\n"
         "V3 = reshape(1:60, 4, 5, 3);\n"
@@ -100,12 +100,7 @@ int main() {
     CHECK(drv.ContainsText("V3"));
     CHECK(drv.ContainsText("s"));
     CHECK(drv.ContainsText("c"));
-
-    app.workspacePanel().setViewMode(1); // Cards
-    drv.Settle(2u);
-    CHECK(drv.ContainsText("100x50"));
-    app.workspacePanel().setViewMode(0); // Back to List
-    drv.Settle(2u);
+    CHECK(!drv.Exists("Cards"));
 
     // ── Test 2: MatrixGrid tile streaming, scrolling, heatmap & mutation ────
     app.inspectorPanel().openVariable("M");
@@ -114,14 +109,14 @@ int main() {
         return doc && doc->has_data && drv.Exists("1") && drv.Exists("101");
     }));
 
-    // Scroll MatrixGrid to bottom-right around row 95, col 48 -> M(100, 50) = 5000
+    // Scroll MatrixGridView to bottom-right around row 92..100, col 47..50 -> M(100, 50) = 5000
     {
         InspectorDocument* doc = app.inspectorPanel().activeDocument();
         CHECK(doc != nullptr);
         if (doc) {
-            doc->matrix_state.scroll_row = 85.0;
-            doc->matrix_state.scroll_col = 45.0;
-            doc->matrix_state.heatmap = true;
+            doc->matrix_view.setScrollRow(92.0);
+            doc->matrix_view.setScrollCol(47.0);
+            doc->matrix_view.setHeatmap(true);
         }
     }
     CHECK(pumpUntil(drv, app, [&]() {
@@ -132,9 +127,9 @@ int main() {
     {
         InspectorDocument* doc = app.inspectorPanel().activeDocument();
         if (doc) {
-            doc->matrix_state.scroll_row = 0.0;
-            doc->matrix_state.scroll_col = 0.0;
-            doc->matrix_state.heatmap = false;
+            doc->matrix_view.setScrollRow(0.0);
+            doc->matrix_view.setScrollCol(0.0);
+            doc->matrix_view.setHeatmap(false);
         }
     }
     MutateVarRequest mcell;
@@ -163,12 +158,12 @@ int main() {
     {
         InspectorDocument* doc = app.inspectorPanel().activeDocument();
         if (doc) {
-            doc->matrix_state.current_page = 1u; // Slice 2 -> 21..40
+            doc->matrix_view.setCurrentPage(1u); // Slice 2 -> 21..40
         }
     }
     CHECK(pumpUntil(drv, app, [&]() {
         const InspectorDocument* doc = app.inspectorPanel().activeDocument();
-        return doc && doc->matrix_state.stats_fetched_page == 1u &&
+        return doc && doc->matrix_view.statsFetchedPage() == 1u &&
                drv.ContainsText("Slice (:,:,2) / 3") &&
                drv.Exists("21") && drv.Exists("40");
     }));
@@ -196,12 +191,21 @@ int main() {
                drv.Exists("101") && drv.Exists("109");
     }));
 
-    // Navigate back to root 's' via Breadcrumb click on "s" (rendered after Workspace & TabBar)
+    // Navigate back to root 's' via Breadcrumb click on "s" (aligned horizontally with ".arr")
+    const guikit::Rect arr_crumb_rect = drv.GetBounds(".arr");
+    CHECK(arr_crumb_rect.w > 1.0f);
     const keel::usize s_count = drv.CountText("s");
     CHECK(s_count >= 1u);
-    if (s_count >= 1u) {
-        CHECK(drv.Click("s", s_count - 1u));
+    bool clicked_s_crumb = false;
+    for (keel::usize si = 0u; si < s_count; ++si) {
+        const guikit::Rect sr = drv.GetBounds("s", si);
+        if (keel::abs(sr.Center().y - arr_crumb_rect.Center().y) < 12.0f && sr.x < arr_crumb_rect.x) {
+            drv.Click(sr.Center());
+            clicked_s_crumb = true;
+            break;
+        }
     }
+    CHECK(clicked_s_crumb);
     CHECK(pumpUntil(drv, app, [&]() {
         const InspectorDocument* doc = app.inspectorPanel().activeDocument();
         return doc && doc->has_data && doc->path.empty() &&
@@ -280,7 +284,7 @@ int main() {
             return doc && doc->syntax_checked_revision == doc->last_edit_revision &&
                    !doc->diagnostics.empty() && drv.ContainsText("error(s)");
         }));
-        app.editorPanel().closeDocument(static_cast<keel::usize>(app.editorPanel().activeIndex()));
+        app.editorPanel().closeDocument(keel::as<keel::usize>(app.editorPanel().activeIndex()));
 
         // Open script, set breakpoint on line 2, run under debugger
         CHECK(app.editorPanel().openFile(run_path.as_ref()));
@@ -291,7 +295,7 @@ int main() {
         CHECK(pumpUntil(drv, app, [&]() {
             return app.session().isDebugPaused() &&
                    app.session().debugState().line == 2u &&
-                   drv.Exists("K>>");
+                   drv.Exists("Paused (Debug)");
         }));
 
         // StepInto -> inside helper_scale
@@ -321,7 +325,46 @@ int main() {
         app.session().debugStep({.action = WireDebugAction::Continue});
         CHECK(pumpUntil(drv, app, [&]() {
             return !app.session().isDebugPaused() && !app.session().isBusy() &&
-                   drv.Exists("B") && drv.Exists(">>");
+                   drv.Exists("B") && drv.Exists("Engine Connected (IPC)");
+        }));
+
+        // Command Window: unified MATLAB-style surface (single output+input area, no split input/Run button),
+        // keeps focus across Enter, supports history recall, and auto-scrolls on multi-line output
+        CHECK(!drv.Exists("K>>"));
+        CHECK(drv.CountText("Run") == 1u); // Only the top toolbar Run button exists
+        const guikit::Id console_id = app.commandPanel().consoleId();
+        CHECK(console_id.IsValid());
+        const guikit::Rect console_rect = drv.GetBounds(console_id);
+        CHECK(console_rect.w > 40.0f && console_rect.h > 40.0f);
+
+        drv.Click(console_rect.Center());
+        CHECK(drv.GetContext().IsFocused(console_id));
+        drv.TypeText("cmd_one = 11;");
+        drv.PressKey(guikit::Key::Enter);
+        CHECK(pumpUntil(drv, app, [&]() {
+            return !app.session().isBusy() && drv.ContainsText("cmd_one");
+        }));
+        CHECK(drv.GetContext().IsFocused(console_id));
+
+        // Second command typed immediately without re-clicking console
+        drv.TypeText("cmd_two = 22;");
+        drv.PressKey(guikit::Key::Enter);
+        CHECK(pumpUntil(drv, app, [&]() {
+            return !app.session().isBusy() && drv.ContainsText("cmd_two");
+        }));
+        CHECK(drv.GetContext().IsFocused(console_id));
+
+        // History recall via Up arrow & clear via Escape
+        drv.PressKey(guikit::Key::Up);
+        CHECK(app.commandPanel().console().input() == "cmd_two = 22;");
+        drv.PressKey(guikit::Key::Escape);
+        CHECK(app.commandPanel().console().input().empty());
+
+        // Multi-line console output auto-scrolls unified console to the bottom
+        (void)app.session().eval("for k_scr = 1:40, disp(k_scr); end");
+        CHECK(pumpUntil(drv, app, [&]() {
+            return !app.session().isBusy() &&
+                   app.commandPanel().consoleScrollY() > 0.0f;
         }));
 
         app.session().stop();
@@ -332,8 +375,133 @@ int main() {
 
     CHECK(!app.session().isConnected());
 
+    // ── Test 7: CSD HeaderBar, stretched CWD bar, native & virtual-FS folder dialogs ─
+    {
+        bool csd_enabled = true;
+        bool native_dialogs = true;
+        bool maximized = false;
+        bool minimized = false;
+        bool close_requested = false;
+        bool move_started = false;
+        bool native_select_folder_called = false;
+        guikit::WindowHostService mock_host{};
+        mock_host.getTitle = []() { return keel::String::from("NumKit IDE"); };
+        mock_host.isCustomTitleBar = [&csd_enabled]() { return csd_enabled; };
+        mock_host.supportsCustomTitleBar = []() { return true; };
+        mock_host.isMaximized = [&maximized]() { return maximized; };
+        mock_host.isFocused = []() { return true; };
+        mock_host.isResizable = []() { return true; };
+        mock_host.minimize = [&minimized]() { minimized = true; };
+        mock_host.maximize = [&maximized]() { maximized = true; };
+        mock_host.restore = [&maximized]() { maximized = false; };
+        mock_host.requestClose = [&close_requested]() { close_requested = true; };
+        mock_host.startSystemMove = [&move_started]() { move_started = true; };
+        mock_host.supportsFileDialogs = [&native_dialogs]() { return native_dialogs; };
+        mock_host.showFileDialog = [&native_select_folder_called](const guikit::FileDialogOptions& opts) {
+            if (opts.kind == guikit::FileDialogKind::SelectFolder) {
+                native_select_folder_called = true;
+            }
+            return guikit::FileDialogResult{.accepted = false, .supported = true, .paths = {}};
+        };
+
+        drv.GetContext().SetWindowHostService(keel::move(mock_host));
+        drv.Settle(2u);
+
+        CHECK(drv.Exists("File"));
+        CHECK(drv.Exists("Engine"));
+        CHECK(drv.Exists("View"));
+        CHECK(drv.Exists("Browse"));
+        CHECK(!drv.Exists("Editor"));             // Flat document tabs: no nested 'Editor' wrapper tab
+        CHECK(!drv.Exists("Variable Inspector")); // Flat inspector tabs: no nested wrapper tab
+
+        // Brand left + active filename centered in 34 dp HeaderBar; compact menus + editor actions + CWD bar share Row 2 Toolbar
+        const guikit::Rect title_rect = drv.GetBounds("NumKit IDE");
+        const guikit::Rect file_rect = drv.GetBounds("File");
+        const guikit::Rect view_rect = drv.GetBounds("View");
+        const guikit::Rect save_rect = drv.GetBounds("Save");
+        const guikit::Rect run_rect = drv.GetBounds("Run");
+        const guikit::Rect browse_rect = drv.GetBounds("Browse");
+        CHECK(title_rect.w > 1.0f && title_rect.y < 34.0f);
+        CHECK(file_rect.w > 1.0f && file_rect.y >= 34.0f && file_rect.y < 74.0f);
+        CHECK(view_rect.Right() < 260.0f); // Compact MenuBar must fit tightly, never consume half the toolbar
+        CHECK(save_rect.w > 1.0f && save_rect.y >= 34.0f && save_rect.y < 74.0f);
+        CHECK(run_rect.w > 1.0f && run_rect.y >= 34.0f && run_rect.y < 74.0f);
+        CHECK(browse_rect.w > 1.0f && browse_rect.y >= 34.0f && browse_rect.y < 74.0f);
+        CHECK(save_rect.x > view_rect.Right());
+        CHECK(run_rect.x > save_rect.Right());
+        CHECK(browse_rect.x > run_rect.Right());
+        CHECK(drv.GetContext().ResolveWindowHitRegion(file_rect.Center()) == guikit::WindowHitRegion::Client);
+        CHECK(drv.GetContext().ResolveWindowHitRegion(run_rect.Center()) == guikit::WindowHitRegion::Client);
+        CHECK(drv.GetContext().ResolveWindowHitRegion(browse_rect.Center()) == guikit::WindowHitRegion::Client);
+
+        // Active document filename is centered horizontally inside the HeaderBar (1360 / 2 = 680 dp; DrawTextBox starts at cx = 680 - textW/2)
+        const ScriptDocument* active_doc = app.editorPanel().activeDocument();
+        CHECK(active_doc != nullptr);
+        if (active_doc != nullptr) {
+            const guikit::Rect centered_doc_rect = drv.GetBounds(active_doc->title.as_ref());
+            CHECK(centered_doc_rect.w > 1.0f && centered_doc_rect.y < 34.0f);
+            CHECK(centered_doc_rect.x > 560.0f && centered_doc_rect.x < 680.0f);
+        }
+
+        // Entire HeaderBar span (brand left and center filename at x=680, y=17 dp) resolves to Caption
+        const guikit::Vec2 caption_pt{680.0f, 17.0f};
+        CHECK(drv.GetContext().ResolveWindowHitRegion(title_rect.Center()) == guikit::WindowHitRegion::Caption);
+        CHECK(drv.GetContext().ResolveWindowHitRegion(caption_pt) == guikit::WindowHitRegion::Caption);
+
+        // Clicking caption space invokes startSystemMove; double-clicking toggles maximize/restore
+        drv.Click(caption_pt);
+        CHECK(move_started);
+        drv.DoubleClick(caption_pt);
+        CHECK(maximized);
+        drv.DoubleClick(caption_pt);
+        CHECK(!maximized);
+
+        // Right-edge window controls (1360 dp wide) resolve & dispatch Minimize / Maximize / Restore / Close
+        const guikit::Vec2 min_pt{1360.0f - 111.0f, 17.0f};
+        const guikit::Vec2 max_pt{1360.0f - 67.0f, 17.0f};
+        const guikit::Vec2 cls_pt{1360.0f - 23.0f, 17.0f};
+        CHECK(drv.GetContext().ResolveWindowHitRegion(min_pt) == guikit::WindowHitRegion::MinimizeButton);
+        CHECK(drv.GetContext().ResolveWindowHitRegion(max_pt) == guikit::WindowHitRegion::MaximizeButton);
+        CHECK(drv.GetContext().ResolveWindowHitRegion(cls_pt) == guikit::WindowHitRegion::CloseButton);
+
+        drv.Click(min_pt);
+        CHECK(minimized);
+        drv.Click(max_pt);
+        CHECK(maximized);
+        drv.Click(max_pt);
+        CHECK(!maximized);
+        drv.Click(cls_pt);
+        CHECK(close_requested);
+
+        // Native desktop mode: Browse opens native SelectFolder dialog
+        CHECK(drv.Click("Browse"));
+        CHECK(native_select_folder_called);
+        CHECK(!app.folderPicker().isOpen());
+
+        // Web / Virtual FS mode (supportsFileDialogs == false): Browse opens in-app FolderPickerDialog modal
+        native_dialogs = false;
+        drv.Settle(2u);
+        CHECK(drv.Click("Browse"));
+        CHECK(app.folderPicker().isOpen());
+        CHECK(drv.Exists("Choose Working Directory"));
+        CHECK(drv.Exists("Select Folder"));
+        CHECK(drv.Click("Cancel"));
+        CHECK(!app.folderPicker().isOpen());
+
+        // Server-side title bar fallback keeps menu bar + CWD bar without CSD caption drag region
+        csd_enabled = false;
+        drv.Settle(2u);
+        CHECK(drv.Exists("File"));
+        CHECK(drv.Exists("Engine"));
+        CHECK(drv.Exists("View"));
+        CHECK(drv.Exists("Browse"));
+        CHECK(!drv.Exists("Editor"));             // Flat document tabs: no nested 'Editor' wrapper tab
+        CHECK(!drv.Exists("Variable Inspector")); // Flat inspector tabs: no nested wrapper tab
+        CHECK(drv.GetContext().ResolveWindowHitRegion(caption_pt) == guikit::WindowHitRegion::Client);
+    }
+
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 6 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 7 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

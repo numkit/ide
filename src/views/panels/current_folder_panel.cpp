@@ -1,9 +1,8 @@
-#include <numkit/ide/views/current_folder_panel.hpp>
+#include <numkit/ide/views/panels/current_folder_panel.hpp>
 
 #include <guikit/actions/button.hpp>
 #include <guikit/display/heading.hpp>
 #include <guikit/display/tag.hpp>
-#include <guikit/display/text.hpp>
 #include <guikit/fields/input_field.hpp>
 #include <guikit/layout/column.hpp>
 #include <guikit/layout/row.hpp>
@@ -88,23 +87,25 @@ void CurrentFolderPanel::syncToCwd(keel::StringRef cwd) {
     }
     if (norm != m_rootPath || m_needsReload) {
         m_rootPath = norm.clone();
-        m_pathInput = norm.clone();
         collectAndSortEntries(m_rootPath.as_ref(), m_rootChildren);
         m_needsReload = false;
+    }
+}
+
+void CurrentFolderPanel::syncToCwdIfNeeded(const EngineSession& session) {
+    if (m_syncedCwdRev != session.cwdRevision() || m_needsReload || m_rootPath.empty()) {
+        m_syncedCwdRev = session.cwdRevision();
+        syncToCwd(session.cwd());
     }
 }
 
 void CurrentFolderPanel::render(
     guikit::Context& ui,
     EngineSession& session,
-    guikit::MainWindow* window,
     OpenFileCallback on_open_file,
     RunScriptCallback on_run_script
 ) {
-    if (m_syncedCwdRev != session.cwdRevision() || m_needsReload || m_rootPath.empty()) {
-        m_syncedCwdRev = session.cwdRevision();
-        syncToCwd(session.cwd());
-    }
+    syncToCwdIfNeeded(session);
 
     struct PendingAction {
         enum class Kind : keel::u8 { None = 0, SetCwd, OpenFile, RunFile, LoadMat, StartRename, DeletePath };
@@ -120,54 +121,7 @@ void CurrentFolderPanel::render(
         .width = guikit::SizeMode::Stretch,
         .height = guikit::SizeMode::Stretch
     })) {
-        // ── 1. Folder Path Bar ──────────────────────────────────────────────
-        if (auto nav_row = guikit::Row(ui, {.gap = 4.0f, .align = guikit::Alignment::Center})) {
-            if (guikit::Button(ui, {
-                .icon = guikit::Icon::ArrowUp(),
-                .square = true,
-                .tooltip = "Parent folder",
-                .disabled = m_rootPath.empty(),
-                .size = guikit::UiSize::Sm,
-                .style = guikit::ButtonStyle::Outline
-            })) {
-                const keel::StringRef parent = keel::path_dirname(m_rootPath.as_ref());
-                if (!parent.empty() && parent != m_rootPath.as_ref()) {
-                    action.kind = PendingAction::Kind::SetCwd;
-                    action.path = keel::String::from(parent);
-                }
-            }
-
-            const guikit::Response p_res = guikit::InputField(ui, m_pathInput, {
-                .placeholder = "Working directory...",
-                .size = guikit::UiSize::Sm,
-                .width = guikit::SizeMode::Stretch
-            });
-            if (p_res.submitted && !m_pathInput.empty()) {
-                action.kind = PendingAction::Kind::SetCwd;
-                action.path = m_pathInput.clone();
-            }
-
-            if (window != nullptr) {
-                if (guikit::Button(ui, {
-                    .icon = guikit::Icon::Folder(),
-                    .square = true,
-                    .tooltip = "Browse folder...",
-                    .size = guikit::UiSize::Sm,
-                    .style = guikit::ButtonStyle::Outline
-                })) {
-                    guikit::FileDialogOptions fopts;
-                    fopts.kind = guikit::FileDialogKind::SelectFolder;
-                    fopts.title = "Choose Current Folder";
-                    fopts.defaultPath = m_rootPath.as_ref();
-                    const guikit::FileDialogResult res = window->ShowFileDialog(fopts);
-                    if (res.accepted && !res.paths.empty()) {
-                        action.kind = PendingAction::Kind::SetCwd;
-                        action.path = res.paths[0u].clone();
-                    }
-                }
-            }
-        }
-
+        // ── 1. Panel Action Bar ─────────────────────────────────────────────
         if (auto act_row = guikit::Row(ui, {.gap = 4.0f, .align = guikit::Alignment::Center})) {
             if (guikit::Button(ui, {
                 .text = "New Script",

@@ -1,4 +1,4 @@
-#include <numkit/ide/views/struct_inspector.hpp>
+#include <numkit/ide/views/widgets/struct_inspector_view.hpp>
 
 #include <guikit/actions/button.hpp>
 #include <guikit/actions/segmented.hpp>
@@ -8,7 +8,6 @@
 #include <guikit/fields/input_field.hpp>
 #include <guikit/layout/column.hpp>
 #include <guikit/layout/row.hpp>
-#include <guikit/layout/spacer.hpp>
 #include <guikit/overlays/context_menu.hpp>
 #include <guikit/overlays/modal.hpp>
 #include <guikit/surfaces/card.hpp>
@@ -17,11 +16,19 @@
 
 namespace numkit::ide {
 
-namespace {
+StructInspectorView::~StructInspectorView() noexcept {
+    if (m_alive) {
+        *m_alive = false;
+    }
+}
 
-void issueStructMutate(
+void StructInspectorView::resetForTarget() noexcept {
+    m_cellGridView.resetForTarget();
+    m_errorMsg.clear();
+}
+
+void StructInspectorView::issueStructMutate(
     EngineSession& session,
-    StructInspectorState& st,
     MutateKind kind,
     keel::StringRef root_name,
     keel::ArrayRef<InspectStep> path,
@@ -38,31 +45,21 @@ void issueStructMutate(
     req.target_name = keel::String::from(target_name);
     req.new_name = keel::String::from(new_name);
 
-    keel::Arc<bool> alive = st.alive;
-    StructInspectorState* st_ptr = &st;
-    (void)session.mutateVar(req, [alive, st_ptr](keel::u32, MutateVarResponse mr) {
+    keel::Arc<bool> alive = m_alive;
+    StructInspectorView* self = this;
+    (void)session.mutateVar(req, [alive, self](keel::u32, MutateVarResponse mr) {
         if (!*alive) return;
         if (mr.ok) {
-            st_ptr->error_msg.clear();
+            self->m_errorMsg.clear();
         } else {
-            st_ptr->error_msg = keel::move(mr.error_msg);
+            self->m_errorMsg = keel::move(mr.error_msg);
         }
     });
 }
 
-void clonePathWithStep(
-    keel::Array<InspectStep>& dst,
-    keel::ArrayRef<InspectStep> base,
-    InspectStep step
-) {
-    (void)base;
-    dst.push_back(keel::move(step));
-}
-
-void renderStructScalarView(
+void StructInspectorView::renderStructScalar(
     guikit::Context& ui,
     EngineSession& session,
-    StructInspectorState& st,
     keel::StringRef root_name,
     keel::ArrayRef<InspectStep> path,
     const InspectPathResponse& inspect,
@@ -83,22 +80,22 @@ void renderStructScalarView(
         f_opts.placeholder = "New field name...";
         f_opts.size = guikit::UiSize::Sm;
         f_opts.width = 160.0f;
-        const guikit::Response nf_res = guikit::InputField(ui, st.add_field_name, f_opts);
+        const guikit::Response nf_res = guikit::InputField(ui, m_addFieldName, f_opts);
         const bool add_click = guikit::Button(ui, {
             .text = "Add Field",
             .icon = guikit::Icon::Plus(),
-            .disabled = st.add_field_name.empty(),
+            .disabled = m_addFieldName.empty(),
             .size = guikit::UiSize::Sm,
             .style = guikit::ButtonStyle::Soft,
             .variant = guikit::UiVariant::Primary
         });
-        if ((nf_res.submitted || add_click) && !st.add_field_name.empty()) {
-            issueStructMutate(session, st, MutateKind::StructAddField, root_name, path, {}, st.add_field_name.as_ref());
-            st.add_field_name.clear();
+        if ((nf_res.submitted || add_click) && !m_addFieldName.empty()) {
+            issueStructMutate(session, MutateKind::StructAddField, root_name, path, {}, m_addFieldName.as_ref());
+            m_addFieldName.clear();
         }
 
-        if (!st.error_msg.empty()) {
-            guikit::Tag(ui, st.error_msg.as_ref(), {.size = guikit::UiSize::Sm, .variant = guikit::UiVariant::Danger});
+        if (!m_errorMsg.empty()) {
+            guikit::Tag(ui, m_errorMsg.as_ref(), {.size = guikit::UiSize::Sm, .variant = guikit::UiVariant::Danger});
         }
     }
 
@@ -128,7 +125,7 @@ void renderStructScalarView(
     keel::Optional<MutateKind> pending_mut;
     keel::String pending_target;
 
-    if (auto tbl = guikit::Table(ui, st.table_state, cols, topts)) {
+    if (auto tbl = guikit::Table(ui, m_tableState, cols, topts)) {
         while (auto row = tbl.NextRow()) {
             const keel::usize idx = row.RowIndex();
             const WorkspaceVarEntry& entry = inspect.children[idx];
@@ -151,9 +148,9 @@ void renderStructScalarView(
                     pending_drill = InspectStep{StepKind::Field, 0u, entry.name.clone()};
                 }
                 if (menu.Item("Rename Field...", {.icon = guikit::Icon::Edit()})) {
-                    st.rename_target_field = entry.name.clone();
-                    st.rename_new_field = entry.name.clone();
-                    st.rename_field_open = true;
+                    m_renameTargetField = entry.name.clone();
+                    m_renameNewField = entry.name.clone();
+                    m_renameFieldOpen = true;
                 }
                 if (menu.Item("Duplicate Field", {.icon = guikit::Icon::Copy()})) {
                     pending_mut = MutateKind::StructDuplicateField;
@@ -171,38 +168,38 @@ void renderStructScalarView(
     if (pending_mut.has_value()) {
         if (*pending_mut == MutateKind::StructDuplicateField) {
             const keel::String dup_name = keel::format("{}_copy", pending_target);
-            issueStructMutate(session, st, *pending_mut, root_name, path, pending_target.as_ref(), dup_name.as_ref());
+            issueStructMutate(session, *pending_mut, root_name, path, pending_target.as_ref(), dup_name.as_ref());
         } else {
-            issueStructMutate(session, st, *pending_mut, root_name, path, pending_target.as_ref(), {});
+            issueStructMutate(session, *pending_mut, root_name, path, pending_target.as_ref(), {});
         }
     }
 
-    if (st.rename_field_open) {
-        if (auto modal = guikit::Modal(ui, st.rename_field_open)) {
+    if (m_renameFieldOpen) {
+        if (auto modal = guikit::Modal(ui, m_renameFieldOpen)) {
             if (auto card = guikit::Card(ui, {
                 .gap = 10.0f,
                 .padding = guikit::Padding::All(16.0f),
                 .width = 360.0f,
                 .surface = guikit::SurfaceRole::Raised
             })) {
-                guikit::Heading(ui, {.label = ui.Format("Rename field '{}'", st.rename_target_field)});
-                const guikit::Response rn_res = guikit::InputField(ui, st.rename_new_field, {
+                guikit::Heading(ui, {.label = ui.Format("Rename field '{}'", m_renameTargetField)});
+                const guikit::Response rn_res = guikit::InputField(ui, m_renameNewField, {
                     .placeholder = "New field name...",
                     .selectAllOnFocus = true
                 });
                 bool commit = rn_res.submitted;
                 if (auto row = guikit::Row(ui, {.gap = 8.0f, .justify = guikit::Justify::End})) {
                     if (guikit::Button(ui, "Cancel", {.style = guikit::ButtonStyle::Ghost})) {
-                        st.rename_field_open = false;
+                        m_renameFieldOpen = false;
                     }
-                    if (guikit::Button(ui, "Rename", {.disabled = st.rename_new_field.empty(), .variant = guikit::UiVariant::Primary})) {
+                    if (guikit::Button(ui, "Rename", {.disabled = m_renameNewField.empty(), .variant = guikit::UiVariant::Primary})) {
                         commit = true;
                     }
                 }
-                if (commit && !st.rename_new_field.empty()) {
-                    issueStructMutate(session, st, MutateKind::StructRenameField, root_name, path,
-                                      st.rename_target_field.as_ref(), st.rename_new_field.as_ref());
-                    st.rename_field_open = false;
+                if (commit && !m_renameNewField.empty()) {
+                    issueStructMutate(session, MutateKind::StructRenameField, root_name, path,
+                                      m_renameTargetField.as_ref(), m_renameNewField.as_ref());
+                    m_renameFieldOpen = false;
                 }
             }
         }
@@ -213,10 +210,9 @@ void renderStructScalarView(
     }
 }
 
-void renderStructArrayView(
+void StructInspectorView::renderStructArray(
     guikit::Context& ui,
     const InspectPathResponse& inspect,
-    StructInspectorState& st,
     const DrillStepCallback& on_drill
 ) {
     keel::Arena& arena = ui.GetArena();
@@ -255,7 +251,7 @@ void renderStructArrayView(
     topts.emptyText = "(empty struct array)";
 
     keel::Optional<InspectStep> pending_drill;
-    if (auto tbl = guikit::Table(ui, st.table_state, cols.as_ref(), topts)) {
+    if (auto tbl = guikit::Table(ui, m_tableState, cols.as_ref(), topts)) {
         while (auto row = tbl.NextRow()) {
             const keel::usize e = row.RowIndex();
             tbl.TextCellAt(0u, ui.Format("({})", e + 1u), {});
@@ -276,10 +272,9 @@ void renderStructArrayView(
     }
 }
 
-void renderCellArrayView(
+void StructInspectorView::renderCellArray(
     guikit::Context& ui,
     EngineSession& session,
-    StructInspectorState& st,
     keel::StringRef root_name,
     keel::ArrayRef<InspectStep> path,
     const InspectPathResponse& inspect,
@@ -292,7 +287,7 @@ void renderCellArrayView(
         .align = guikit::Alignment::Center
     })) {
         const keel::StringRef modes[] = {"2D Grid", "Element List"};
-        guikit::Segmented(ui, st.cell_view_mode, modes, {.size = guikit::UiSize::Sm});
+        guikit::Segmented(ui, m_cellViewMode, modes, {.size = guikit::UiSize::Sm});
         guikit::Text(
             ui,
             ui.Format("Double-click any cell to drill in ({})", formatDims(inspect.self_meta.dims, arena)),
@@ -300,11 +295,10 @@ void renderCellArrayView(
         );
     }
 
-    if (st.cell_view_mode == 0) {
-        renderMatrixGrid(
+    if (m_cellViewMode == 0) {
+        m_cellGridView.render(
             ui,
             session,
-            st.cell_grid_state,
             root_name,
             path,
             inspect.self_meta,
@@ -337,7 +331,7 @@ void renderCellArrayView(
         : 1u;
 
     keel::Optional<InspectStep> pending_drill;
-    if (auto tbl = guikit::Table(ui, st.table_state, cols, topts)) {
+    if (auto tbl = guikit::Table(ui, m_tableState, cols, topts)) {
         while (auto row = tbl.NextRow()) {
             const keel::usize idx = row.RowIndex();
             const WorkspaceVarEntry& entry = inspect.children[idx];
@@ -361,12 +355,9 @@ void renderCellArrayView(
     }
 }
 
-} // namespace
-
-void renderStructInspector(
+void StructInspectorView::render(
     guikit::Context& ui,
     EngineSession& session,
-    StructInspectorState& st,
     keel::StringRef root_name,
     keel::ArrayRef<InspectStep> path,
     const InspectPathResponse& inspect,
@@ -380,13 +371,13 @@ void renderStructInspector(
     })) {
         switch (inspect.node_kind) {
             case InspectNodeKind::StructScalar:
-                renderStructScalarView(ui, session, st, root_name, path, inspect, on_drill);
+                renderStructScalar(ui, session, root_name, path, inspect, on_drill);
                 break;
             case InspectNodeKind::StructArray:
-                renderStructArrayView(ui, inspect, st, on_drill);
+                renderStructArray(ui, inspect, on_drill);
                 break;
             case InspectNodeKind::CellArray:
-                renderCellArrayView(ui, session, st, root_name, path, inspect, on_drill);
+                renderCellArray(ui, session, root_name, path, inspect, on_drill);
                 break;
             case InspectNodeKind::MatrixOrScalar:
             default:
