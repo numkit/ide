@@ -1,0 +1,117 @@
+#pragma once
+
+#include <guikit/context.hpp>
+#include <guikit/core/main_window.hpp>
+#include <guikit/core/text_document.hpp>
+#include <guikit/fields/text_area.hpp>
+#include <guikit/views/table.hpp>
+#include <keel/array.h>
+#include <keel/core.h>
+#include <keel/function.h>
+#include <keel/smart_ptr.h>
+#include <keel/string.h>
+#include <numkit/ide/engine_session.hpp>
+#include <numkit/ide/ide_protocol.hpp>
+
+namespace numkit::ide {
+
+/// One open script document tab in the IDE code editor.
+struct ScriptDocument {
+    ScriptDocument() = default;
+    ~ScriptDocument() noexcept {
+        if (alive) {
+            *alive = false;
+        }
+    }
+
+    ScriptDocument(const ScriptDocument&) = delete;
+    ScriptDocument& operator=(const ScriptDocument&) = delete;
+
+    keel::Arc<bool> alive{keel::make_arc<bool>(true)};
+    keel::String file_path{};
+    keel::String title{};
+    guikit::TextDocument text_doc{};
+
+    keel::u64 saved_revision = 0u;
+    keel::u64 last_edit_revision = 0u;
+    keel::u64 syntax_checked_revision = 0u;
+    bool syntax_check_pending = false;
+    keel::f64 last_edit_sec = 0.0;
+    keel::usize cursor_line = 1u;
+
+    keel::Array<keel::usize> breakpoints{};
+    keel::Array<WireDiagnostic> diagnostics{};
+
+    [[nodiscard]] bool isDirty() const noexcept {
+        return text_doc.Revision() != saved_revision;
+    }
+};
+
+/// Multi-tab MATLAB script editor with live IPC diagnostics, breakpoints, call stack, and watch inspector.
+class ScriptEditorPanel {
+public:
+    using SavedCallback = keel::Function<void()>;
+
+    ScriptEditorPanel();
+
+    /// Creates a new untitled script tab (optionally seeded with `initial_code`).
+    void newUntitled(keel::StringRef initial_code = {});
+
+    /// Opens an existing `.m` / text file (or focuses it if already open). Returns true on success.
+    bool openFile(keel::StringRef path);
+
+    /// Closes the tab at `idx`.
+    void closeDocument(keel::usize idx) noexcept;
+
+    /// Saves active (or indexed) document to disk; prompts via native file dialog if untitled and `window != nullptr`.
+    bool saveDocument(keel::usize idx, guikit::MainWindow* window = nullptr, SavedCallback on_saved = {});
+    bool saveActiveDocument(guikit::MainWindow* window = nullptr, SavedCallback on_saved = {});
+
+    /// Runs the active script (debugging if breakpoints exist, `stopOnError` is enabled, or `force_debug_step` is true).
+    void runActiveScript(EngineSession& session, bool force_debug_step = false);
+
+    /// Runs only the `%%` section containing the active cursor line.
+    void runActiveSection(EngineSession& session);
+
+    /// Adds a debugger watch expression.
+    void addWatch(keel::StringRef expr);
+
+    void render(
+        guikit::Context& ui,
+        EngineSession& session,
+        guikit::MainWindow* window = nullptr,
+        SavedCallback on_saved = {}
+    );
+
+    [[nodiscard]] keel::usize documentCount() const noexcept { return m_docs.size(); }
+    [[nodiscard]] keel::i32 activeIndex() const noexcept { return m_activeTab; }
+    [[nodiscard]] ScriptDocument* activeDocument() noexcept;
+    [[nodiscard]] const ScriptDocument* activeDocument() const noexcept;
+
+    [[nodiscard]] bool stopOnError() const noexcept { return m_stopOnError; }
+    void setStopOnError(bool enabled) noexcept { m_stopOnError = enabled; }
+    [[nodiscard]] keel::StringRef lastError() const noexcept { return m_ioError.as_ref(); }
+
+private:
+    void dispatchDebugAction(EngineSession& session, ScriptDocument& doc, WireDebugAction action);
+    [[nodiscard]] keel::Array<keel::u16> collectU16Breakpoints(const ScriptDocument& doc) const;
+
+    keel::Array<keel::Arc<ScriptDocument>> m_docs{};
+    keel::i32 m_activeTab = 0;
+    keel::u32 m_untitledCounter = 1u;
+
+    bool m_stopOnError = false;
+    keel::Array<keel::String> m_watches{};
+    keel::String m_newWatchBuf{};
+    keel::String m_ioError{};
+    guikit::TableViewState m_stackTableState{};
+    guikit::TableViewState m_watchTableState{};
+
+    keel::Array<keel::String> m_diagCodeOwners{};
+    keel::Array<keel::String> m_diagMsgOwners{};
+    keel::Array<keel::String> m_dbgVarNameOwners{};
+    keel::Array<keel::String> m_dbgVarValOwners{};
+    keel::Array<keel::String> m_dbgVarTypeOwners{};
+};
+
+} // namespace numkit::ide

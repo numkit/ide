@@ -1,0 +1,155 @@
+#pragma once
+
+#include <keel/array.h>
+#include <keel/core.h>
+#include <keel/function.h>
+#include <keel/ipc.h>
+#include <keel/optional.h>
+#include <keel/process.h>
+#include <keel/result.h>
+#include <keel/string.h>
+#include <numkit/ide/ide_protocol.hpp>
+
+namespace numkit::ide {
+
+/// Out-of-process binary IPC client managing `numkit --ide-connect` lifecycle and async frame dispatch.
+class EngineSession {
+public:
+    using WakeFn = keel::Function<void()>;
+    using TileCallback = keel::Function<void(keel::u32 req_id, bool ok, VarTileResponse, keel::StringRef err)>;
+    using StatsCallback = keel::Function<void(keel::u32 req_id, bool ok, VarStatsResponse, keel::StringRef err)>;
+    using InspectCallback = keel::Function<void(keel::u32 req_id, bool ok, InspectPathResponse, keel::StringRef err)>;
+    using MutateCallback = keel::Function<void(keel::u32 req_id, MutateVarResponse)>;
+    using CompleteCallback = keel::Function<void(keel::u32 req_id, CompleteResponse)>;
+    using SyntaxCallback = keel::Function<void(keel::u32 req_id, CheckSyntaxResponse)>;
+
+    EngineSession() = default;
+    ~EngineSession();
+
+    EngineSession(const EngineSession&) = delete;
+    EngineSession& operator=(const EngineSession&) = delete;
+
+    /// Locates the `numkit` executable via explicit hint, `NUMKIT_EXE`, `<exe_dir>/numkit`, or sibling build paths.
+    [[nodiscard]] static keel::String discoverNumkitExecutable(keel::StringRef explicit_hint = {});
+
+    /// Spawns a separate `numkit --ide-connect <endpoint>` child process and connects over binary IPC.
+    [[nodiscard]] keel::Result<void> start(keel::StringRef numkit_exe_path = {}, WakeFn ui_wake = {});
+
+    /// Attaches an already-connected `IpcChannel` (primarily for deterministic channel-pair tests).
+    void attachChannel(keel::ipc::IpcChannel channel, WakeFn ui_wake = {});
+
+    /// Gracefully shuts down the remote engine and terminates the child process if needed.
+    void stop() noexcept;
+
+    /// Non-blocking UI-thread frame pump; drains all queued IPC frames and fires callbacks.
+    void poll();
+
+    // ── Requests ────────────────────────────────────────────────────────────
+    keel::u32 eval(
+        keel::StringRef code,
+        bool silent = false,
+        keel::StringRef script_dir = {},
+        keel::StringRef script_file = {}
+    );
+    void cancelEval();
+    keel::u32 refreshWorkspace();
+    keel::u32 resetWorkspace();
+    keel::u32 requestTile(const VarTileRequest& req, TileCallback on_done);
+    keel::u32 requestStats(const VarStatsRequest& req, StatsCallback on_done);
+    keel::u32 requestInspect(const InspectPathRequest& req, InspectCallback on_done);
+    keel::u32 mutateVar(const MutateVarRequest& req, MutateCallback on_done = {});
+    keel::u32 requestComplete(keel::StringRef prefix, CompleteCallback on_done);
+    keel::u32 requestCwd();
+    keel::u32 setCwd(keel::StringRef path);
+    keel::u32 checkSyntax(keel::StringRef code, SyntaxCallback on_done);
+    keel::u32 debugStart(const DebugStartRequest& req);
+    keel::u32 debugStep(const DebugStepRequest& req);
+    keel::u32 debugSelectFrame(keel::u32 depth);
+
+    // ── Session State Queries (UI thread) ───────────────────────────────────
+    [[nodiscard]] bool isConnected() const noexcept { return m_connected; }
+    [[nodiscard]] bool isBusy() const noexcept { return m_busy; }
+    [[nodiscard]] bool isDebugPaused() const noexcept { return m_connected && m_debugState.paused; }
+    [[nodiscard]] keel::u64 workspaceGeneration() const noexcept { return m_workspaceGen; }
+    [[nodiscard]] keel::u64 transcriptRevision() const noexcept { return m_transcriptRev; }
+    [[nodiscard]] keel::u64 cwdRevision() const noexcept { return m_cwdRev; }
+    [[nodiscard]] keel::u64 debugRevision() const noexcept { return m_debugRev; }
+    [[nodiscard]] keel::u64 evalErrorRevision() const noexcept { return m_evalErrorRev; }
+    [[nodiscard]] keel::StringRef transcript() const noexcept { return m_transcript.as_ref(); }
+    [[nodiscard]] keel::StringRef cwd() const noexcept { return m_cwd.as_ref(); }
+    [[nodiscard]] keel::StringRef lastError() const noexcept { return m_lastError.as_ref(); }
+    [[nodiscard]] keel::StringRef executablePath() const noexcept { return m_exePath.as_ref(); }
+    [[nodiscard]] const DebugStateResponse& debugState() const noexcept { return m_debugState; }
+    [[nodiscard]] const EvalResponse& lastEvalResponse() const noexcept { return m_lastEvalResp; }
+    [[nodiscard]] keel::StringRef lastEvalScriptFile() const noexcept { return m_lastEvalScriptFile.as_ref(); }
+    [[nodiscard]] keel::ArrayRef<WorkspaceVarEntry> workspace() const noexcept { return m_workspace; }
+
+    void clearTranscript() noexcept {
+        m_transcript.clear();
+        ++m_transcriptRev;
+    }
+
+    void appendTranscriptLine(keel::StringRef line);
+
+private:
+    static void onIpcWake(void* user_data) noexcept;
+    void handleFrame(const keel::ipc::Frame& frame);
+    [[nodiscard]] keel::u32 nextReqId() noexcept { return m_nextReqId++; }
+
+    struct PendingTile {
+        keel::u32 req_id = 0u;
+        TileCallback cb{};
+    };
+    struct PendingStats {
+        keel::u32 req_id = 0u;
+        StatsCallback cb{};
+    };
+    struct PendingInspect {
+        keel::u32 req_id = 0u;
+        InspectCallback cb{};
+    };
+    struct PendingMutate {
+        keel::u32 req_id = 0u;
+        MutateCallback cb{};
+    };
+    struct PendingComplete {
+        keel::u32 req_id = 0u;
+        CompleteCallback cb{};
+    };
+    struct PendingSyntax {
+        keel::u32 req_id = 0u;
+        SyntaxCallback cb{};
+    };
+
+    keel::ipc::IpcChannel m_channel{};
+    keel::ChildProcess m_child{};
+    WakeFn m_wake{};
+    bool m_connected = false;
+    bool m_busy = false;
+    keel::u32 m_nextReqId = 1u;
+    keel::u32 m_activeEvalReqId = 0u;
+    keel::u64 m_workspaceGen = 0u;
+    keel::u64 m_transcriptRev = 0u;
+    keel::u64 m_cwdRev = 0u;
+    keel::u64 m_debugRev = 0u;
+    keel::u64 m_evalErrorRev = 0u;
+
+    keel::String m_exePath{};
+    keel::String m_cwd{};
+    keel::String m_transcript{};
+    keel::String m_lastError{};
+    keel::String m_pendingEvalScriptFile{};
+    keel::String m_lastEvalScriptFile{};
+    EvalResponse m_lastEvalResp{};
+    DebugStateResponse m_debugState{};
+    keel::Array<WorkspaceVarEntry> m_workspace{};
+
+    keel::Array<PendingTile> m_pendingTiles{};
+    keel::Array<PendingStats> m_pendingStats{};
+    keel::Array<PendingInspect> m_pendingInspects{};
+    keel::Array<PendingMutate> m_pendingMutates{};
+    keel::Array<PendingComplete> m_pendingCompletes{};
+    keel::Array<PendingSyntax> m_pendingSyntax{};
+};
+
+} // namespace numkit::ide

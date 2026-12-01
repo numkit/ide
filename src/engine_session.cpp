@@ -1,0 +1,587 @@
+#include <numkit/ide/engine_session.hpp>
+
+#include <keel/env.h>
+#include <keel/format.h>
+#include <keel/fs.h>
+
+namespace numkit::ide {
+
+EngineSession::~EngineSession() {
+    stop();
+}
+
+void EngineSession::onIpcWake(void* user_data) noexcept {
+    auto* self = static_cast<EngineSession*>(user_data);
+    if (self && self->m_wake) {
+        self->m_wake();
+    }
+}
+
+keel::String EngineSession::discoverNumkitExecutable(keel::StringRef explicit_hint) {
+    if (!explicit_hint.empty() && keel::fs_exists(explicit_hint)) {
+        return keel::String::from(explicit_hint);
+    }
+
+    if (const auto env_exe = keel::env_get("NUMKIT_EXE"); env_exe.has_value() && keel::fs_exists(env_exe->as_ref())) {
+        return env_exe->clone();
+    }
+
+    const keel::String exe_name = keel::format("numkit{}", keel::process_exe_extension());
+
+    if (const auto exe_dir = keel::fs_exe_dir(); exe_dir.is_ok()) {
+        keel::String same_dir = keel::path_join(*exe_dir, exe_name);
+        if (keel::fs_exists(same_dir)) {
+            return same_dir;
+        }
+
+        const keel::String rel_candidates[] = {
+            keel::path_join(*exe_dir, "..", "numkit", "build/Release"),
+            keel::path_join(*exe_dir, "..", "..", "numkit/build/Release"),
+            keel::path_join(*exe_dir, "../../..", "numkit/build/Release"),
+            keel::path_join(*exe_dir, "..", "numkit", "build/Debug"),
+            keel::path_join(*exe_dir, "..", "..", "numkit/build/Debug"),
+            keel::path_join(*exe_dir, "../../..", "numkit/build/Debug"),
+            keel::path_join(*exe_dir, "..", "numkit/build"),
+            keel::path_join(*exe_dir, "..", "..", "numkit/build"),
+        };
+        for (keel::usize i = 0u; i < 8u; ++i) {
+            keel::String full = keel::path_join(rel_candidates[i].as_ref(), exe_name.as_ref());
+            if (keel::fs_exists(full)) {
+                return full;
+            }
+        }
+    }
+
+    const keel::String cwd_candidates[] = {
+        keel::path_join("numkit", "build", "Release", exe_name),
+        keel::path_join("..", "numkit", "build/Release", exe_name),
+        keel::path_join("../..", "numkit", "build/Release", exe_name),
+    };
+    for (keel::usize i = 0u; i < 3u; ++i) {
+        if (keel::fs_exists(cwd_candidates[i])) {
+            return cwd_candidates[i].clone();
+        }
+    }
+
+    return {};
+}
+
+keel::Result<void> EngineSession::start(keel::StringRef numkit_exe_path, WakeFn ui_wake) {
+    stop();
+
+    m_exePath = discoverNumkitExecutable(numkit_exe_path);
+    if (m_exePath.empty()) {
+        m_lastError = keel::String::from("Could not locate numkit executable (set NUMKIT_EXE or --numkit-exe)");
+        return keel::Error{keel::ErrorCode::NotFound, 0};
+    }
+
+    const keel::String ep = keel::ipc::make_unique_endpoint("nk-ide");
+    keel::ipc::ChannelOptions opts{};
+    opts.magic = kIdeMagic;
+
+    KEEL_TRY_ASSIGN(keel::ipc::IpcListener listener, keel::ipc::IpcListener::bind(ep.as_ref(), opts));
+
+    const keel::StringRef argv[] = {
+        m_exePath.as_ref(),
+        "--ide-connect",
+        ep.as_ref(),
+    };
+    KEEL_TRY_ASSIGN(keel::ChildProcess child, keel::ChildProcess::spawn(keel::ArrayRef<keel::StringRef>(argv, 3u)));
+
+    auto conn_res = listener.accept_timeout(5000ULL);
+    if (!conn_res.is_ok()) {
+        (void)child.kill();
+        m_lastError = keel::String::from("Timed out waiting for numkit subprocess handshake");
+        return conn_res.error();
+    }
+
+    m_child = keel::move(child);
+    attachChannel(keel::move(conn_res.value()), keel::move(ui_wake));
+
+    (void)requestCwd();
+    (void)refreshWorkspace();
+    return {};
+}
+
+void EngineSession::attachChannel(keel::ipc::IpcChannel channel, WakeFn ui_wake) {
+    m_wake = keel::move(ui_wake);
+    m_channel = keel::move(channel);
+    m_channel.set_wake_callback(&EngineSession::onIpcWake, this);
+    m_connected = m_channel.is_open();
+    m_busy = false;
+    m_lastError.clear();
+}
+
+void EngineSession::stop() noexcept {
+    if (m_channel.is_open()) {
+        m_channel.set_wake_callback(nullptr, nullptr);
+        (void)m_channel.send(keel::to_underlying(IdeMsgType::ShutdownReq), nextReqId());
+        m_channel.close();
+    }
+    if (m_child.valid()) {
+        auto wait_res = m_child.wait_for_ms(600ULL);
+        if (!wait_res.is_ok()) {
+            (void)m_child.kill();
+            (void)m_child.wait_for_ms(400ULL);
+        }
+    }
+    m_connected = false;
+    m_busy = false;
+    m_debugState = {};
+    m_pendingTiles.clear();
+    m_pendingStats.clear();
+    m_pendingInspects.clear();
+    m_pendingMutates.clear();
+    m_pendingCompletes.clear();
+    m_pendingSyntax.clear();
+}
+
+void EngineSession::appendTranscriptLine(keel::StringRef line) {
+    if (!m_transcript.empty() && m_transcript.back() != '\n') {
+        m_transcript.append("\n");
+    }
+    m_transcript.append(line);
+    m_transcript.append("\n");
+    if (m_transcript.size() > 262144u) {
+        const keel::usize trim = m_transcript.size() - 196608u;
+        m_transcript = keel::String::from(m_transcript.as_ref().substr(trim));
+    }
+    ++m_transcriptRev;
+}
+
+keel::u32 EngineSession::eval(
+    keel::StringRef code,
+    bool silent,
+    keel::StringRef script_dir,
+    keel::StringRef script_file
+) {
+    if (!m_connected) {
+        return 0u;
+    }
+    const keel::u32 id = nextReqId();
+    EvalRequest req;
+    req.code = keel::String::from(code);
+    req.script_dir = keel::String::from(script_dir);
+    req.script_file = keel::String::from(script_file);
+    req.silent = silent;
+    req.emit_workspace_snap = true;
+    auto frame = encode_eval_req(id, req);
+    if (!frame.is_ok()) {
+        return 0u;
+    }
+    if (!m_channel.send(frame.value()).is_ok()) {
+        m_connected = false;
+        m_lastError = keel::String::from("Lost IPC connection sending EvalReq");
+        return 0u;
+    }
+    if (!silent) {
+        m_busy = true;
+        m_activeEvalReqId = id;
+        m_pendingEvalScriptFile = keel::String::from(script_file);
+        const keel::StringRef prompt_pfx = isDebugPaused() ? "K>>" : ">>";
+        if (!script_file.empty()) {
+            appendTranscriptLine(keel::format("{} run '{}'", prompt_pfx, script_file).as_ref());
+        } else {
+            appendTranscriptLine(keel::format("{} {}", prompt_pfx, code).as_ref());
+        }
+    }
+    return id;
+}
+
+void EngineSession::cancelEval() {
+    if (!m_connected) return;
+    (void)m_channel.send(keel::to_underlying(IdeMsgType::CancelReq), nextReqId());
+}
+
+keel::u32 EngineSession::refreshWorkspace() {
+    if (!m_connected) return 0u;
+    const keel::u32 id = nextReqId();
+    if (!m_channel.send(keel::to_underlying(IdeMsgType::GetWorkspaceReq), id).is_ok()) {
+        m_connected = false;
+    }
+    return id;
+}
+
+keel::u32 EngineSession::resetWorkspace() {
+    if (!m_connected) return 0u;
+    const keel::u32 id = nextReqId();
+    if (!m_channel.send(keel::to_underlying(IdeMsgType::ResetWorkspaceReq), id).is_ok()) {
+        m_connected = false;
+    }
+    return id;
+}
+
+keel::u32 EngineSession::requestTile(const VarTileRequest& req, TileCallback on_done) {
+    if (!m_connected) return 0u;
+    const keel::u32 id = nextReqId();
+    auto frame = encode_var_tile_req(id, req);
+    if (!frame.is_ok()) return 0u;
+    if (!m_channel.send(frame.value()).is_ok()) {
+        m_connected = false;
+        return 0u;
+    }
+    if (on_done) {
+        m_pendingTiles.push_back(PendingTile{id, keel::move(on_done)});
+    }
+    return id;
+}
+
+keel::u32 EngineSession::requestStats(const VarStatsRequest& req, StatsCallback on_done) {
+    if (!m_connected) return 0u;
+    const keel::u32 id = nextReqId();
+    auto frame = encode_var_stats_req(id, req);
+    if (!frame.is_ok()) return 0u;
+    if (!m_channel.send(frame.value()).is_ok()) {
+        m_connected = false;
+        return 0u;
+    }
+    if (on_done) {
+        m_pendingStats.push_back(PendingStats{id, keel::move(on_done)});
+    }
+    return id;
+}
+
+keel::u32 EngineSession::requestInspect(const InspectPathRequest& req, InspectCallback on_done) {
+    if (!m_connected) return 0u;
+    const keel::u32 id = nextReqId();
+    auto frame = encode_inspect_path_req(id, req);
+    if (!frame.is_ok()) return 0u;
+    if (!m_channel.send(frame.value()).is_ok()) {
+        m_connected = false;
+        return 0u;
+    }
+    if (on_done) {
+        m_pendingInspects.push_back(PendingInspect{id, keel::move(on_done)});
+    }
+    return id;
+}
+
+keel::u32 EngineSession::mutateVar(const MutateVarRequest& req, MutateCallback on_done) {
+    if (!m_connected) return 0u;
+    const keel::u32 id = nextReqId();
+    auto frame = encode_mutate_var_req(id, req);
+    if (!frame.is_ok()) return 0u;
+    if (!m_channel.send(frame.value()).is_ok()) {
+        m_connected = false;
+        return 0u;
+    }
+    if (on_done) {
+        m_pendingMutates.push_back(PendingMutate{id, keel::move(on_done)});
+    }
+    return id;
+}
+
+keel::u32 EngineSession::requestComplete(keel::StringRef prefix, CompleteCallback on_done) {
+    if (!m_connected) return 0u;
+    const keel::u32 id = nextReqId();
+    auto frame = encode_complete_req(id, prefix);
+    if (!frame.is_ok()) return 0u;
+    if (!m_channel.send(frame.value()).is_ok()) {
+        m_connected = false;
+        return 0u;
+    }
+    if (on_done) {
+        m_pendingCompletes.push_back(PendingComplete{id, keel::move(on_done)});
+    }
+    return id;
+}
+
+keel::u32 EngineSession::requestCwd() {
+    if (!m_connected) return 0u;
+    const keel::u32 id = nextReqId();
+    (void)m_channel.send(keel::to_underlying(IdeMsgType::GetCwdReq), id);
+    return id;
+}
+
+keel::u32 EngineSession::setCwd(keel::StringRef path) {
+    if (!m_connected) return 0u;
+    const keel::u32 id = nextReqId();
+    auto frame = encode_set_cwd_req(id, path);
+    if (frame.is_ok()) {
+        (void)m_channel.send(frame.value());
+    }
+    return id;
+}
+
+keel::u32 EngineSession::checkSyntax(keel::StringRef code, SyntaxCallback on_done) {
+    if (!m_connected) return 0u;
+    const keel::u32 id = nextReqId();
+    auto frame = encode_check_syntax_req(id, code);
+    if (!frame.is_ok()) return 0u;
+    if (!m_channel.send(frame.value()).is_ok()) {
+        m_connected = false;
+        return 0u;
+    }
+    if (on_done) {
+        m_pendingSyntax.push_back(PendingSyntax{id, keel::move(on_done)});
+    }
+    return id;
+}
+
+keel::u32 EngineSession::debugStart(const DebugStartRequest& req) {
+    if (!m_connected) return 0u;
+    const keel::u32 id = nextReqId();
+    auto frame = encode_debug_start_req(id, req);
+    if (!frame.is_ok()) return 0u;
+    if (!m_channel.send(frame.value()).is_ok()) {
+        m_connected = false;
+        return 0u;
+    }
+    m_busy = true;
+    m_activeEvalReqId = id;
+    if (!req.script_file.empty()) {
+        appendTranscriptLine(keel::format(">> debug '{}'", req.script_file).as_ref());
+    }
+    return id;
+}
+
+keel::u32 EngineSession::debugStep(const DebugStepRequest& req) {
+    if (!m_connected) return 0u;
+    const keel::u32 id = nextReqId();
+    auto frame = encode_debug_step_req(id, req);
+    if (!frame.is_ok()) return 0u;
+    if (!m_channel.send(frame.value()).is_ok()) {
+        m_connected = false;
+        return 0u;
+    }
+    m_busy = true;
+    m_activeEvalReqId = id;
+    return id;
+}
+
+keel::u32 EngineSession::debugSelectFrame(keel::u32 depth) {
+    if (!m_connected) return 0u;
+    const keel::u32 id = nextReqId();
+    auto frame = encode_debug_select_frame_req(id, depth);
+    if (!frame.is_ok()) return 0u;
+    if (!m_channel.send(frame.value()).is_ok()) {
+        m_connected = false;
+        return 0u;
+    }
+    return id;
+}
+
+void EngineSession::poll() {
+    if (!m_connected || !m_channel.is_open()) {
+        return;
+    }
+
+    for (keel::usize batch = 0u; batch < 256u; ++batch) {
+        auto rx = m_channel.try_recv();
+        if (!rx.is_ok()) {
+            m_connected = false;
+            m_busy = false;
+            m_lastError = keel::String::from("IPC channel closed");
+            return;
+        }
+        if (!rx.value().has_value()) {
+            break;
+        }
+        handleFrame(rx.value().value());
+    }
+}
+
+void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
+    const IdeMsgType mt = static_cast<IdeMsgType>(frame.msg_type);
+    switch (mt) {
+        case IdeMsgType::StdoutChunkEvt: {
+            auto evt = decode_stdout_chunk(frame.bytes());
+            if (evt.is_ok()) {
+                if (evt.value().clear_screen) {
+                    m_transcript.clear();
+                } else {
+                    m_transcript.append(evt.value().text.as_ref());
+                }
+                ++m_transcriptRev;
+            }
+            break;
+        }
+        case IdeMsgType::EvalResp: {
+            auto er = decode_eval_resp(frame.bytes());
+            if (frame.request_id == m_activeEvalReqId) {
+                m_busy = false;
+                m_activeEvalReqId = 0u;
+            }
+            if (er.is_ok()) {
+                m_lastEvalResp = keel::move(er.value());
+                m_lastEvalScriptFile = m_pendingEvalScriptFile.clone();
+                m_pendingEvalScriptFile.clear();
+                ++m_evalErrorRev;
+                if (!m_lastEvalResp.ok) {
+                    if (m_lastEvalResp.cancelled) {
+                        appendTranscriptLine("^C Execution interrupted");
+                    } else if (!m_lastEvalResp.error_msg.empty()) {
+                        appendTranscriptLine(keel::format("Error: {}", m_lastEvalResp.error_msg).as_ref());
+                    }
+                }
+            }
+            break;
+        }
+        case IdeMsgType::WorkspaceSnapResp: {
+            auto snap = decode_workspace_snap(frame.bytes());
+            if (snap.is_ok()) {
+                m_workspace = keel::move(snap.value().variables);
+                ++m_workspaceGen;
+            }
+            break;
+        }
+        case IdeMsgType::CwdResp: {
+            auto cr = decode_cwd_resp(frame.bytes());
+            if (cr.is_ok() && cr.value().ok) {
+                m_cwd = keel::move(cr.value().path);
+                ++m_cwdRev;
+            }
+            break;
+        }
+        case IdeMsgType::VarTileResp: {
+            for (keel::usize i = 0u; i < m_pendingTiles.size(); ++i) {
+                if (m_pendingTiles[i].req_id == frame.request_id) {
+                    TileCallback cb = keel::move(m_pendingTiles[i].cb);
+                    m_pendingTiles.swap_remove(i);
+                    auto tr = decode_var_tile_resp(frame.bytes());
+                    if (tr.is_ok()) {
+                        cb(frame.request_id, true, keel::move(tr.value()), {});
+                    } else {
+                        cb(frame.request_id, false, VarTileResponse{}, "Failed to decode tile");
+                    }
+                    break;
+                }
+            }
+            break;
+        }
+        case IdeMsgType::VarStatsResp: {
+            for (keel::usize i = 0u; i < m_pendingStats.size(); ++i) {
+                if (m_pendingStats[i].req_id == frame.request_id) {
+                    StatsCallback cb = keel::move(m_pendingStats[i].cb);
+                    m_pendingStats.swap_remove(i);
+                    auto sr = decode_var_stats_resp(frame.bytes());
+                    if (sr.is_ok()) {
+                        cb(frame.request_id, true, sr.value(), {});
+                    } else {
+                        cb(frame.request_id, false, VarStatsResponse{}, "Failed to decode stats");
+                    }
+                    break;
+                }
+            }
+            break;
+        }
+        case IdeMsgType::InspectPathResp: {
+            for (keel::usize i = 0u; i < m_pendingInspects.size(); ++i) {
+                if (m_pendingInspects[i].req_id == frame.request_id) {
+                    InspectCallback cb = keel::move(m_pendingInspects[i].cb);
+                    m_pendingInspects.swap_remove(i);
+                    auto ir = decode_inspect_path_resp(frame.bytes());
+                    if (ir.is_ok()) {
+                        cb(frame.request_id, true, keel::move(ir.value()), {});
+                    } else {
+                        cb(frame.request_id, false, InspectPathResponse{}, "Failed to decode inspect");
+                    }
+                    break;
+                }
+            }
+            break;
+        }
+        case IdeMsgType::MutateVarResp: {
+            for (keel::usize i = 0u; i < m_pendingMutates.size(); ++i) {
+                if (m_pendingMutates[i].req_id == frame.request_id) {
+                    MutateCallback cb = keel::move(m_pendingMutates[i].cb);
+                    m_pendingMutates.swap_remove(i);
+                    auto mr = decode_mutate_var_resp(frame.bytes());
+                    if (mr.is_ok()) {
+                        cb(frame.request_id, keel::move(mr.value()));
+                    } else {
+                        MutateVarResponse fail;
+                        fail.ok = false;
+                        fail.error_msg = keel::String::from("Failed to decode mutate response");
+                        cb(frame.request_id, keel::move(fail));
+                    }
+                    break;
+                }
+            }
+            break;
+        }
+        case IdeMsgType::CompleteResp: {
+            for (keel::usize i = 0u; i < m_pendingCompletes.size(); ++i) {
+                if (m_pendingCompletes[i].req_id == frame.request_id) {
+                    CompleteCallback cb = keel::move(m_pendingCompletes[i].cb);
+                    m_pendingCompletes.swap_remove(i);
+                    auto cr = decode_complete_resp(frame.bytes());
+                    if (cr.is_ok()) {
+                        cb(frame.request_id, keel::move(cr.value()));
+                    } else {
+                        cb(frame.request_id, CompleteResponse{});
+                    }
+                    break;
+                }
+            }
+            break;
+        }
+        case IdeMsgType::CheckSyntaxResp: {
+            for (keel::usize i = 0u; i < m_pendingSyntax.size(); ++i) {
+                if (m_pendingSyntax[i].req_id == frame.request_id) {
+                    SyntaxCallback cb = keel::move(m_pendingSyntax[i].cb);
+                    m_pendingSyntax.swap_remove(i);
+                    auto sr = decode_check_syntax_resp(frame.bytes());
+                    if (sr.is_ok()) {
+                        cb(frame.request_id, keel::move(sr.value()));
+                    } else {
+                        cb(frame.request_id, CheckSyntaxResponse{});
+                    }
+                    break;
+                }
+            }
+            break;
+        }
+        case IdeMsgType::DebugStateResp: {
+            if (frame.request_id == m_activeEvalReqId) {
+                m_busy = false;
+                m_activeEvalReqId = 0u;
+            }
+            auto dr = decode_debug_state_resp(frame.bytes());
+            if (dr.is_ok()) {
+                m_debugState = keel::move(dr.value());
+                ++m_debugRev;
+                if (!m_debugState.paused && !m_debugState.error_msg.empty()) {
+                    appendTranscriptLine(keel::format("Error: {}", m_debugState.error_msg).as_ref());
+                }
+            }
+            break;
+        }
+        case IdeMsgType::ErrorResp: {
+            auto err = decode_error_resp(frame.bytes());
+            const keel::StringRef msg = err.is_ok() ? err.value().message.as_ref() : keel::StringRef("Engine error");
+            m_lastError = keel::String::from(msg);
+            for (keel::usize i = 0u; i < m_pendingTiles.size(); ++i) {
+                if (m_pendingTiles[i].req_id == frame.request_id) {
+                    TileCallback cb = keel::move(m_pendingTiles[i].cb);
+                    m_pendingTiles.swap_remove(i);
+                    cb(frame.request_id, false, VarTileResponse{}, msg);
+                    return;
+                }
+            }
+            for (keel::usize i = 0u; i < m_pendingInspects.size(); ++i) {
+                if (m_pendingInspects[i].req_id == frame.request_id) {
+                    InspectCallback cb = keel::move(m_pendingInspects[i].cb);
+                    m_pendingInspects.swap_remove(i);
+                    cb(frame.request_id, false, InspectPathResponse{}, msg);
+                    return;
+                }
+            }
+            for (keel::usize i = 0u; i < m_pendingStats.size(); ++i) {
+                if (m_pendingStats[i].req_id == frame.request_id) {
+                    StatsCallback cb = keel::move(m_pendingStats[i].cb);
+                    m_pendingStats.swap_remove(i);
+                    cb(frame.request_id, false, VarStatsResponse{}, msg);
+                    return;
+                }
+            }
+            break;
+        }
+        case IdeMsgType::PongResp:
+        case IdeMsgType::VarShapeResp:
+        default:
+            break;
+    }
+}
+
+} // namespace numkit::ide

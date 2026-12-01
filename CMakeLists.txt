@@ -1,0 +1,212 @@
+cmake_minimum_required(VERSION 3.21)
+project(numkit_ide VERSION 0.1.0 LANGUAGES CXX C)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+if(MSVC)
+    add_compile_options(/utf-8 /Zc:__cplusplus /MP)
+endif()
+
+option(NUMKIT_IDE_BUILD_APP "Build the numkit_ide desktop/WASM executable" ON)
+option(NUMKIT_IDE_BUILD_TESTS "Build numkit_ide headless UI + IPC tests" ${PROJECT_IS_TOP_LEVEL})
+option(NUMKIT_IDE_WARNINGS_AS_ERRORS "Treat compiler warnings as errors on numkit_ide targets" ON)
+
+if(NUMKIT_IDE_BUILD_TESTS)
+    enable_testing()
+endif()
+
+include(FetchContent)
+
+# Keep subproject tests/examples disabled so our build and CTest stay focused.
+set(KEEL_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(KEEL_COMPRESS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(KEEL_IMAGEFILE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(KEEL_FONT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(KEEL_IPC_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(GUIKIT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(GUIKIT_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(GUIKIT_TEXT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(GUIKIT_TEXT_USE_FREETYPE OFF CACHE BOOL "" FORCE)
+set(GUIKIT_NATIVE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(GUIKIT_NATIVE_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(GUIKIT_NATIVE_INSTALL OFF CACHE BOOL "" FORCE)
+
+# ── 1. Keel Foundation & IPC (zero engine dependencies) ─────────────────────
+foreach(_dep_spec IN ITEMS
+    "keel|keel::keel|../../keelcpp/keel|https://github.com/keelcpp/keel.git|main"
+    "keel_compress|keel::compress|../../keelcpp/compress|https://github.com/keelcpp/compress.git|main"
+    "keel_imagefile|keel::imagefile|../../keelcpp/imagefile|https://github.com/keelcpp/imagefile.git|main"
+    "keel_font|keel::font|../../keelcpp/font|https://github.com/keelcpp/font.git|main"
+    "keel_ipc|keel::ipc|../../keelcpp/ipc|https://github.com/keelcpp/ipc.git|940d714191bc53d2cd0f7125c603bde581603209"
+)
+    string(REPLACE "|" ";" _parts "${_dep_spec}")
+    list(GET _parts 0 _name)
+    list(GET _parts 1 _target)
+    list(GET _parts 2 _local_rel)
+    list(GET _parts 3 _git_url)
+    list(GET _parts 4 _git_tag)
+
+    if(NOT TARGET "${_target}")
+        get_filename_component(_local_abs "${CMAKE_CURRENT_SOURCE_DIR}/${_local_rel}" ABSOLUTE)
+        if(EXISTS "${_local_abs}/CMakeLists.txt")
+            message(STATUS "numkit/ide: using local ${_name} from ${_local_abs}")
+            add_subdirectory("${_local_abs}" "${CMAKE_CURRENT_BINARY_DIR}/_deps/${_name}" EXCLUDE_FROM_ALL)
+        else()
+            FetchContent_Declare(${_name} GIT_REPOSITORY "${_git_url}" GIT_TAG "${_git_tag}")
+            FetchContent_MakeAvailable(${_name})
+        endif()
+    endif()
+endforeach()
+
+# ── 2. GuiKit Core, Text & Native Backends (text must precede native!) ──────
+foreach(_gk_spec IN ITEMS
+    "guikit|guikit::core|../../guikit/bundle/guikit|../../guikit/guikit|https://github.com/guikit/guikit.git|main"
+    "guikit_text|guikit::text|../../guikit/bundle/text|../../guikit/text|https://github.com/guikit/text.git|main"
+    "guikit_native|guikit::native|../../guikit/bundle/native|../../guikit/native|https://github.com/guikit/native.git|main"
+)
+    string(REPLACE "|" ";" _parts "${_gk_spec}")
+    list(GET _parts 0 _name)
+    list(GET _parts 1 _target)
+    list(GET _parts 2 _bundle_rel)
+    list(GET _parts 3 _plain_rel)
+    list(GET _parts 4 _git_url)
+    list(GET _parts 5 _git_tag)
+
+    if(NOT TARGET "${_target}")
+        get_filename_component(_bundle_abs "${CMAKE_CURRENT_SOURCE_DIR}/${_bundle_rel}" ABSOLUTE)
+        get_filename_component(_plain_abs "${CMAKE_CURRENT_SOURCE_DIR}/${_plain_rel}" ABSOLUTE)
+        if(EXISTS "${_bundle_abs}/CMakeLists.txt")
+            message(STATUS "numkit/ide: using local ${_name} from ${_bundle_abs}")
+            add_subdirectory("${_bundle_abs}" "${CMAKE_CURRENT_BINARY_DIR}/_deps/${_name}" EXCLUDE_FROM_ALL)
+        elseif(EXISTS "${_plain_abs}/CMakeLists.txt")
+            message(STATUS "numkit/ide: using local ${_name} from ${_plain_abs}")
+            add_subdirectory("${_plain_abs}" "${CMAKE_CURRENT_BINARY_DIR}/_deps/${_name}" EXCLUDE_FROM_ALL)
+        else()
+            FetchContent_Declare(${_name} GIT_REPOSITORY "${_git_url}" GIT_TAG "${_git_tag}")
+            FetchContent_MakeAvailable(${_name})
+        endif()
+    endif()
+endforeach()
+
+# ── 3. Pure Engine-Free Binary Protocol Header (ide_protocol.hpp only) ─────
+get_filename_component(_LOCAL_NUMKIT_INC "${CMAKE_CURRENT_SOURCE_DIR}/../numkit/include" ABSOLUTE)
+if(EXISTS "${_LOCAL_NUMKIT_INC}/numkit/ide/ide_protocol.hpp")
+    set(NUMKIT_PROTOCOL_INCLUDE_DIR "${_LOCAL_NUMKIT_INC}" CACHE PATH "Directory containing numkit/ide/ide_protocol.hpp")
+else()
+    message(FATAL_ERROR "numkit/ide/ide_protocol.hpp not found under ${_LOCAL_NUMKIT_INC}")
+endif()
+
+# ── 4. Library: numkit_ide_core ─────────────────────────────────────────────
+set(NUMKIT_IDE_CORE_SOURCES
+    src/value_formatter.cpp
+    src/tile_cache.cpp
+    src/engine_session.cpp
+    src/views/matrix_grid.cpp
+    src/views/struct_inspector.cpp
+    src/views/inspector_panel.cpp
+    src/views/workspace_panel.cpp
+    src/views/command_panel.cpp
+    src/views/current_folder_panel.cpp
+    src/views/script_editor_panel.cpp
+    src/ide_app.cpp
+)
+
+add_library(numkit_ide_core STATIC ${NUMKIT_IDE_CORE_SOURCES})
+add_library(numkit::ide_core ALIAS numkit_ide_core)
+
+target_compile_features(numkit_ide_core PUBLIC cxx_std_20)
+target_include_directories(numkit_ide_core
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<BUILD_INTERFACE:${NUMKIT_PROTOCOL_INCLUDE_DIR}>
+)
+target_link_libraries(numkit_ide_core
+    PUBLIC
+        guikit::core
+        keel::ipc
+        keel::keel
+)
+
+guikit_enforce_guidelines(numkit_ide_core
+    SCOPE ALL
+    BAN_RAW_INTS ALL
+    BAN_RAW_FLOATS ALL
+    ALLOW_STDEXCEPT OFF
+    ALLOW_STDEXCEPT_IN_HEADERS OFF
+    WARNINGS ON
+    WARNINGS_AS_ERRORS ${NUMKIT_IDE_WARNINGS_AS_ERRORS}
+    HEADERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    STANDALONE_HEADERS ${NUMKIT_IDE_BUILD_TESTS}
+    TEST_NAME numkit_ide_header_purity
+    ALLOWED_INCLUDE_ROOTS
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        "${NUMKIT_PROTOCOL_INCLUDE_DIR}"
+    ALLOWED_ANGLE_PREFIXES "keel/" "numkit/ide/" "guikit/"
+    FORBID_HEADERS
+        "numkit/core/engine.hpp"
+        "numkit/core/standard_engine.hpp"
+        "numkit/value/value.hpp"
+)
+
+# ── 5. Executable: numkit_ide ───────────────────────────────────────────────
+if(NUMKIT_IDE_BUILD_APP)
+    add_executable(numkit_ide apps/numkit_ide/main.cpp)
+    target_link_libraries(numkit_ide
+        PRIVATE
+            numkit_ide_core
+            guikit::native
+            guikit::text
+    )
+    guikit_enforce_guidelines(numkit_ide
+        SCOPE ALL
+        BAN_RAW_INTS ALL
+        BAN_RAW_FLOATS ALL
+        ALLOW_STDEXCEPT OFF
+        ALLOW_STDEXCEPT_IN_HEADERS OFF
+        WARNINGS ON
+        WARNINGS_AS_ERRORS ${NUMKIT_IDE_WARNINGS_AS_ERRORS}
+        ALLOWED_INCLUDE_ROOTS
+            "${CMAKE_CURRENT_SOURCE_DIR}/include"
+            "${NUMKIT_PROTOCOL_INCLUDE_DIR}"
+        ALLOWED_ANGLE_PREFIXES "keel/" "numkit/ide/" "guikit/"
+        FORBID_HEADERS
+            "numkit/core/engine.hpp"
+            "numkit/core/standard_engine.hpp"
+            "numkit/value/value.hpp"
+    )
+endif()
+
+# ── 6. Headless UI + IPC End-to-End Tests ───────────────────────────────────
+if(NUMKIT_IDE_BUILD_TESTS)
+    add_executable(test_ide tests/test_ide.cpp)
+    target_link_libraries(test_ide
+        PRIVATE
+            numkit_ide_core
+            guikit::core
+            keel::ipc
+    )
+    guikit_enforce_guidelines(test_ide
+        SCOPE ALL
+        BAN_RAW_INTS ALL
+        BAN_RAW_FLOATS ALL
+        ALLOW_STDEXCEPT OFF
+        ALLOW_STDEXCEPT_IN_HEADERS OFF
+        WARNINGS ON
+        WARNINGS_AS_ERRORS ${NUMKIT_IDE_WARNINGS_AS_ERRORS}
+        ALLOWED_INCLUDE_ROOTS
+            "${CMAKE_CURRENT_SOURCE_DIR}/include"
+            "${NUMKIT_PROTOCOL_INCLUDE_DIR}"
+        ALLOWED_ANGLE_PREFIXES "keel/" "numkit/ide/" "guikit/"
+        FORBID_HEADERS
+            "numkit/core/engine.hpp"
+            "numkit/core/standard_engine.hpp"
+            "numkit/value/value.hpp"
+    )
+    add_test(NAME test_ide COMMAND test_ide)
+endif()
