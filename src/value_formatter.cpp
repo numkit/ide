@@ -4,6 +4,7 @@
 #include <keel/format.h>
 #include <keel/math.h>
 #include <keel/memory.h>
+#include <keel/number.h>
 
 namespace numkit::ide {
 
@@ -28,53 +29,68 @@ template <typename T>
     return true;
 }
 
-[[nodiscard]] keel::StringRef formatFloatArena(keel::f64 v, NumericFormat fmt, keel::Arena& arena) {
-    if (keel::is_nan(v)) return "NaN";
-    if (keel::is_inf(v)) return (v < 0.0) ? "-Inf" : "Inf";
-    if (v == 0.0) v = 0.0; // normalize -0.0
-
-    switch (fmt) {
-        case NumericFormat::Long:
-            return keel::format_arena(arena, "{:.15g}", v);
-        case NumericFormat::Compact:
-            return keel::format_arena(arena, "{:.4g}", v);
-        case NumericFormat::Scientific:
-            return keel::format_arena(arena, "{:.4e}", v);
-        case NumericFormat::Hex: {
-            keel::u64 bits = 0u;
-            keel::mem_copy(&bits, &v, sizeof(bits));
-            return keel::format_arena(arena, "{:#018x}", bits);
-        }
-        case NumericFormat::Short:
-        default: {
-            const keel::f64 av = keel::abs(v);
-            if (av == 0.0 || (av >= 1e-4 && av < 1e6)) {
-                return keel::format_arena(arena, "{:.6g}", v);
-            }
-            return keel::format_arena(arena, "{:.4e}", v);
-        }
+[[nodiscard]] keel::StringRef formatFixedArena(keel::f64 v, keel::i32 prec, keel::Arena& arena) {
+    switch (keel::clamp(prec, 0, 8)) {
+        case 0: return keel::format_arena(arena, "{:.0f}", v);
+        case 1: return keel::format_arena(arena, "{:.1f}", v);
+        case 2: return keel::format_arena(arena, "{:.2f}", v);
+        case 3: return keel::format_arena(arena, "{:.3f}", v);
+        case 4: return keel::format_arena(arena, "{:.4f}", v);
+        case 5: return keel::format_arena(arena, "{:.5f}", v);
+        case 6: return keel::format_arena(arena, "{:.6f}", v);
+        case 7: return keel::format_arena(arena, "{:.7f}", v);
+        default: return keel::format_arena(arena, "{:.8f}", v);
     }
 }
 
-[[nodiscard]] keel::StringRef formatComplexArena(keel::c64 z, NumericFormat fmt, keel::Arena& arena) {
-    const keel::StringRef re_s = formatFloatArena(z.re, fmt, arena);
+[[nodiscard]] keel::StringRef formatExpArena(keel::f64 v, keel::i32 prec, keel::Arena& arena) {
+    switch (keel::clamp(prec, 0, 8)) {
+        case 0: return keel::format_arena(arena, "{:.0e}", v);
+        case 1: return keel::format_arena(arena, "{:.1e}", v);
+        case 2: return keel::format_arena(arena, "{:.2e}", v);
+        case 3: return keel::format_arena(arena, "{:.3e}", v);
+        case 4: return keel::format_arena(arena, "{:.4e}", v);
+        case 5: return keel::format_arena(arena, "{:.5e}", v);
+        case 6: return keel::format_arena(arena, "{:.6e}", v);
+        case 7: return keel::format_arena(arena, "{:.7e}", v);
+        default: return keel::format_arena(arena, "{:.8e}", v);
+    }
+}
+
+[[nodiscard]] keel::StringRef formatComplexArena(
+    keel::c64 z,
+    NotationMode mode,
+    keel::i32 precision,
+    keel::Arena& arena
+) {
+    const keel::StringRef re_s = formatNumber(z.re, mode, precision, arena);
     const keel::f64 abs_im = keel::abs(z.im);
-    const keel::StringRef im_s = formatFloatArena(abs_im, fmt, arena);
+    const keel::StringRef im_s = formatNumber(abs_im, mode, precision, arena);
     const char sign = (z.im < 0.0) ? '-' : '+';
-    return keel::format_arena(arena, "{} {}{}i", re_s, sign, im_s);
+    return keel::format_arena(arena, "{}{}{}i", re_s, sign, im_s);
+}
+
+[[nodiscard]] keel::StringRef trimAscii(keel::StringRef s) noexcept {
+    keel::usize a = 0u;
+    keel::usize b = s.size();
+    while (a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r' || s[a] == '\n')) {
+        ++a;
+    }
+    while (b > a && (s[b - 1u] == ' ' || s[b - 1u] == '\t' || s[b - 1u] == '\r' || s[b - 1u] == '\n')) {
+        --b;
+    }
+    return s.substr(a, b - a);
 }
 
 } // namespace
 
-keel::StringRef numericFormatLabel(NumericFormat fmt) noexcept {
-    switch (fmt) {
-        case NumericFormat::Short:      return "Short";
-        case NumericFormat::Long:       return "Long";
-        case NumericFormat::Compact:    return "Compact";
-        case NumericFormat::Scientific: return "Scientific";
-        case NumericFormat::Hex:        return "Hex";
+keel::StringRef notationModeLabel(NotationMode mode) noexcept {
+    switch (mode) {
+        case NotationMode::Fixed: return "fixed";
+        case NotationMode::Exp:   return "exp";
+        case NotationMode::Auto:  return "auto";
     }
-    return "Short";
+    return "fixed";
 }
 
 keel::StringRef formatDims(keel::ArrayRef<keel::u64> dims, keel::Arena& arena) {
@@ -107,18 +123,61 @@ keel::StringRef formatBytes(keel::u64 bytes, keel::Arena& arena) {
     return keel::format_arena(arena, "{:.2f} GB", gb);
 }
 
+keel::StringRef formatNumber(
+    keel::f64 val,
+    NotationMode mode,
+    keel::i32 precision,
+    keel::Arena& arena
+) {
+    if (keel::is_nan(val)) return "NaN";
+    if (keel::is_inf(val)) return (val < 0.0) ? "-Inf" : "Inf";
+    if (val == 0.0) val = 0.0; // normalize -0.0
+
+    switch (mode) {
+        case NotationMode::Fixed:
+            return formatFixedArena(val, precision, arena);
+        case NotationMode::Exp:
+            return formatExpArena(val, precision, arena);
+        case NotationMode::Auto:
+        default: {
+            if (val == 0.0) {
+                return "0";
+            }
+            const keel::f64 av = keel::abs(val);
+            if (av < 10000.0 && keel::floor(val) == val) {
+                return keel::format_arena(arena, "{}", keel::as<keel::i64>(val));
+            }
+            if (av >= 1e5 || (av > 0.0 && av < 1e-3)) {
+                return formatExpArena(val, precision, arena);
+            }
+            return formatFixedArena(val, precision, arena);
+        }
+    }
+}
+
 keel::StringRef formatStat(keel::f64 val, bool valid, keel::Arena& arena) {
-    if (!valid) {
+    if (!valid || !keel::is_finite(val)) {
         return "-";
     }
-    return formatFloatArena(val, NumericFormat::Short, arena);
+    if (val == 0.0) {
+        return "0";
+    }
+    const keel::f64 av = keel::abs(val);
+    if (av < 1e-3 || av >= 1e6) {
+        return keel::format_arena(arena, "{:.2e}", val);
+    }
+    if (av < 1e15 && keel::floor(val) == val) {
+        return keel::format_arena(arena, "{}", keel::as<keel::i64>(val));
+    }
+    return keel::format_arena(arena, "{:.5g}", val);
 }
 
 keel::StringRef formatTileCell(
     const VarTileResponse& tile,
     keel::u32 local_row,
     keel::u32 local_col,
-    NumericFormat fmt,
+    NotationMode mode,
+    keel::i32 precision,
     keel::Arena& arena
 ) {
     if (local_row >= tile.tile_rows || local_col >= tile.tile_cols) {
@@ -129,22 +188,17 @@ keel::StringRef formatTileCell(
         case WireDType::Float64: {
             keel::f64 v = 0.0;
             if (!readTileTyped(tile, local_row, local_col, v)) return {};
-            return formatFloatArena(v, fmt, arena);
+            return formatNumber(v, mode, precision, arena);
         }
         case WireDType::Float32: {
             keel::f32 v = 0.0f;
             if (!readTileTyped(tile, local_row, local_col, v)) return {};
-            if (fmt == NumericFormat::Hex) {
-                keel::u32 bits = 0u;
-                keel::mem_copy(&bits, &v, sizeof(bits));
-                return keel::format_arena(arena, "{:#010x}", bits);
-            }
-            return formatFloatArena(keel::as<keel::f64>(v), fmt, arena);
+            return formatNumber(keel::as<keel::f64>(v), mode, precision, arena);
         }
         case WireDType::Complex64: {
             keel::c64 z{};
             if (!readTileTyped(tile, local_row, local_col, z)) return {};
-            return formatComplexArena(z, fmt, arena);
+            return formatComplexArena(z, mode, precision, arena);
         }
         case WireDType::Logical: {
             keel::u8 v = 0u;
@@ -160,57 +214,57 @@ keel::StringRef formatTileCell(
         case WireDType::Int8: {
             keel::i8 v = 0;
             if (!readTileTyped(tile, local_row, local_col, v)) return {};
-            return (fmt == NumericFormat::Hex)
-                ? keel::format_arena(arena, "{:#04x}", keel::as<keel::u8>(v))
+            return (mode == NotationMode::Exp)
+                ? formatExpArena(keel::as<keel::f64>(v), precision, arena)
                 : keel::format_arena(arena, "{}", v);
         }
         case WireDType::Int16: {
             keel::i16 v = 0;
             if (!readTileTyped(tile, local_row, local_col, v)) return {};
-            return (fmt == NumericFormat::Hex)
-                ? keel::format_arena(arena, "{:#06x}", keel::as<keel::u16>(v))
+            return (mode == NotationMode::Exp)
+                ? formatExpArena(keel::as<keel::f64>(v), precision, arena)
                 : keel::format_arena(arena, "{}", v);
         }
         case WireDType::Int32: {
             keel::i32 v = 0;
             if (!readTileTyped(tile, local_row, local_col, v)) return {};
-            return (fmt == NumericFormat::Hex)
-                ? keel::format_arena(arena, "{:#010x}", keel::as<keel::u32>(v))
+            return (mode == NotationMode::Exp)
+                ? formatExpArena(keel::as<keel::f64>(v), precision, arena)
                 : keel::format_arena(arena, "{}", v);
         }
         case WireDType::Int64: {
             keel::i64 v = 0;
             if (!readTileTyped(tile, local_row, local_col, v)) return {};
-            return (fmt == NumericFormat::Hex)
-                ? keel::format_arena(arena, "{:#018x}", keel::as<keel::u64>(v))
+            return (mode == NotationMode::Exp)
+                ? formatExpArena(keel::as<keel::f64>(v), precision, arena)
                 : keel::format_arena(arena, "{}", v);
         }
         case WireDType::UInt8: {
             keel::u8 v = 0u;
             if (!readTileTyped(tile, local_row, local_col, v)) return {};
-            return (fmt == NumericFormat::Hex)
-                ? keel::format_arena(arena, "{:#04x}", v)
+            return (mode == NotationMode::Exp)
+                ? formatExpArena(keel::as<keel::f64>(v), precision, arena)
                 : keel::format_arena(arena, "{}", v);
         }
         case WireDType::UInt16: {
             keel::u16 v = 0u;
             if (!readTileTyped(tile, local_row, local_col, v)) return {};
-            return (fmt == NumericFormat::Hex)
-                ? keel::format_arena(arena, "{:#06x}", v)
+            return (mode == NotationMode::Exp)
+                ? formatExpArena(keel::as<keel::f64>(v), precision, arena)
                 : keel::format_arena(arena, "{}", v);
         }
         case WireDType::UInt32: {
             keel::u32 v = 0u;
             if (!readTileTyped(tile, local_row, local_col, v)) return {};
-            return (fmt == NumericFormat::Hex)
-                ? keel::format_arena(arena, "{:#010x}", v)
+            return (mode == NotationMode::Exp)
+                ? formatExpArena(keel::as<keel::f64>(v), precision, arena)
                 : keel::format_arena(arena, "{}", v);
         }
         case WireDType::UInt64: {
             keel::u64 v = 0u;
             if (!readTileTyped(tile, local_row, local_col, v)) return {};
-            return (fmt == NumericFormat::Hex)
-                ? keel::format_arena(arena, "{:#018x}", v)
+            return (mode == NotationMode::Exp)
+                ? formatExpArena(keel::as<keel::f64>(v), precision, arena)
                 : keel::format_arena(arena, "{}", v);
         }
         default: {
@@ -229,19 +283,79 @@ keel::String formatTileCellForEdit(
     keel::u32 local_col
 ) {
     keel::Arena scratch(1024u);
-    if (tile.dtype == WireDType::Char) {
-        keel::u8 ch = 0u;
-        if (readTileTyped(tile, local_row, local_col, ch)) {
-            const char s[2] = {static_cast<char>(ch), '\0'};
-            return keel::format("'{}'", s);
+    switch (tile.dtype) {
+        case WireDType::Float64: {
+            keel::f64 v = 0.0;
+            if (readTileTyped(tile, local_row, local_col, v)) {
+                if (keel::is_nan(v)) return keel::String::from("NaN");
+                if (keel::is_inf(v)) return keel::String::from((v < 0.0) ? "-Inf" : "Inf");
+                return keel::format("{:.15g}", v);
+            }
+            return {};
         }
-        return {};
+        case WireDType::Float32: {
+            keel::f32 v = 0.0f;
+            if (readTileTyped(tile, local_row, local_col, v)) {
+                return keel::format("{:.8g}", keel::as<keel::f64>(v));
+            }
+            return {};
+        }
+        case WireDType::Complex64: {
+            keel::c64 z{};
+            if (readTileTyped(tile, local_row, local_col, z)) {
+                const keel::String re = keel::format("{:.15g}", z.re);
+                const keel::String im = keel::format("{:.15g}", keel::abs(z.im));
+                return keel::format("{}{}{}i", re, (z.im < 0.0) ? "-" : "+", im);
+            }
+            return {};
+        }
+        case WireDType::Char: {
+            keel::u8 ch = 0u;
+            if (readTileTyped(tile, local_row, local_col, ch)) {
+                const char s[2] = {static_cast<char>(ch), '\0'};
+                return keel::String::from(s);
+            }
+            return {};
+        }
+        case WireDType::String: {
+            const keel::StringRef raw = formatTileCell(tile, local_row, local_col, NotationMode::Auto, 4, scratch);
+            return keel::String::from(raw);
+        }
+        default:
+            return keel::String::from(formatTileCell(tile, local_row, local_col, NotationMode::Auto, 4, scratch));
     }
-    if (tile.dtype == WireDType::String) {
-        const keel::StringRef raw = formatTileCell(tile, local_row, local_col, NumericFormat::Long, scratch);
-        return keel::format("\"{}\"", raw);
+}
+
+keel::String formatCellInputToRhs(keel::StringRef input, WireDType dtype) {
+    if (dtype == WireDType::Char) {
+        const keel::StringRef trimmed = trimAscii(input);
+        if (trimmed.size() >= 2u && trimmed.front() == '\'' && trimmed.back() == '\'') {
+            return keel::String::from(trimmed);
+        }
+        keel::String out;
+        out.push_back('\'');
+        for (keel::usize i = 0u; i < input.size(); ++i) {
+            if (input[i] == '\'') out.append("''");
+            else out.push_back(input[i]);
+        }
+        out.push_back('\'');
+        return out;
     }
-    return keel::String::from(formatTileCell(tile, local_row, local_col, NumericFormat::Long, scratch));
+    if (dtype == WireDType::String) {
+        const keel::StringRef trimmed = trimAscii(input);
+        if (trimmed.size() >= 2u && trimmed.front() == '"' && trimmed.back() == '"') {
+            return keel::String::from(trimmed);
+        }
+        keel::String out;
+        out.push_back('"');
+        for (keel::usize i = 0u; i < input.size(); ++i) {
+            if (input[i] == '"') out.append("\"\"");
+            else out.push_back(input[i]);
+        }
+        out.push_back('"');
+        return out;
+    }
+    return keel::String::from(trimAscii(input));
 }
 
 bool extractTileNumericScalar(
@@ -334,6 +448,123 @@ bool extractTileNumericScalar(
         default:
             return false;
     }
+}
+
+keel::u64 computePageCount(keel::ArrayRef<keel::u64> dims) noexcept {
+    if (dims.size() <= 2u) {
+        return 1u;
+    }
+    keel::u64 pages = 1u;
+    for (keel::usize i = 2u; i < dims.size(); ++i) {
+        pages *= keel::max<keel::u64>(1u, dims[i]);
+    }
+    return keel::max<keel::u64>(1u, pages);
+}
+
+void pageToSliceSubs(
+    keel::u64 page,
+    keel::ArrayRef<keel::u64> dims,
+    keel::Array<keel::u64>& out_subs
+) {
+    out_subs.clear();
+    if (dims.size() <= 2u) {
+        return;
+    }
+    out_subs.reserve(dims.size() - 2u);
+    keel::u64 rem = page;
+    for (keel::usize i = 2u; i < dims.size(); ++i) {
+        const keel::u64 d = keel::max<keel::u64>(1u, dims[i]);
+        out_subs.push_back(rem % d);
+        rem /= d;
+    }
+}
+
+keel::u64 sliceSubsToPage(
+    keel::ArrayRef<keel::u64> subs,
+    keel::ArrayRef<keel::u64> dims
+) noexcept {
+    if (dims.size() <= 2u) {
+        return 0u;
+    }
+    keel::u64 page = 0u;
+    keel::u64 stride = 1u;
+    for (keel::usize i = 2u; i < dims.size(); ++i) {
+        const keel::u64 d = keel::max<keel::u64>(1u, dims[i]);
+        const keel::usize si = i - 2u;
+        const keel::u64 raw = (si < subs.size()) ? subs[si] : 0u;
+        const keel::u64 k = (raw >= d) ? (d - 1u) : raw;
+        page += k * stride;
+        stride *= d;
+    }
+    return page;
+}
+
+keel::String encodeInspectPath(keel::ArrayRef<InspectStep> path) {
+    keel::String out;
+    for (keel::usize i = 0u; i < path.size(); ++i) {
+        if (i > 0u) {
+            out.push_back(';');
+        }
+        const InspectStep& st = path[i];
+        if (st.kind == StepKind::Field) {
+            keel::format_into(out, "f:{}", st.field_name);
+        } else if (st.kind == StepKind::StructElem) {
+            keel::format_into(out, "e:{}", st.index);
+        } else if (st.kind == StepKind::CellElem) {
+            keel::format_into(out, "c:{}", st.index);
+        }
+    }
+    return out;
+}
+
+keel::Array<InspectStep> decodeInspectPath(keel::StringRef encoded) {
+    keel::Array<InspectStep> out;
+    keel::usize pos = 0u;
+    while (pos < encoded.size()) {
+        keel::usize sep = encoded.find(';', pos);
+        if (sep == keel::kInvalidIndex) {
+            sep = encoded.size();
+        }
+        const keel::StringRef tok = encoded.substr(pos, sep - pos);
+        pos = sep + 1u;
+        if (tok.size() < 3u || tok[1u] != ':') {
+            continue;
+        }
+        const char k = tok[0u];
+        const keel::StringRef val = tok.substr(2u);
+        InspectStep st;
+        if (k == 'f') {
+            st.kind = StepKind::Field;
+            st.field_name = keel::String::from(val);
+            out.push_back(keel::move(st));
+        } else if (k == 'e' || k == 'c') {
+            const auto parsed = keel::parse_u64(val);
+            if (parsed.is_ok()) {
+                st.kind = (k == 'e') ? StepKind::StructElem : StepKind::CellElem;
+                st.index = parsed.value();
+                out.push_back(keel::move(st));
+            }
+        }
+    }
+    return out;
+}
+
+keel::String formatInspectTargetTitle(
+    keel::StringRef root_name,
+    keel::ArrayRef<InspectStep> path
+) {
+    keel::String out = keel::String::from(root_name);
+    for (keel::usize i = 0u; i < path.size(); ++i) {
+        const InspectStep& st = path[i];
+        if (st.kind == StepKind::Field) {
+            keel::format_into(out, ".{}", st.field_name);
+        } else if (st.kind == StepKind::StructElem) {
+            keel::format_into(out, "({})", st.index + 1u);
+        } else if (st.kind == StepKind::CellElem) {
+            keel::format_into(out, "{{{}}}", st.index + 1u);
+        }
+    }
+    return out;
 }
 
 } // namespace numkit::ide

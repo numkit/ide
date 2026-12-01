@@ -116,6 +116,7 @@ set(NUMKIT_IDE_CORE_SOURCES
     src/views/widgets/command_console_view.cpp
     src/views/widgets/matrix_grid_view.cpp
     src/views/widgets/struct_inspector_view.cpp
+    src/views/widgets/variable_inspector_view.cpp
     src/views/panels/current_folder_panel.cpp
     src/views/panels/workspace_panel.cpp
     src/views/panels/script_editor_panel.cpp
@@ -171,6 +172,32 @@ if(NUMKIT_IDE_BUILD_APP)
             guikit::text
     )
     guikit_enforce_guidelines(numkit_ide
+        SCOPE ALL
+        BAN_RAW_INTS ALL
+        BAN_RAW_FLOATS ALL
+        ALLOW_STDEXCEPT OFF
+        ALLOW_STDEXCEPT_IN_HEADERS OFF
+        WARNINGS ON
+        WARNINGS_AS_ERRORS ${NUMKIT_IDE_WARNINGS_AS_ERRORS}
+        ALLOWED_INCLUDE_ROOTS
+            "${CMAKE_CURRENT_SOURCE_DIR}/include"
+            "${NUMKIT_PROTOCOL_INCLUDE_DIR}"
+        ALLOWED_ANGLE_PREFIXES "keel/" "numkit/ide/" "guikit/"
+        FORBID_HEADERS
+            "numkit/core/engine.hpp"
+            "numkit/core/standard_engine.hpp"
+            "numkit/value/value.hpp"
+    )
+
+    # ── 5b. Standalone Executable: numkit_inspector ─────────────────────────
+    add_executable(numkit_inspector apps/numkit_inspector/main.cpp)
+    target_link_libraries(numkit_inspector
+        PRIVATE
+            numkit_ide_core
+            guikit::native
+            guikit::text
+    )
+    guikit_enforce_guidelines(numkit_inspector
         SCOPE ALL
         BAN_RAW_INTS ALL
         BAN_RAW_FLOATS ALL

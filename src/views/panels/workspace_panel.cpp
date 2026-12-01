@@ -133,7 +133,8 @@ void WorkspacePanel::render(
     guikit::Context& ui,
     EngineSession& session,
     InspectCallback on_inspect,
-    DeleteNotifyCallback on_deleted
+    DeleteNotifyCallback on_deleted,
+    InspectCallback on_inspect_in_window
 ) {
     if (auto root = guikit::Column(ui, {
         .gap = 6.0f,
@@ -209,12 +210,18 @@ void WorkspacePanel::render(
 
         keel::Arena& arena = ui.GetArena();
         keel::String pending_inspect;
+        keel::String pending_inspect_window;
         keel::String pending_dup;
         keel::String pending_del;
 
         auto emitVarContextMenu = [&](guikit::MenuScope& menu, const WorkspaceVarEntry& entry) {
             if (menu.Item("Inspect Variable", {.icon = guikit::Icon::ArrowRight()})) {
                 pending_inspect = entry.name.clone();
+            }
+            if (on_inspect_in_window) {
+                if (menu.Item("Inspect in New Window", {.icon = guikit::Icon::ExternalLink()})) {
+                    pending_inspect_window = entry.name.clone();
+                }
             }
             if (menu.Item("Rename...", {.icon = guikit::Icon::Edit()})) {
                 m_renameTarget = entry.name.clone();
@@ -302,6 +309,9 @@ void WorkspacePanel::render(
 
         if (!pending_inspect.empty() && on_inspect) {
             on_inspect(pending_inspect.as_ref());
+        }
+        if (!pending_inspect_window.empty() && on_inspect_in_window) {
+            on_inspect_in_window(pending_inspect_window.as_ref());
         }
         if (!pending_dup.empty()) {
             MutateVarRequest req;

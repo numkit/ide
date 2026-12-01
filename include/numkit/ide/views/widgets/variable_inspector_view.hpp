@@ -1,0 +1,115 @@
+#pragma once
+
+#include <guikit/context.hpp>
+#include <guikit/style/tokens.hpp>
+#include <keel/array.h>
+#include <keel/core.h>
+#include <keel/function.h>
+#include <keel/smart_ptr.h>
+#include <keel/string.h>
+#include <numkit/ide/engine_session.hpp>
+#include <numkit/ide/ide_protocol.hpp>
+#include <numkit/ide/views/widgets/matrix_grid_view.hpp>
+#include <numkit/ide/views/widgets/struct_inspector_view.hpp>
+
+namespace numkit::ide {
+
+/// Active variable inspection session rendered inside either the IDE modal or standalone `numkit_inspector.exe`.
+struct InspectorDocument {
+    InspectorDocument() = default;
+    ~InspectorDocument() noexcept {
+        if (alive) {
+            *alive = false;
+        }
+    }
+
+    InspectorDocument(const InspectorDocument&) = delete;
+    InspectorDocument& operator=(const InspectorDocument&) = delete;
+
+    keel::Arc<bool> alive{keel::make_arc<bool>(true)};
+    keel::String root_name{};
+    keel::Array<InspectStep> path{};
+
+    InspectPathResponse inspect_data{};
+    bool has_data = false;
+    bool inspect_pending = false;
+    keel::u64 synced_generation = 0u;
+    keel::String error_msg{};
+
+    MatrixGridView matrix_view{};
+    StructInspectorView struct_view{};
+
+    void resetViewsForTarget() noexcept {
+        matrix_view.resetForTarget();
+        struct_view.resetForTarget();
+    }
+
+    void invalidateInspect() noexcept {
+        inspect_pending = false;
+        synced_generation = 0u;
+    }
+};
+
+/// Host-supplied chrome and action callbacks for `VariableInspectorView`.
+struct InspectorViewOptions {
+    bool show_title_bar = true;          ///< Render top 34 dp title bar (false when OS provides system title bar)
+    bool bind_to_window = false;         ///< Bind title bar drag / maximize / OS window controls to host MainWindow
+    bool show_var_switcher = true;
+    bool show_popout_button = false;     ///< Embedded modal action: open variable in a standalone window
+    bool show_fullscreen_button = false; ///< Embedded modal action: expand/restore inside the IDE window
+    bool show_close_button = false;      ///< Embedded modal action: dismiss modal
+    bool is_fullscreen = false;
+    bool can_escape_close = false;
+    guikit::AxisSize width{guikit::SizeMode::Stretch};
+    guikit::AxisSize height{guikit::SizeMode::Stretch};
+    guikit::Border border{.width = 0.0f, .radius = 0.0f};
+    keel::Function<void()> on_popout{};
+    keel::Function<void()> on_toggle_fullscreen{};
+    keel::Function<void()> on_close{};
+};
+
+/// Shared Variable Inspector UI view (zero host dependency: runs inside both `guikit::Modal` and `guikit::MainWindow`).
+class VariableInspectorView {
+public:
+    /// Opens or retargets the inspector onto `root_name` at optional drill-in `path`.
+    void openVariable(keel::StringRef root_name, keel::ArrayRef<InspectStep> path = {});
+
+    /// Clears the active document if its root variable matches `root_name`.
+    void closeVariable(keel::StringRef root_name) noexcept;
+
+    /// Clears the active document.
+    void clear() noexcept;
+
+    /// Navigates one level up in the drill-in breadcrumb path; returns true if popped.
+    bool goBack(EngineSession& session);
+
+    /// Renders the complete inspector header, optional breadcrumb, and matrix/struct body.
+    void render(
+        guikit::Context& ui,
+        EngineSession& session,
+        const InspectorViewOptions& opts = {}
+    );
+
+    [[nodiscard]] bool hasDocument() const noexcept { return m_doc != nullptr; }
+    [[nodiscard]] bool canGoBack() const noexcept { return m_doc != nullptr && !m_doc->path.empty(); }
+    [[nodiscard]] bool isEditingCell() const noexcept {
+        return m_doc != nullptr && m_doc->matrix_view.isEditingCell();
+    }
+
+    [[nodiscard]] const InspectorDocument* activeDocument() const noexcept {
+        return m_doc.get();
+    }
+    [[nodiscard]] InspectorDocument* activeDocument() noexcept {
+        return m_doc.get();
+    }
+
+    /// Builds window/header title such as `"Inspector V"` or `"Inspector s.arr(2).mat"`.
+    [[nodiscard]] keel::String buildWindowTitle() const;
+
+private:
+    void requestDocumentInspect(EngineSession& session, InspectorDocument& doc);
+
+    keel::Arc<InspectorDocument> m_doc{};
+};
+
+} // namespace numkit::ide

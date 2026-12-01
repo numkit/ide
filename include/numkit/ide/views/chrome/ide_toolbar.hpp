@@ -17,6 +17,7 @@ struct IdeViewToggles {
     bool* show_workspace = nullptr;
     bool* show_command = nullptr;
     bool* dark_theme = nullptr;
+    bool* inspect_in_separate_window = nullptr;
 };
 
 /// Engine and debugger behavior toggles bound to the `Engine` menu inside `IdeToolbar`.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <keel/arena.h>
+#include <keel/array.h>
 #include <keel/core.h>
 #include <keel/ref.h>
 #include <keel/string.h>
@@ -8,23 +9,29 @@
 
 namespace numkit::ide {
 
-/// Display notation for numeric matrix cells.
-enum class NumericFormat : keel::u8 {
-    Short = 0,
-    Long,
-    Compact,
-    Scientific,
-    Hex
+/// Scientific numeric notation mode for matrix cells (matches reference `fixed | exp | auto`).
+enum class NotationMode : keel::u8 {
+    Fixed = 0,
+    Exp = 1,
+    Auto = 2
 };
 
-/// Returns human-readable display name for a `NumericFormat` preset.
-[[nodiscard]] keel::StringRef numericFormatLabel(NumericFormat fmt) noexcept;
+/// Returns lowercase segmented label for a `NotationMode` (`"fixed"`, `"exp"`, `"auto"`).
+[[nodiscard]] keel::StringRef notationModeLabel(NotationMode mode) noexcept;
 
-/// Formats dimension tuple (e.g., "100x50x3") into arena memory.
+/// Formats dimension tuple (e.g., "24x24x24") into arena memory.
 [[nodiscard]] keel::StringRef formatDims(keel::ArrayRef<keel::u64> dims, keel::Arena& arena);
 
 /// Formats byte count (e.g., "40.0 KB", "1.5 MB") into arena memory.
 [[nodiscard]] keel::StringRef formatBytes(keel::u64 bytes, keel::Arena& arena);
+
+/// Formats a floating-point value using the active scientific notation & precision (0..8).
+[[nodiscard]] keel::StringRef formatNumber(
+    keel::f64 val,
+    NotationMode mode,
+    keel::i32 precision,
+    keel::Arena& arena
+);
 
 /// Formats a summary statistic value into arena memory (or "-" when invalid).
 [[nodiscard]] keel::StringRef formatStat(keel::f64 val, bool valid, keel::Arena& arena);
@@ -34,7 +41,8 @@ enum class NumericFormat : keel::u8 {
     const VarTileResponse& tile,
     keel::u32 local_row,
     keel::u32 local_col,
-    NumericFormat fmt,
+    NotationMode mode,
+    keel::i32 precision,
     keel::Arena& arena
 );
 
@@ -44,6 +52,9 @@ enum class NumericFormat : keel::u8 {
     keel::u32 local_row,
     keel::u32 local_col
 );
+
+/// Formats an edited cell string into a NumKit/MATLAB RHS expression respecting `dtype` quoting.
+[[nodiscard]] keel::String formatCellInputToRhs(keel::StringRef input, WireDType dtype);
 
 /// Extracts a scalar magnitude (`out_val`) and NaN/Inf flags from a numeric/logical/complex tile cell.
 /// Returns `false` if the cell is out of bounds or non-numeric (`String`, `Cell`, `Struct`, etc.).
@@ -55,5 +66,33 @@ enum class NumericFormat : keel::u8 {
     bool& out_is_nan,
     bool& out_is_inf
 ) noexcept;
+
+/// Computes total number of 2D slices = product of `dims[2..]` (1 for <= 2D).
+[[nodiscard]] keel::u64 computePageCount(keel::ArrayRef<keel::u64> dims) noexcept;
+
+/// Converts a 0-based linear page index into 0-based subscripts for `dims[2..]` (column-major).
+void pageToSliceSubs(
+    keel::u64 page,
+    keel::ArrayRef<keel::u64> dims,
+    keel::Array<keel::u64>& out_subs
+);
+
+/// Converts 0-based subscripts for `dims[2..]` into a 0-based linear page index (column-major).
+[[nodiscard]] keel::u64 sliceSubsToPage(
+    keel::ArrayRef<keel::u64> subs,
+    keel::ArrayRef<keel::u64> dims
+) noexcept;
+
+/// Serializes drill-in `InspectStep` sequence into `"f:arr;e:1;f:mat"` CLI/IPC format.
+[[nodiscard]] keel::String encodeInspectPath(keel::ArrayRef<InspectStep> path);
+
+/// Parses `"f:arr;e:1;f:mat"` back into `InspectStep` sequence.
+[[nodiscard]] keel::Array<InspectStep> decodeInspectPath(keel::StringRef encoded);
+
+/// Builds human-readable expression title such as `"V"` or `"s.arr(2).mat"`.
+[[nodiscard]] keel::String formatInspectTargetTitle(
+    keel::StringRef root_name,
+    keel::ArrayRef<InspectStep> path
+);
 
 } // namespace numkit::ide

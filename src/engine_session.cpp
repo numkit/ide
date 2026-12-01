@@ -66,6 +66,48 @@ keel::String EngineSession::discoverNumkitExecutable(keel::StringRef explicit_hi
     return {};
 }
 
+keel::String EngineSession::discoverInspectorExecutable(keel::StringRef explicit_hint) {
+    if (!explicit_hint.empty() && keel::fs_exists(explicit_hint)) {
+        return keel::String::from(explicit_hint);
+    }
+
+    if (const auto env_exe = keel::env_get("NUMKIT_INSPECTOR_EXE");
+        env_exe.has_value() && keel::fs_exists(env_exe->as_ref())) {
+        return env_exe->clone();
+    }
+
+    const keel::String exe_name = keel::format("numkit_inspector{}", keel::process_exe_extension());
+
+    if (const auto exe_dir = keel::fs_exe_dir(); exe_dir.is_ok()) {
+        keel::String same_dir = keel::path_join(*exe_dir, exe_name);
+        if (keel::fs_exists(same_dir)) {
+            return same_dir;
+        }
+        const keel::String rel_candidates[] = {
+            keel::path_join(*exe_dir, "..", "Release"),
+            keel::path_join(*exe_dir, "..", "Debug"),
+        };
+        for (keel::usize i = 0u; i < 2u; ++i) {
+            keel::String full = keel::path_join(rel_candidates[i].as_ref(), exe_name.as_ref());
+            if (keel::fs_exists(full)) {
+                return full;
+            }
+        }
+    }
+
+    const keel::String cwd_candidates[] = {
+        keel::path_join("build", "Release", exe_name),
+        keel::path_join("build", "Debug", exe_name),
+    };
+    for (keel::usize i = 0u; i < 2u; ++i) {
+        if (keel::fs_exists(cwd_candidates[i])) {
+            return cwd_candidates[i].clone();
+        }
+    }
+
+    return {};
+}
+
 keel::Result<void> EngineSession::start(keel::StringRef numkit_exe_path, WakeFn ui_wake) {
     stop();
 
@@ -96,7 +138,34 @@ keel::Result<void> EngineSession::start(keel::StringRef numkit_exe_path, WakeFn 
     }
 
     m_child = keel::move(child);
+    m_ownsEngine = true;
     attachChannel(keel::move(conn_res.value()), keel::move(ui_wake));
+
+    (void)requestCwd();
+    (void)refreshWorkspace();
+    return {};
+}
+
+keel::Result<void> EngineSession::connect(keel::StringRef endpoint, WakeFn ui_wake) {
+    stop();
+
+    if (endpoint.empty()) {
+        m_lastError = keel::String::from("Empty IPC endpoint");
+        return keel::Error{keel::ErrorCode::InvalidArgument, 0};
+    }
+
+    keel::ipc::ChannelOptions opts{};
+    opts.magic = kIdeMagic;
+    opts.connect_timeout_ms = 5000u;
+
+    auto ch_res = keel::ipc::IpcChannel::connect(endpoint, opts);
+    if (!ch_res.is_ok()) {
+        m_lastError = keel::format("Failed to connect to numkit endpoint: {}", keel::error_message(ch_res.error()));
+        return ch_res.error();
+    }
+
+    m_ownsEngine = false;
+    attachChannel(keel::move(ch_res.value()), keel::move(ui_wake));
 
     (void)requestCwd();
     (void)refreshWorkspace();
@@ -115,7 +184,9 @@ void EngineSession::attachChannel(keel::ipc::IpcChannel channel, WakeFn ui_wake)
 void EngineSession::stop() noexcept {
     if (m_channel.is_open()) {
         m_channel.set_wake_callback(nullptr, nullptr);
-        (void)m_channel.send(keel::to_underlying(IdeMsgType::ShutdownReq), nextReqId());
+        if (m_ownsEngine) {
+            (void)m_channel.send(keel::to_underlying(IdeMsgType::ShutdownReq), nextReqId());
+        }
         m_channel.close();
     }
     if (m_child.valid()) {
@@ -125,8 +196,10 @@ void EngineSession::stop() noexcept {
             (void)m_child.wait_for_ms(400ULL);
         }
     }
+    m_ownsEngine = false;
     m_connected = false;
     m_busy = false;
+    m_clientEndpoint.clear();
     m_debugState = {};
     m_pendingTiles.clear();
     m_pendingStats.clear();
@@ -134,6 +207,7 @@ void EngineSession::stop() noexcept {
     m_pendingMutates.clear();
     m_pendingCompletes.clear();
     m_pendingSyntax.clear();
+    m_pendingEndpoints.clear();
 }
 
 void EngineSession::appendTranscriptLine(keel::StringRef line) {
@@ -361,6 +435,19 @@ keel::u32 EngineSession::debugSelectFrame(keel::u32 depth) {
     return id;
 }
 
+keel::u32 EngineSession::requestClientEndpoint(EndpointCallback on_done) {
+    if (!m_connected) return 0u;
+    const keel::u32 id = nextReqId();
+    if (!m_channel.send(keel::to_underlying(IdeMsgType::OpenClientEndpointReq), id).is_ok()) {
+        m_connected = false;
+        return 0u;
+    }
+    if (on_done) {
+        m_pendingEndpoints.push_back(PendingEndpoint{id, keel::move(on_done)});
+    }
+    return id;
+}
+
 void EngineSession::poll() {
     if (!m_connected || !m_channel.is_open()) {
         return;
@@ -547,6 +634,25 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
             }
             break;
         }
+        case IdeMsgType::ClientEndpointResp: {
+            auto ep = decode_client_endpoint_resp(frame.bytes());
+            if (ep.is_ok() && ep.value().ok) {
+                m_clientEndpoint = ep.value().endpoint.clone();
+            }
+            for (keel::usize i = 0u; i < m_pendingEndpoints.size(); ++i) {
+                if (m_pendingEndpoints[i].req_id == frame.request_id) {
+                    EndpointCallback cb = keel::move(m_pendingEndpoints[i].cb);
+                    m_pendingEndpoints.swap_remove(i);
+                    if (ep.is_ok()) {
+                        cb(frame.request_id, ep.value().ok, ep.value().endpoint.as_ref(), ep.value().error_msg.as_ref());
+                    } else {
+                        cb(frame.request_id, false, {}, "Failed to decode client endpoint response");
+                    }
+                    break;
+                }
+            }
+            break;
+        }
         case IdeMsgType::ErrorResp: {
             auto err = decode_error_resp(frame.bytes());
             const keel::StringRef msg = err.is_ok() ? err.value().message.as_ref() : keel::StringRef("Engine error");
@@ -572,6 +678,14 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
                     StatsCallback cb = keel::move(m_pendingStats[i].cb);
                     m_pendingStats.swap_remove(i);
                     cb(frame.request_id, false, VarStatsResponse{}, msg);
+                    return;
+                }
+            }
+            for (keel::usize i = 0u; i < m_pendingEndpoints.size(); ++i) {
+                if (m_pendingEndpoints[i].req_id == frame.request_id) {
+                    EndpointCallback cb = keel::move(m_pendingEndpoints[i].cb);
+                    m_pendingEndpoints.swap_remove(i);
+                    cb(frame.request_id, false, {}, msg);
                     return;
                 }
             }

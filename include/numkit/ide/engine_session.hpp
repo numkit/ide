@@ -22,6 +22,7 @@ public:
     using MutateCallback = keel::Function<void(keel::u32 req_id, MutateVarResponse)>;
     using CompleteCallback = keel::Function<void(keel::u32 req_id, CompleteResponse)>;
     using SyntaxCallback = keel::Function<void(keel::u32 req_id, CheckSyntaxResponse)>;
+    using EndpointCallback = keel::Function<void(keel::u32 req_id, bool ok, keel::StringRef endpoint, keel::StringRef err)>;
 
     EngineSession() = default;
     ~EngineSession();
@@ -32,13 +33,19 @@ public:
     /// Locates the `numkit` executable via explicit hint, `NUMKIT_EXE`, `<exe_dir>/numkit`, or sibling build paths.
     [[nodiscard]] static keel::String discoverNumkitExecutable(keel::StringRef explicit_hint = {});
 
+    /// Locates the standalone `numkit_inspector` executable via explicit hint, `NUMKIT_INSPECTOR_EXE`, or `<exe_dir>`.
+    [[nodiscard]] static keel::String discoverInspectorExecutable(keel::StringRef explicit_hint = {});
+
     /// Spawns a separate `numkit --ide-connect <endpoint>` child process and connects over binary IPC.
     [[nodiscard]] keel::Result<void> start(keel::StringRef numkit_exe_path = {}, WakeFn ui_wake = {});
+
+    /// Connects as an auxiliary IPC client to an already-running `numkit` multi-client endpoint.
+    [[nodiscard]] keel::Result<void> connect(keel::StringRef endpoint, WakeFn ui_wake = {});
 
     /// Attaches an already-connected `IpcChannel` (primarily for deterministic channel-pair tests).
     void attachChannel(keel::ipc::IpcChannel channel, WakeFn ui_wake = {});
 
-    /// Gracefully shuts down the remote engine and terminates the child process if needed.
+    /// Gracefully shuts down the remote engine (if owned) or disconnects from an external engine endpoint.
     void stop() noexcept;
 
     /// Non-blocking UI-thread frame pump; drains all queued IPC frames and fires callbacks.
@@ -65,6 +72,7 @@ public:
     keel::u32 debugStart(const DebugStartRequest& req);
     keel::u32 debugStep(const DebugStepRequest& req);
     keel::u32 debugSelectFrame(keel::u32 depth);
+    keel::u32 requestClientEndpoint(EndpointCallback on_done = {});
 
     // ── Session State Queries (UI thread) ───────────────────────────────────
     [[nodiscard]] bool isConnected() const noexcept { return m_connected; }
@@ -79,6 +87,7 @@ public:
     [[nodiscard]] keel::StringRef cwd() const noexcept { return m_cwd.as_ref(); }
     [[nodiscard]] keel::StringRef lastError() const noexcept { return m_lastError.as_ref(); }
     [[nodiscard]] keel::StringRef executablePath() const noexcept { return m_exePath.as_ref(); }
+    [[nodiscard]] keel::StringRef clientEndpoint() const noexcept { return m_clientEndpoint.as_ref(); }
     [[nodiscard]] const DebugStateResponse& debugState() const noexcept { return m_debugState; }
     [[nodiscard]] const EvalResponse& lastEvalResponse() const noexcept { return m_lastEvalResp; }
     [[nodiscard]] keel::StringRef lastEvalScriptFile() const noexcept { return m_lastEvalScriptFile.as_ref(); }
@@ -120,10 +129,15 @@ private:
         keel::u32 req_id = 0u;
         SyntaxCallback cb{};
     };
+    struct PendingEndpoint {
+        keel::u32 req_id = 0u;
+        EndpointCallback cb{};
+    };
 
     keel::ipc::IpcChannel m_channel{};
     keel::ChildProcess m_child{};
     WakeFn m_wake{};
+    bool m_ownsEngine = false;
     bool m_connected = false;
     bool m_busy = false;
     keel::u32 m_nextReqId = 1u;
@@ -135,6 +149,7 @@ private:
     keel::u64 m_evalErrorRev = 0u;
 
     keel::String m_exePath{};
+    keel::String m_clientEndpoint{};
     keel::String m_cwd{};
     keel::String m_transcript{};
     keel::String m_lastError{};
@@ -150,6 +165,7 @@ private:
     keel::Array<PendingMutate> m_pendingMutates{};
     keel::Array<PendingComplete> m_pendingCompletes{};
     keel::Array<PendingSyntax> m_pendingSyntax{};
+    keel::Array<PendingEndpoint> m_pendingEndpoints{};
 };
 
 } // namespace numkit::ide

@@ -3,6 +3,7 @@
 #include <guikit/layout/column.hpp>
 #include <keel/fs.h>
 #include <keel/optional.h>
+#include <numkit/ide/value_formatter.hpp>
 
 namespace numkit::ide {
 
@@ -11,6 +12,9 @@ IdeApp::IdeApp() {
 }
 
 IdeApp::~IdeApp() {
+    if (m_alive) {
+        *m_alive = false;
+    }
     m_session.stop();
 }
 
@@ -64,6 +68,108 @@ bool IdeApp::startEngine(keel::StringRef explicit_exe, EngineSession::WakeFn ui_
     }
     auto res = m_session.start(m_exeHint.as_ref(), keel::move(wake_copy));
     return res.is_ok();
+}
+
+void IdeApp::reapFinishedInspectors() noexcept {
+    keel::usize i = 0u;
+    while (i < m_inspectorChildren.size()) {
+        auto wr = m_inspectorChildren[i].try_wait();
+        if (wr.is_err() || wr.value().has_value()) {
+            m_inspectorChildren.swap_remove(i);
+        } else {
+            ++i;
+        }
+    }
+}
+
+void IdeApp::spawnInspectorWithEndpoint(
+    keel::StringRef inspector_exe,
+    keel::StringRef endpoint,
+    keel::StringRef var_name,
+    keel::ArrayRef<InspectStep> path
+) {
+    keel::Array<keel::String> owned_args;
+    owned_args.push_back(keel::String::from(inspector_exe));
+    owned_args.push_back(keel::String::from("--connect"));
+    owned_args.push_back(keel::String::from(endpoint));
+    if (!var_name.empty()) {
+        owned_args.push_back(keel::String::from("--var"));
+        owned_args.push_back(keel::String::from(var_name));
+    }
+    const keel::String encoded_path = encodeInspectPath(path);
+    if (!encoded_path.empty()) {
+        owned_args.push_back(keel::String::from("--path"));
+        owned_args.push_back(encoded_path.clone());
+    }
+    if (!m_darkTheme) {
+        owned_args.push_back(keel::String::from("--light"));
+    }
+
+    keel::Array<keel::StringRef> argv;
+    argv.reserve(owned_args.size());
+    for (keel::usize i = 0u; i < owned_args.size(); ++i) {
+        argv.push_back(owned_args[i].as_ref());
+    }
+
+    auto child_res = keel::ChildProcess::spawn(argv.as_ref());
+    if (child_res.is_ok()) {
+        m_inspectorChildren.push_back(keel::move(child_res.value()));
+    } else {
+        m_inspector.openVariable(var_name, path);
+    }
+}
+
+bool IdeApp::openInspectorWindow(keel::StringRef var_name, keel::ArrayRef<InspectStep> path) {
+    if (var_name.empty() || !m_session.isConnected()) {
+        return false;
+    }
+
+    const keel::String inspector_exe = EngineSession::discoverInspectorExecutable();
+    if (inspector_exe.empty()) {
+        m_inspector.openVariable(var_name, path);
+        return false;
+    }
+
+    const keel::StringRef existing_ep = m_session.clientEndpoint();
+    if (!existing_ep.empty()) {
+        spawnInspectorWithEndpoint(inspector_exe.as_ref(), existing_ep, var_name, path);
+        return true;
+    }
+
+    keel::Arc<bool> alive = m_alive;
+    IdeApp* self = this;
+    keel::String exe_copy = inspector_exe.clone();
+    keel::String var_copy = keel::String::from(var_name);
+    keel::Array<InspectStep> path_copy;
+    path_copy.reserve(path.size());
+    for (keel::usize i = 0u; i < path.size(); ++i) {
+        path_copy.push_back(path[i].clone());
+    }
+
+    const keel::u32 rid = m_session.requestClientEndpoint(
+        [alive, self, exe_copy = keel::move(exe_copy), var_copy = keel::move(var_copy),
+         path_copy = keel::move(path_copy)](keel::u32, bool ok, keel::StringRef ep, keel::StringRef) {
+            if (!*alive) return;
+            if (ok && !ep.empty()) {
+                self->spawnInspectorWithEndpoint(exe_copy.as_ref(), ep, var_copy.as_ref(), path_copy.as_ref());
+            } else {
+                self->m_inspector.openVariable(var_copy.as_ref(), path_copy.as_ref());
+            }
+        }
+    );
+    if (rid == 0u) {
+        m_inspector.openVariable(var_name, path);
+        return false;
+    }
+    return true;
+}
+
+void IdeApp::inspectVariable(keel::StringRef var_name, keel::ArrayRef<InspectStep> path) {
+    if (m_inspectInSeparateWindow) {
+        (void)openInspectorWindow(var_name, path);
+    } else {
+        m_inspector.openVariable(var_name, path);
+    }
 }
 
 void IdeApp::syncDocumentTabsToLayout() {
@@ -147,6 +253,7 @@ void IdeApp::render(
     keel::StringRef backend_summary
 ) {
     m_session.poll();
+    reapFinishedInspectors();
     autoOpenPausedDebugFile();
     syncDocumentTabsToLayout();
 
@@ -182,7 +289,8 @@ void IdeApp::render(
                 .show_files = &m_showFiles,
                 .show_workspace = &m_showWorkspace,
                 .show_command = &m_showCommand,
-                .dark_theme = &m_darkTheme
+                .dark_theme = &m_darkTheme,
+                .inspect_in_separate_window = &m_inspectInSeparateWindow
             },
             IdeToolbarCallbacks{
                 .on_new_script = [this]() {
@@ -283,10 +391,13 @@ void IdeApp::render(
                     ui,
                     m_session,
                     [this](keel::StringRef var_name) {
-                        m_inspector.openVariable(var_name);
+                        inspectVariable(var_name);
                     },
                     [this](keel::StringRef deleted_name) {
                         m_inspector.closeVariable(deleted_name);
+                    },
+                    [this](keel::StringRef var_name) {
+                        (void)openInspectorWindow(var_name);
                     }
                 );
             }
@@ -340,7 +451,13 @@ void IdeApp::render(
         m_statusBar.render(ui, m_session, window, backend_summary);
 
         // ── 5. Modals (Variable Inspector & Virtual-FS Folder Picker) ───────
-        m_inspector.render(ui, m_session);
+        m_inspector.render(
+            ui,
+            m_session,
+            [this](keel::StringRef root_name, keel::ArrayRef<InspectStep> path) {
+                (void)openInspectorWindow(root_name, path);
+            }
+        );
 
         m_folderPicker.render(ui, [this](keel::StringRef selected_dir) {
             (void)m_session.setCwd(selected_dir);

@@ -167,14 +167,91 @@ int main() {
         drv.Settle(1u);
     }
 
-    // ── Test 2: MatrixGrid tile streaming, scrolling, heatmap & mutation ────
+    // ── Test 2: MatrixGrid tile streaming, notation/precision, heatmap, plot stub & inline edit ──
     app.inspectorPanel().openVariable("M");
     CHECK(pumpUntil(drv, app, [&]() {
         const InspectorDocument* doc = app.inspectorPanel().activeDocument();
-        return doc && doc->has_data && drv.Exists("1") && drv.Exists("101");
+        return doc && doc->has_data && drv.Exists("1.0000") && drv.Exists("101.0000");
     }));
+    CHECK(drv.ContainsText("Inspector"));
+    CHECK(drv.ContainsText("Variable:"));
+    CHECK(drv.ContainsText("NOTATION"));
+    CHECK(drv.ContainsText("PRECISION"));
+    CHECK(drv.ContainsText("(1,1) = 1"));
+    CHECK(drv.ContainsText("100x50 double"));
+    CHECK(drv.ContainsText("39.1 KB"));
+    CHECK(drv.ContainsText("min"));
+    CHECK(drv.ContainsText("max"));
+    CHECK(drv.ContainsText("mean"));
+    // Verify unified 3-row inspector chrome:
+    // Row 1: TitleBar ("Inspector") above Row 2: Unified Toolbar ("Variable:" + "NOTATION" + "PRECISION" on one line)
+    // Row 3: Recessed Sunken Info Strip ("min" .. "n") below the toolbar and compact on the left.
+    {
+        const guikit::Rect title_r = drv.GetBounds("Inspector");
+        const guikit::Rect var_r = drv.GetBounds("Variable:");
+        const guikit::Rect not_r = drv.GetBounds("NOTATION");
+        const guikit::Rect prec_r = drv.GetBounds("PRECISION");
+        const guikit::Rect fix_r = drv.GetBounds("fixed");
+        const guikit::Rect auto_r = drv.GetBounds("auto");
+        CHECK(title_r.w > 1.0f && var_r.w > 1.0f && not_r.w > 1.0f && prec_r.w > 1.0f);
+        CHECK(fix_r.w > 1.0f && auto_r.w > 1.0f);
+        CHECK(title_r.Bottom() < var_r.y);
+        CHECK(keel::abs(var_r.Center().y - not_r.Center().y) < 8.0f);
+        CHECK(keel::abs(not_r.Center().y - prec_r.Center().y) < 8.0f);
+        CHECK(not_r.x > var_r.Right());
+        CHECK(prec_r.x > auto_r.Right());
+        CHECK((auto_r.Right() - fix_r.x) < 220.0f);
 
-    // Scroll MatrixGridView to bottom-right around row 92..100, col 47..50 -> M(100, 50) = 5000
+        const guikit::Rect min_r = drv.GetBounds("min");
+        const guikit::Rect n_r = drv.GetBounds("n");
+        CHECK(min_r.w > 1.0f && n_r.w > 1.0f);
+        CHECK(min_r.y > not_r.Bottom());
+        CHECK((n_r.Right() - min_r.x) < 420.0f);
+    }
+
+    // Switch notation to exp & auto + change precision
+    {
+        InspectorDocument* doc = app.inspectorPanel().activeDocument();
+        CHECK(doc != nullptr);
+        if (doc) {
+            doc->matrix_view.setNotation(NotationMode::Exp);
+            doc->matrix_view.setPrecision(2);
+        }
+    }
+    drv.Settle(2u);
+    CHECK(drv.Exists("1.00e+00"));
+    {
+        InspectorDocument* doc = app.inspectorPanel().activeDocument();
+        if (doc) {
+            doc->matrix_view.setNotation(NotationMode::Auto);
+            doc->matrix_view.setPrecision(4);
+        }
+    }
+    drv.Settle(2u);
+    CHECK(drv.Exists("1"));
+
+    // Toggle Inline Plot stub split pane on and back off
+    {
+        InspectorDocument* doc = app.inspectorPanel().activeDocument();
+        if (doc) {
+            doc->matrix_view.setShowPlot(true);
+        }
+    }
+    drv.Settle(2u);
+    CHECK(drv.ContainsText("INLINE PLOT"));
+    CHECK(drv.ContainsText("Stub"));
+    {
+        InspectorDocument* doc = app.inspectorPanel().activeDocument();
+        if (doc) {
+            doc->matrix_view.setShowPlot(false);
+            doc->matrix_view.setNotation(NotationMode::Fixed);
+            doc->matrix_view.setPrecision(4);
+        }
+    }
+    drv.Settle(2u);
+    CHECK(!drv.ContainsText("INLINE PLOT"));
+
+    // Scroll MatrixGridView to bottom-right around row 92..100, col 47..50 -> M(100, 50) = 5000.0000
     {
         InspectorDocument* doc = app.inspectorPanel().activeDocument();
         CHECK(doc != nullptr);
@@ -185,10 +262,11 @@ int main() {
         }
     }
     CHECK(pumpUntil(drv, app, [&]() {
-        return drv.Exists("5000");
+        return drv.Exists("5000.0000");
     }));
 
-    // Scroll back to origin and mutate M(1,1) = 777
+    // Scroll back to origin, test inline cell edit cancel via Escape (MUST NOT dismiss modal),
+    // then mutate M(1,1) = 777
     {
         InspectorDocument* doc = app.inspectorPanel().activeDocument();
         if (doc) {
@@ -197,22 +275,64 @@ int main() {
             doc->matrix_view.setHeatmap(false);
         }
     }
-    MutateVarRequest mcell;
-    mcell.kind = MutateKind::SetCellExpr;
-    mcell.root_name = keel::String::from("M");
-    mcell.row = 0u;
-    mcell.col = 0u;
-    mcell.new_name = keel::String::from("777");
-    bool mut_done = false;
-    bool mut_ok = false;
-    (void)app.session().mutateVar(mcell, [&](keel::u32, MutateVarResponse mr) {
-        mut_done = true;
-        mut_ok = mr.ok;
-    });
+    drv.Settle(2u);
+    drv.PressKey(guikit::Key::F2);
+    drv.Settle(2u);
+    CHECK(app.inspectorPanel().isOpen());
+    if (const InspectorDocument* doc = app.inspectorPanel().activeDocument()) {
+        CHECK(doc->matrix_view.isEditingCell());
+    }
+    drv.PressKey(guikit::Key::Escape);
+    drv.Settle(2u);
+    CHECK(app.inspectorPanel().isOpen());
+    if (const InspectorDocument* doc = app.inspectorPanel().activeDocument()) {
+        CHECK(!doc->matrix_view.isEditingCell());
+    }
+
+    // Inline cell edit commit via F2 -> type -> Enter
+    drv.PressKey(guikit::Key::F2);
+    drv.Settle(2u);
+    drv.TypeText("777");
+    drv.PressKey(guikit::Key::Enter);
     CHECK(pumpUntil(drv, app, [&]() {
-        return mut_done && drv.Exists("777");
+        const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+        return doc && !doc->matrix_view.isEditingCell() && drv.Exists("777.0000");
     }));
-    CHECK(mut_ok);
+
+    // Export current slice to CSV and NumPy .npy files and verify contents
+    {
+        auto exp_dir_res = keel::fs_create_temp_dir("nk_exp_test_");
+        CHECK(exp_dir_res.is_ok());
+        if (exp_dir_res.is_ok()) {
+            const keel::String exp_dir = keel::path_normalize(exp_dir_res.value());
+            const keel::String csv_path = keel::path_join(exp_dir.as_ref(), "M.csv");
+            const keel::String npy_path = keel::path_join(exp_dir.as_ref(), "M.npy");
+            InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            CHECK(doc != nullptr);
+            if (doc) {
+                CHECK(doc->matrix_view.requestExportToFile(
+                    app.session(), "M", {}, doc->inspect_data.self_meta, MatrixExportFormat::Csv, csv_path.as_ref()));
+                CHECK(doc->matrix_view.requestExportToFile(
+                    app.session(), "M", {}, doc->inspect_data.self_meta, MatrixExportFormat::NumpyNpy, npy_path.as_ref()));
+            }
+            CHECK(pumpUntil(drv, app, [&]() {
+                return keel::fs_exists(csv_path.as_ref()) && keel::fs_exists(npy_path.as_ref());
+            }));
+            auto csv_txt = keel::fs_read_text(csv_path.as_ref());
+            CHECK(csv_txt.is_ok());
+            if (csv_txt.is_ok()) {
+                CHECK(csv_txt.value().as_ref().starts_with("777,101,201"));
+            }
+            auto npy_bytes = keel::fs_read_file(npy_path.as_ref());
+            CHECK(npy_bytes.is_ok());
+            if (npy_bytes.is_ok()) {
+                const auto& b = npy_bytes.value();
+                CHECK(b.size() >= 10u + 5000u * 8u);
+                CHECK(b[0u] == 0x93u && b[1u] == 'N' && b[2u] == 'U' && b[3u] == 'M' && b[4u] == 'P' && b[5u] == 'Y');
+            }
+            (void)keel::fs_remove_all(exp_dir.as_ref());
+        }
+    }
 
     // ── Test 3: 3D Array Slice Pager & Per-Page Stats ───────────────────────
     app.inspectorPanel().openVariable("V3");
@@ -229,9 +349,134 @@ int main() {
     CHECK(pumpUntil(drv, app, [&]() {
         const InspectorDocument* doc = app.inspectorPanel().activeDocument();
         return doc && doc->matrix_view.statsFetchedPage() == 1u &&
-               drv.ContainsText("Slice (:,:,2) / 3") &&
-               drv.Exists("21") && drv.Exists("40");
+               drv.ContainsText("Slice:") &&
+               drv.ContainsText("/3") &&
+               drv.ContainsText("(1,1,2) = 21") &&
+               drv.Exists("21.0000") && drv.Exists("40.0000");
     }));
+    {
+        const guikit::Rect slice_r = drv.GetBounds("Slice:");
+        const guikit::Rect min_r = drv.GetBounds("min");
+        const guikit::Rect not_r = drv.GetBounds("NOTATION");
+        CHECK(slice_r.w > 1.0f && min_r.w > 1.0f && not_r.w > 1.0f);
+        CHECK(slice_r.y > not_r.Bottom());
+        CHECK(keel::abs(slice_r.Center().y - min_r.Center().y) < 8.0f);
+    }
+
+    // ── Test 3b: Multi-client standalone EngineSession::connect + VariableInspectorView ─
+    {
+        bool ep_done = false;
+        bool ep_ok = false;
+        keel::String client_ep;
+        (void)app.session().requestClientEndpoint(
+            [&](keel::u32, bool ok, keel::StringRef ep, keel::StringRef) {
+                ep_done = true;
+                ep_ok = ok;
+                client_ep = keel::String::from(ep);
+            }
+        );
+        CHECK(pumpUntil(drv, app, [&]() { return ep_done; }));
+        CHECK(ep_ok);
+        CHECK(!client_ep.empty());
+
+        if (ep_ok && !client_ep.empty()) {
+            EngineSession aux_session;
+            auto conn_res = aux_session.connect(client_ep.as_ref());
+            CHECK(conn_res.is_ok());
+
+            VariableInspectorView aux_view;
+            aux_view.openVariable("M");
+            bool aux_minimized = false;
+            bool aux_maximized = false;
+            bool aux_closed = false;
+            guikit::TestDriver aux_drv({1040.0f, 640.0f});
+            {
+                guikit::WindowHostService aux_host{};
+                aux_host.getTitle = []() { return keel::String::from("Inspector M"); };
+                aux_host.isCustomTitleBar = []() { return true; };
+                aux_host.supportsCustomTitleBar = []() { return true; };
+                aux_host.isMaximized = [&aux_maximized]() { return aux_maximized; };
+                aux_host.isFocused = []() { return true; };
+                aux_host.isResizable = []() { return true; };
+                aux_host.minimize = [&aux_minimized]() { aux_minimized = true; };
+                aux_host.maximize = [&aux_maximized]() { aux_maximized = true; };
+                aux_host.restore = [&aux_maximized]() { aux_maximized = false; };
+                aux_host.requestClose = [&aux_closed]() { aux_closed = true; };
+                aux_drv.GetContext().SetWindowHostService(keel::move(aux_host));
+            }
+            aux_drv.Mount([&](guikit::Context& ui) {
+                aux_session.poll();
+                aux_view.render(ui, aux_session, {
+                    .show_title_bar = true,
+                    .bind_to_window = true,
+                    .show_var_switcher = true
+                });
+            }, 2u);
+
+            const keel::u64 deadline = keel::monotonic_ms() + 5000ULL;
+            bool aux_loaded = false;
+            while (keel::monotonic_ms() < deadline) {
+                aux_drv.StepFrame();
+                if (aux_view.activeDocument() != nullptr &&
+                    aux_view.activeDocument()->has_data &&
+                    aux_drv.Exists("777.0000")) {
+                    aux_loaded = true;
+                    break;
+                }
+                keel::sleep_ms(2ULL);
+            }
+            CHECK(aux_loaded);
+
+            // Standalone CSD window shares exact same TitleBar -> Unified Toolbar -> Sunken Stats layout as modal,
+            // with fixed left "Inspector" brand (never duplicated "Inspector M") and working OS window controls.
+            CHECK(aux_drv.Exists("Inspector"));
+            CHECK(!aux_drv.Exists("Inspector M"));
+            {
+                const guikit::Rect aux_title_r = aux_drv.GetBounds("Inspector");
+                const guikit::Rect aux_var_r = aux_drv.GetBounds("Variable:");
+                const guikit::Rect aux_not_r = aux_drv.GetBounds("NOTATION");
+                const guikit::Rect aux_prec_r = aux_drv.GetBounds("PRECISION");
+                const guikit::Rect aux_min_r = aux_drv.GetBounds("min");
+                CHECK(aux_title_r.w > 1.0f && aux_title_r.y < 34.0f);
+                CHECK(aux_var_r.w > 1.0f && aux_not_r.w > 1.0f && aux_prec_r.w > 1.0f);
+                CHECK(keel::abs(aux_var_r.Center().y - aux_not_r.Center().y) < 8.0f);
+                CHECK(keel::abs(aux_not_r.Center().y - aux_prec_r.Center().y) < 8.0f);
+                CHECK(aux_min_r.w > 1.0f && aux_min_r.y > aux_not_r.Bottom());
+                CHECK(aux_drv.GetContext().ResolveWindowHitRegion({520.0f, 17.0f}) == guikit::WindowHitRegion::Caption);
+                aux_drv.DoubleClick({520.0f, 17.0f});
+                CHECK(aux_maximized);
+                aux_drv.DoubleClick({520.0f, 17.0f});
+                CHECK(!aux_maximized);
+                aux_drv.Click({1040.0f - 111.0f, 17.0f});
+                CHECK(aux_minimized);
+                aux_drv.Click({1040.0f - 67.0f, 17.0f});
+                CHECK(aux_maximized);
+                aux_drv.Click({1040.0f - 23.0f, 17.0f});
+                CHECK(aux_closed);
+            }
+
+            // Mutate M(1,1) = 888 from the external inspector -> main IDE automatically sees 888.0000
+            const keel::u64 ide_gen_before = app.session().workspaceGeneration();
+            MutateVarRequest aux_mut;
+            aux_mut.kind = MutateKind::SetCellExpr;
+            aux_mut.root_name = keel::String::from("M");
+            aux_mut.row = 0u;
+            aux_mut.col = 0u;
+            aux_mut.new_name = keel::String::from("888");
+            bool aux_mut_done = false;
+            (void)aux_session.mutateVar(aux_mut, [&](keel::u32, MutateVarResponse mr) {
+                aux_mut_done = mr.ok;
+            });
+            CHECK(pumpUntil(drv, app, [&]() {
+                aux_drv.StepFrame();
+                return aux_mut_done && app.session().workspaceGeneration() > ide_gen_before;
+            }));
+
+            // Disconnecting auxiliary inspector MUST NOT disconnect the primary IDE engine
+            aux_session.stop();
+            CHECK(app.session().isConnected());
+        }
+    }
 
     // ── Test 4: Struct Drill-In + Breadcrumb + StructAddField Mutation ──────
     app.inspectorPanel().openVariable("s");
@@ -253,7 +498,7 @@ int main() {
     CHECK(pumpUntil(drv, app, [&]() {
         const InspectorDocument* doc = app.inspectorPanel().activeDocument();
         return doc && doc->has_data && doc->inspect_data.node_kind == InspectNodeKind::MatrixOrScalar &&
-               drv.Exists("101") && drv.Exists("109");
+               drv.Exists("101.0000") && drv.Exists("109.0000");
     }));
 
     // Navigate back to root 's' via Breadcrumb click on "s" (aligned horizontally with ".arr")
@@ -299,6 +544,21 @@ int main() {
         const keel::u32 files_node = app.dockLayout().FindPanelNode("files");
         CHECK(files_node != guikit::kDockInvalidNode);
         CHECK(app.dockLayout().Nodes()[files_node].panelIds.size() == 1u);
+    }
+    // Double-clicking the embedded modal title bar toggles fullscreen on and back off
+    CHECK(!app.inspectorPanel().isFullscreen());
+    {
+        const guikit::Rect hdr_r = drv.GetBounds("Inspector");
+        CHECK(hdr_r.w > 1.0f);
+        drv.DoubleClick(hdr_r.Center());
+        drv.Settle(2u);
+        CHECK(app.inspectorPanel().isFullscreen());
+
+        const guikit::Rect hdr_fs_r = drv.GetBounds("Inspector");
+        CHECK(hdr_fs_r.w > 1.0f && hdr_fs_r.y < 34.0f);
+        drv.DoubleClick(hdr_fs_r.Center());
+        drv.Settle(2u);
+        CHECK(!app.inspectorPanel().isFullscreen());
     }
     app.inspectorPanel().setFullscreen(true);
     drv.Settle(1u);
@@ -560,6 +820,16 @@ int main() {
         CHECK(app.editorPanel().stopOnError());
         CHECK(drv.Click("Stop on Error"));
         CHECK(!app.editorPanel().stopOnError());
+        drv.PressKey(guikit::Key::Escape);
+        drv.Settle(2u);
+
+        CHECK(drv.Click("View"));
+        CHECK(drv.Exists("Inspect in Separate Window"));
+        CHECK(!app.inspectInSeparateWindow());
+        CHECK(drv.Click("Inspect in Separate Window"));
+        CHECK(app.inspectInSeparateWindow());
+        CHECK(drv.Click("Inspect in Separate Window"));
+        CHECK(!app.inspectInSeparateWindow());
         drv.PressKey(guikit::Key::Escape);
         drv.Settle(2u);
 

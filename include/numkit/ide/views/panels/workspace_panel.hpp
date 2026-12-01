@@ -30,7 +30,8 @@ public:
         guikit::Context& ui,
         EngineSession& session,
         InspectCallback on_inspect,
-        DeleteNotifyCallback on_deleted = {}
+        DeleteNotifyCallback on_deleted = {},
+        InspectCallback on_inspect_in_window = {}
     );
 
     [[nodiscard]] SortKey sortKey() const noexcept { return m_sortKey; }

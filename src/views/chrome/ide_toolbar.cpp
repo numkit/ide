@@ -184,6 +184,10 @@ void IdeToolbar::render(
                 if (view_toggles.show_command != nullptr) {
                     view.Checkbox("Command Window", *view_toggles.show_command, {.keepOpen = true});
                 }
+                if (view_toggles.inspect_in_separate_window != nullptr) {
+                    view.Separator();
+                    view.Checkbox("Inspect in Separate Window", *view_toggles.inspect_in_separate_window, {.keepOpen = true});
+                }
                 view.Separator();
                 if (view.Item("Reset Layout")) {
                     if (cb.on_reset_layout) {

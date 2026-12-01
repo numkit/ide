@@ -2,7 +2,6 @@
 
 #include <guikit/context.hpp>
 #include <guikit/core/scrollbar.hpp>
-#include <guikit/graphics/colormap.hpp>
 #include <keel/array.h>
 #include <keel/core.h>
 #include <keel/function.h>
@@ -17,10 +16,53 @@
 
 namespace numkit::ide {
 
-/// Specialized virtualized 2D matrix/cell grid widget (toolbar, formula bar, canvas grid, and live STAT_BAR).
+/// Supported file export formats for the Variable Inspector matrix viewer.
+enum class MatrixExportFormat : keel::u8 {
+    Csv = 0,
+    Tsv = 1,
+    Json = 2,
+    NumkitScript = 3,
+    NumpyNpy = 4
+};
+
+/// Bitmask flags controlling which aggregate statistics appear in the live StatsBar.
+enum class StatBarFlag : keel::u32 {
+    None   = 0u,
+    Min    = 1u << 0u,
+    Max    = 1u << 1u,
+    Range  = 1u << 2u,
+    Mean   = 1u << 3u,
+    Median = 1u << 4u,
+    Mode   = 1u << 5u,
+    Var    = 1u << 6u,
+    Std    = 1u << 7u,
+    Count  = 1u << 8u,
+};
+
+inline constexpr keel::u32 kDefaultStatBarMask =
+    keel::to_underlying(StatBarFlag::Min) |
+    keel::to_underlying(StatBarFlag::Max) |
+    keel::to_underlying(StatBarFlag::Mean) |
+    keel::to_underlying(StatBarFlag::Count);
+
+inline constexpr keel::u32 kAllStatBarMask =
+    keel::to_underlying(StatBarFlag::Min) |
+    keel::to_underlying(StatBarFlag::Max) |
+    keel::to_underlying(StatBarFlag::Range) |
+    keel::to_underlying(StatBarFlag::Mean) |
+    keel::to_underlying(StatBarFlag::Median) |
+    keel::to_underlying(StatBarFlag::Mode) |
+    keel::to_underlying(StatBarFlag::Var) |
+    keel::to_underlying(StatBarFlag::Std) |
+    keel::to_underlying(StatBarFlag::Count);
+
+/// Specialized virtualized 2D/N-D matrix/cell grid widget:
+/// scientific toolbar (N-D slice nav, notation, precision, stats chooser, heatmap, inline-plot stub,
+/// copy CSV, export), dynamic StatsBar, inline cell editor, and bottom status bar.
 class MatrixGridView {
 public:
     static constexpr keel::u64 kInvalidPage = 0xFFFFFFFFFFFFFFFFULL;
+    static constexpr keel::u64 kMaxExportCells = 250000ULL;
     using DrillCallback = keel::Function<void(keel::u64 linear_cell_index)>;
 
     /// Internal persistent state owned by `MatrixGridView`.
@@ -45,17 +87,26 @@ public:
         keel::u64 sel_active_col = 0u;
         bool dragging_selection = false;
 
-        bool focus_formula_next = false;
-        keel::u64 edit_seeded_row = 0u;
-        keel::u64 edit_seeded_col = 0u;
-        keel::u64 edit_seeded_page = kInvalidPage;
-        bool edit_seeded_valid = false;
-        keel::String formula_buf{};
-        keel::String mutation_error{};
+        // Inline cell editor state (opened on Enter / F2 / double-click)
+        bool editing_cell = false;
+        bool focus_edit_next = false;
+        bool edit_was_focused = false;
+        keel::u64 edit_session_id = 0u;
+        keel::u64 edit_row = 0u;
+        keel::u64 edit_col = 0u;
+        keel::u64 edit_page = 0u;
+        keel::String edit_buf{};
+        keel::String edit_initial{};
 
-        NumericFormat num_fmt = NumericFormat::Short;
+        keel::String mutation_error{};
+        keel::String status_notice{};
+
+        NotationMode notation = NotationMode::Fixed;
+        keel::i32 precision = 4;
+        keel::u32 stat_mask = kDefaultStatBarMask;
         bool heatmap = false;
-        guikit::Colormap colormap = guikit::Colormap::Viridis;
+        bool show_plot = false;
+        keel::f32 plot_split_ratio = 0.56f;
 
         VarStatsData active_stats{};
 
@@ -68,6 +119,7 @@ public:
         guikit::ScrollbarState vscroll{};
         guikit::ScrollbarState hscroll{};
         guikit::Rect last_grid_bounds{};
+        guikit::Id last_grid_id{guikit::Id::Null()};
     };
 
     MatrixGridView() = default;
@@ -78,13 +130,63 @@ public:
 
     void resetForTarget() noexcept;
 
+    /// Synchronizes workspace generation, clamps active page/cell, and fetches slice stats.
+    /// Call before `renderToolbarControls` / `renderSliceControls` / `renderStatsStripItems`.
+    void prepareFrame(
+        EngineSession& session,
+        keel::StringRef root_name,
+        keel::ArrayRef<InspectStep> path,
+        const WorkspaceVarEntry& meta
+    );
+
+    [[nodiscard]] bool hasToolbarControls(const WorkspaceVarEntry& meta) const noexcept;
+    [[nodiscard]] bool hasSliceControls(const WorkspaceVarEntry& meta) const noexcept;
+    [[nodiscard]] bool hasVisibleStats(const WorkspaceVarEntry& meta) const noexcept;
+
+    /// Emits notation, precision, stats chooser, heatmap, inline plot, copy, and export controls
+    /// inline inside a host toolbar row.
+    void renderToolbarControls(
+        guikit::Context& ui,
+        EngineSession& session,
+        keel::StringRef root_name,
+        keel::ArrayRef<InspectStep> path,
+        const WorkspaceVarEntry& meta,
+        bool compact_labels = false
+    );
+
+    /// Emits N-D `Slice: [spinbox]` controls inline inside a host sunken info strip.
+    void renderSliceControls(
+        guikit::Context& ui,
+        const WorkspaceVarEntry& meta
+    );
+
+    /// Emits the active summary statistics (`min`, `max`, `mean`, `n`, ...) inline inside a host strip.
+    void renderStatsStripItems(
+        guikit::Context& ui,
+        const WorkspaceVarEntry& meta
+    );
+
     void render(
         guikit::Context& ui,
         EngineSession& session,
         keel::StringRef root_name,
         keel::ArrayRef<InspectStep> path,
         const WorkspaceVarEntry& meta,
-        DrillCallback on_drill = {}
+        DrillCallback on_drill = {},
+        bool can_escape_back = false,
+        bool read_only = false,
+        bool render_internal_chrome = true
+    );
+
+    /// Exports the currently displayed 2D slice asynchronously to `file_path` in the given format.
+    /// Primarily invoked from the Export menu and exposed for deterministic integration tests.
+    bool requestExportToFile(
+        EngineSession& session,
+        keel::StringRef root_name,
+        keel::ArrayRef<InspectStep> path,
+        const WorkspaceVarEntry& meta,
+        MatrixExportFormat fmt,
+        keel::StringRef file_path
     );
 
     [[nodiscard]] keel::f64 scrollRow() const noexcept { return m_state.scroll_row; }
@@ -96,13 +198,28 @@ public:
     [[nodiscard]] bool heatmap() const noexcept { return m_state.heatmap; }
     void setHeatmap(bool enabled) noexcept { m_state.heatmap = enabled; }
 
+    [[nodiscard]] bool showPlot() const noexcept { return m_state.show_plot; }
+    void setShowPlot(bool enabled) noexcept { m_state.show_plot = enabled; }
+
     [[nodiscard]] keel::u64 currentPage() const noexcept { return m_state.current_page; }
     void setCurrentPage(keel::u64 page) noexcept { m_state.current_page = page; }
 
     [[nodiscard]] keel::u64 statsFetchedPage() const noexcept { return m_state.stats_fetched_page; }
 
-    [[nodiscard]] NumericFormat numericFormat() const noexcept { return m_state.num_fmt; }
-    void setNumericFormat(NumericFormat fmt) noexcept { m_state.num_fmt = fmt; }
+    [[nodiscard]] NotationMode notation() const noexcept { return m_state.notation; }
+    void setNotation(NotationMode mode) noexcept { m_state.notation = mode; }
+
+    [[nodiscard]] keel::i32 precision() const noexcept { return m_state.precision; }
+    void setPrecision(keel::i32 prec) noexcept { m_state.precision = keel::clamp(prec, 0, 8); }
+
+    [[nodiscard]] keel::u32 statMask() const noexcept { return m_state.stat_mask; }
+    void setStatMask(keel::u32 mask) noexcept { m_state.stat_mask = mask; }
+
+    [[nodiscard]] bool isEditingCell() const noexcept { return m_state.editing_cell; }
+    void cancelCellEdit() noexcept { m_state.editing_cell = false; m_state.focus_edit_next = false; }
+
+    [[nodiscard]] keel::u64 activeRow() const noexcept { return m_state.sel_active_row; }
+    [[nodiscard]] keel::u64 activeCol() const noexcept { return m_state.sel_active_col; }
 
 private:
     State m_state{};

@@ -5,6 +5,8 @@
 #include <guikit/surfaces/dock_area.hpp>
 #include <keel/array.h>
 #include <keel/core.h>
+#include <keel/process.h>
+#include <keel/smart_ptr.h>
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
 #include <numkit/ide/views/chrome/ide_status_bar.hpp>
@@ -60,13 +62,32 @@ public:
     [[nodiscard]] bool autoOpenPausedFile() const noexcept { return m_autoOpenPausedFile; }
     void setAutoOpenPausedFile(bool enabled) noexcept { m_autoOpenPausedFile = enabled; }
 
+    [[nodiscard]] bool inspectInSeparateWindow() const noexcept { return m_inspectInSeparateWindow; }
+    void setInspectInSeparateWindow(bool enabled) noexcept { m_inspectInSeparateWindow = enabled; }
+
+    /// Opens `var_name` using the user's preferred inspector mode (modal vs separate `numkit_inspector` process).
+    void inspectVariable(keel::StringRef var_name, keel::ArrayRef<InspectStep> path = {});
+
+    /// Launches a standalone `numkit_inspector` window attached directly to the live `numkit` IPC hub.
+    /// Falls back to the in-IDE modal if the standalone binary cannot be located.
+    bool openInspectorWindow(keel::StringRef var_name, keel::ArrayRef<InspectStep> path = {});
+
 private:
+    void spawnInspectorWithEndpoint(
+        keel::StringRef inspector_exe,
+        keel::StringRef endpoint,
+        keel::StringRef var_name,
+        keel::ArrayRef<InspectStep> path
+    );
+    void reapFinishedInspectors() noexcept;
     void syncDocumentTabsToLayout();
     void autoOpenPausedDebugFile();
 
+    keel::Arc<bool> m_alive{keel::make_arc<bool>(true)};
     EngineSession m_session{};
     EngineSession::WakeFn m_savedWake{};
     keel::String m_exeHint{};
+    keel::Array<keel::ChildProcess> m_inspectorChildren{};
 
     guikit::DockLayout m_layout{};
     keel::Array<keel::String> m_trackedDocIds{};
@@ -74,6 +95,7 @@ private:
     bool m_showWorkspace = true;
     bool m_showCommand = true;
     bool m_darkTheme = true;
+    bool m_inspectInSeparateWindow = false;
     bool m_autoOpenPausedFile = true;
     keel::u64 m_lastAutoOpenedDebugRev = 0u;
 
