@@ -47,6 +47,8 @@ public:
     [[nodiscard]] EngineSession& session() noexcept { return m_session; }
     [[nodiscard]] const EngineSession& session() const noexcept { return m_session; }
 
+    [[nodiscard]] IdeToolbar& toolbar() noexcept { return m_toolbar; }
+    [[nodiscard]] const IdeToolbar& toolbar() const noexcept { return m_toolbar; }
     [[nodiscard]] CurrentFolderPanel& folderPanel() noexcept { return m_folder; }
     [[nodiscard]] WorkspacePanel& workspacePanel() noexcept { return m_workspace; }
     [[nodiscard]] ScriptEditorPanel& editorPanel() noexcept { return m_editor; }
@@ -55,8 +57,12 @@ public:
     [[nodiscard]] FolderPickerDialog& folderPicker() noexcept { return m_folderPicker; }
     [[nodiscard]] guikit::DockLayout& dockLayout() noexcept { return m_layout; }
 
+    [[nodiscard]] bool autoOpenPausedFile() const noexcept { return m_autoOpenPausedFile; }
+    void setAutoOpenPausedFile(bool enabled) noexcept { m_autoOpenPausedFile = enabled; }
+
 private:
     void syncDocumentTabsToLayout();
+    void autoOpenPausedDebugFile();
 
     EngineSession m_session{};
     EngineSession::WakeFn m_savedWake{};
@@ -69,6 +75,8 @@ private:
     bool m_showWorkspace = true;
     bool m_showCommand = true;
     bool m_darkTheme = true;
+    bool m_autoOpenPausedFile = true;
+    keel::u64 m_lastAutoOpenedDebugRev = 0u;
 
     TitleBar m_titleBar{};
     IdeToolbar m_toolbar{};

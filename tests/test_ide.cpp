@@ -297,12 +297,16 @@ int main() {
                    app.session().debugState().line == 2u &&
                    drv.Exists("Paused (Debug)");
         }));
+        CHECK(!drv.Exists("Call Stack"));
+        CHECK(!drv.Exists("Watches"));
 
-        // StepInto -> inside helper_scale
+        // StepInto -> inside helper_scale (Auto-Open Paused File opens & focuses helper_scale.m)
         app.session().debugStep({.action = WireDebugAction::StepInto});
         CHECK(pumpUntil(drv, app, [&]() {
+            const ScriptDocument* active = app.editorPanel().activeDocument();
             return app.session().isDebugPaused() &&
-                   app.session().debugState().frames.size() >= 2u;
+                   app.session().debugState().frames.size() >= 2u &&
+                   active != nullptr && active->title == "helper_scale.m";
         }));
 
         // StepOver -> executes `t = x * 2;`, pauses on line 3 (`y = t + 1;`)
@@ -313,11 +317,13 @@ int main() {
                    drv.ContainsText("20");
         }));
 
-        // Select caller frame (index 1) -> sees A = 10
+        // Select caller frame (index 1) -> auto-focuses run_demo.m & sees A = 10
         (void)app.session().debugSelectFrame(1u);
         CHECK(pumpUntil(drv, app, [&]() {
+            const ScriptDocument* active = app.editorPanel().activeDocument();
             return app.session().isDebugPaused() &&
                    app.session().debugState().selected_depth == 1u &&
+                   active != nullptr && active->title == "run_demo.m" &&
                    drv.Exists("A");
         }));
 
@@ -329,9 +335,11 @@ int main() {
         }));
 
         // Command Window: unified MATLAB-style surface (single output+input area, no split input/Run button),
-        // keeps focus across Enter, supports history recall, and auto-scrolls on multi-line output
+        // icon-only top toolbar keeps Stop button permanently mounted without text labels
         CHECK(!drv.Exists("K>>"));
-        CHECK(drv.CountText("Run") == 1u); // Only the top toolbar Run button exists
+        CHECK(!drv.Exists("Run"));
+        CHECK(!drv.Exists("Stop on Error"));
+        CHECK(app.toolbar().runControls().stopButtonId().IsValid());
         const guikit::Id console_id = app.commandPanel().consoleId();
         CHECK(console_id.IsValid());
         const guikit::Rect console_rect = drv.GetBounds(console_id);
@@ -414,25 +422,64 @@ int main() {
         CHECK(!drv.Exists("Editor"));             // Flat document tabs: no nested 'Editor' wrapper tab
         CHECK(!drv.Exists("Variable Inspector")); // Flat inspector tabs: no nested wrapper tab
 
-        // Brand left + active filename centered in 34 dp HeaderBar; compact menus + editor actions + CWD bar share Row 2 Toolbar
+        // Brand left + active filename centered in 34 dp HeaderBar;
+        // compact menus + 2 icon-only action groups ([New Save SaveAs] | [Run RunSection Stop]) + CWD bar share Row 2 Toolbar
+        const RunControlsBar& rc = app.toolbar().runControls();
+        CHECK(rc.newButtonId().IsValid());
+        CHECK(rc.saveButtonId().IsValid());
+        CHECK(rc.saveAsButtonId().IsValid());
+        CHECK(rc.runButtonId().IsValid());
+        CHECK(rc.runSectionButtonId().IsValid());
+        CHECK(rc.stopButtonId().IsValid());
+
         const guikit::Rect title_rect = drv.GetBounds("NumKit IDE");
         const guikit::Rect file_rect = drv.GetBounds("File");
         const guikit::Rect view_rect = drv.GetBounds("View");
-        const guikit::Rect save_rect = drv.GetBounds("Save");
-        const guikit::Rect run_rect = drv.GetBounds("Run");
+        const guikit::Rect new_rect = drv.GetBounds(rc.newButtonId());
+        const guikit::Rect save_rect = drv.GetBounds(rc.saveButtonId());
+        const guikit::Rect save_as_rect = drv.GetBounds(rc.saveAsButtonId());
+        const guikit::Rect run_rect = drv.GetBounds(rc.runButtonId());
+        const guikit::Rect run_sec_rect = drv.GetBounds(rc.runSectionButtonId());
+        const guikit::Rect stop_rect = drv.GetBounds(rc.stopButtonId());
         const guikit::Rect browse_rect = drv.GetBounds("Browse");
         CHECK(title_rect.w > 1.0f && title_rect.y < 34.0f);
         CHECK(file_rect.w > 1.0f && file_rect.y >= 34.0f && file_rect.y < 74.0f);
         CHECK(view_rect.Right() < 260.0f); // Compact MenuBar must fit tightly, never consume half the toolbar
+        CHECK(new_rect.w > 1.0f && new_rect.y >= 34.0f && new_rect.y < 74.0f);
         CHECK(save_rect.w > 1.0f && save_rect.y >= 34.0f && save_rect.y < 74.0f);
+        CHECK(save_as_rect.w > 1.0f && save_as_rect.y >= 34.0f && save_as_rect.y < 74.0f);
         CHECK(run_rect.w > 1.0f && run_rect.y >= 34.0f && run_rect.y < 74.0f);
+        CHECK(run_sec_rect.w > 1.0f && run_sec_rect.y >= 34.0f && run_sec_rect.y < 74.0f);
+        CHECK(stop_rect.w > 1.0f && stop_rect.y >= 34.0f && stop_rect.y < 74.0f);
         CHECK(browse_rect.w > 1.0f && browse_rect.y >= 34.0f && browse_rect.y < 74.0f);
-        CHECK(save_rect.x > view_rect.Right());
-        CHECK(run_rect.x > save_rect.Right());
-        CHECK(browse_rect.x > run_rect.Right());
+        CHECK(new_rect.x > view_rect.Right());
+        CHECK(save_rect.x > new_rect.Right());
+        CHECK(save_as_rect.x > save_rect.Right());
+        CHECK(run_rect.x > save_as_rect.Right());
+        CHECK(run_sec_rect.x > run_rect.Right());
+        CHECK(stop_rect.x > run_sec_rect.Right());
+        CHECK(browse_rect.x > stop_rect.Right());
         CHECK(drv.GetContext().ResolveWindowHitRegion(file_rect.Center()) == guikit::WindowHitRegion::Client);
         CHECK(drv.GetContext().ResolveWindowHitRegion(run_rect.Center()) == guikit::WindowHitRegion::Client);
+        CHECK(drv.GetContext().ResolveWindowHitRegion(stop_rect.Center()) == guikit::WindowHitRegion::Client);
         CHECK(drv.GetContext().ResolveWindowHitRegion(browse_rect.Center()) == guikit::WindowHitRegion::Client);
+
+        // Verify File -> Save Script As... and Engine -> Stop on Error / Auto-Open Paused File menu entries
+        CHECK(drv.Click("File"));
+        CHECK(drv.Exists("Save Script As..."));
+        drv.PressKey(guikit::Key::Escape);
+        drv.Settle(2u);
+
+        CHECK(drv.Click("Engine"));
+        CHECK(drv.Exists("Stop on Error"));
+        CHECK(drv.Exists("Auto-Open Paused File"));
+        CHECK(!app.editorPanel().stopOnError());
+        CHECK(drv.Click("Stop on Error"));
+        CHECK(app.editorPanel().stopOnError());
+        CHECK(drv.Click("Stop on Error"));
+        CHECK(!app.editorPanel().stopOnError());
+        drv.PressKey(guikit::Key::Escape);
+        drv.Settle(2u);
 
         // Active document filename is centered horizontally inside the HeaderBar (1360 / 2 = 680 dp; DrawTextBox starts at cx = 680 - textW/2)
         const ScriptDocument* active_doc = app.editorPanel().activeDocument();

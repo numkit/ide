@@ -4,20 +4,20 @@
 #include <keel/core.h>
 #include <keel/function.h>
 #include <numkit/ide/engine_session.hpp>
-#include <numkit/ide/ide_protocol.hpp>
 
 namespace numkit::ide {
 
-/// Callbacks dispatched by `RunControlsBar` when the user triggers file, execution, or debugger actions.
+/// Callbacks dispatched by `RunControlsBar` when the user triggers file or execution actions.
 struct RunControlsCallbacks {
     keel::Function<void()> on_new_script{};
     keel::Function<void()> on_save{};
-    keel::Function<void(bool force_debug_step)> on_run{};
+    keel::Function<void()> on_save_as{};
+    keel::Function<void()> on_run{};
     keel::Function<void()> on_run_section{};
-    keel::Function<void(WireDebugAction action)> on_debug_action{};
+    keel::Function<void()> on_stop{};
 };
 
-/// Inline script & debugger action controls (`+`, `Save`, `Run`, `Run Section`, `Step In`, debug steps, `Stop on Error`).
+/// Icon-only toolbar controls split into two stable groups: `[New Save SaveAs] | [Run RunSection Stop]`.
 class RunControlsBar {
 public:
     void render(
@@ -25,9 +25,23 @@ public:
         const EngineSession& session,
         bool has_active_doc,
         bool can_save,
-        bool& stop_on_error,
         const RunControlsCallbacks& cb
-    ) const;
+    );
+
+    [[nodiscard]] guikit::Id newButtonId() const noexcept { return m_newId; }
+    [[nodiscard]] guikit::Id saveButtonId() const noexcept { return m_saveId; }
+    [[nodiscard]] guikit::Id saveAsButtonId() const noexcept { return m_saveAsId; }
+    [[nodiscard]] guikit::Id runButtonId() const noexcept { return m_runId; }
+    [[nodiscard]] guikit::Id runSectionButtonId() const noexcept { return m_runSectionId; }
+    [[nodiscard]] guikit::Id stopButtonId() const noexcept { return m_stopId; }
+
+private:
+    guikit::Id m_newId{};
+    guikit::Id m_saveId{};
+    guikit::Id m_saveAsId{};
+    guikit::Id m_runId{};
+    guikit::Id m_runSectionId{};
+    guikit::Id m_stopId{};
 };
 
 } // namespace numkit::ide

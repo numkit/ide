@@ -98,19 +98,36 @@ void ScriptEditorPanel::closeDocument(keel::usize idx) noexcept {
     }
 }
 
-bool ScriptEditorPanel::saveDocument(keel::usize idx, guikit::MainWindow* window, SavedCallback on_saved) {
+bool ScriptEditorPanel::saveDocumentImpl(
+    keel::usize idx,
+    bool force_prompt,
+    guikit::MainWindow* window,
+    SavedCallback on_saved
+) {
     if (idx >= m_docs.size()) return false;
     ScriptDocument& doc = *m_docs[idx];
 
-    if (doc.file_path.empty()) {
+    if (force_prompt || doc.file_path.empty()) {
         if (window == nullptr) {
-            m_ioError = keel::String::from("Cannot save untitled buffer without a file path");
+            m_ioError = keel::String::from(
+                force_prompt
+                    ? "Cannot Save As without a native file dialog"
+                    : "Cannot save untitled buffer without a file path"
+            );
             return false;
         }
+        const guikit::FileDialogFilter filters[2] = {
+            {.name = "NumKit / MATLAB Scripts", .pattern = "*.m;*.nk"},
+            {.name = "All Files", .pattern = "*.*"}
+        };
         guikit::FileDialogOptions fopts;
         fopts.kind = guikit::FileDialogKind::SaveFile;
-        fopts.title = "Save NumKit Script";
+        fopts.title = force_prompt ? "Save NumKit Script As" : "Save NumKit Script";
         fopts.defaultName = doc.title.as_ref();
+        if (!doc.file_path.empty()) {
+            fopts.defaultPath = keel::path_dirname(doc.file_path.as_ref());
+        }
+        fopts.filters = keel::ArrayRef<guikit::FileDialogFilter>(filters, 2u);
         const guikit::FileDialogResult res = window->ShowFileDialog(fopts);
         if (!res.accepted || res.paths.empty()) {
             return false;
@@ -134,11 +151,72 @@ bool ScriptEditorPanel::saveDocument(keel::usize idx, guikit::MainWindow* window
     return true;
 }
 
+bool ScriptEditorPanel::saveDocument(keel::usize idx, guikit::MainWindow* window, SavedCallback on_saved) {
+    return saveDocumentImpl(idx, false, window, keel::move(on_saved));
+}
+
 bool ScriptEditorPanel::saveActiveDocument(guikit::MainWindow* window, SavedCallback on_saved) {
     if (m_activeTab < 0 || keel::as<keel::usize>(m_activeTab) >= m_docs.size()) {
         return false;
     }
     return saveDocument(keel::as<keel::usize>(m_activeTab), window, keel::move(on_saved));
+}
+
+bool ScriptEditorPanel::saveDocumentAs(keel::usize idx, guikit::MainWindow* window, SavedCallback on_saved) {
+    return saveDocumentImpl(idx, true, window, keel::move(on_saved));
+}
+
+bool ScriptEditorPanel::saveActiveDocumentAs(guikit::MainWindow* window, SavedCallback on_saved) {
+    if (m_activeTab < 0 || keel::as<keel::usize>(m_activeTab) >= m_docs.size()) {
+        return false;
+    }
+    return saveDocumentAs(keel::as<keel::usize>(m_activeTab), window, keel::move(on_saved));
+}
+
+keel::String ScriptEditorPanel::resolvePausedFilePath(const EngineSession& session) {
+    if (!session.isDebugPaused()) {
+        return {};
+    }
+    const DebugStateResponse& dbg = session.debugState();
+    keel::StringRef fn_name = dbg.function_name.as_ref();
+    if (dbg.selected_depth < dbg.frames.size()) {
+        fn_name = dbg.frames[dbg.selected_depth].function_name.as_ref();
+    }
+
+    if (!fn_name.empty() && fn_name != "<script>") {
+        const keel::String candidate_name = keel::format("{}.m", fn_name);
+        if (!dbg.script_file.empty()) {
+            const keel::StringRef script_dir = keel::path_dirname(dbg.script_file.as_ref());
+            if (!script_dir.empty()) {
+                keel::String cand = keel::path_normalize(keel::path_join(script_dir, candidate_name.as_ref()));
+                if (keel::fs_is_file(cand.as_ref())) {
+                    return cand;
+                }
+            }
+        }
+        if (!session.cwd().empty()) {
+            keel::String cand = keel::path_normalize(keel::path_join(session.cwd(), candidate_name.as_ref()));
+            if (keel::fs_is_file(cand.as_ref())) {
+                return cand;
+            }
+        }
+    }
+
+    if (!dbg.script_file.empty()) {
+        return keel::path_normalize(dbg.script_file.as_ref());
+    }
+    return {};
+}
+
+keel::usize ScriptEditorPanel::resolvePausedLine(const EngineSession& session) noexcept {
+    if (!session.isDebugPaused()) {
+        return 0u;
+    }
+    const DebugStateResponse& dbg = session.debugState();
+    if (dbg.selected_depth < dbg.frames.size() && dbg.frames[dbg.selected_depth].line > 0u) {
+        return keel::as<keel::usize>(dbg.frames[dbg.selected_depth].line);
+    }
+    return keel::max<keel::usize>(1u, dbg.line);
 }
 
 ScriptDocument* ScriptEditorPanel::activeDocument() noexcept {
@@ -166,10 +244,6 @@ keel::Array<keel::u16> ScriptEditorPanel::collectU16Breakpoints(const ScriptDocu
     return out;
 }
 
-void ScriptEditorPanel::addWatch(keel::StringRef expr) {
-    m_debugDrawer.addWatch(expr);
-}
-
 void ScriptEditorPanel::dispatchDebugAction(EngineSession& session, WireDebugAction action) {
     if (ScriptDocument* doc = activeDocument()) {
         dispatchDebugActionForDoc(session, *doc, action);
@@ -178,11 +252,6 @@ void ScriptEditorPanel::dispatchDebugAction(EngineSession& session, WireDebugAct
     DebugStepRequest sreq;
     sreq.action = action;
     sreq.stop_on_error = m_stopOnError;
-    const auto watches = m_debugDrawer.watches();
-    sreq.watches.reserve(watches.size());
-    for (keel::usize i = 0u; i < watches.size(); ++i) {
-        sreq.watches.push_back(watches[i].clone());
-    }
     (void)session.debugStep(sreq);
 }
 
@@ -195,11 +264,6 @@ void ScriptEditorPanel::dispatchDebugActionForDoc(
     sreq.action = action;
     sreq.breakpoints = collectU16Breakpoints(doc);
     sreq.stop_on_error = m_stopOnError;
-    const auto watches = m_debugDrawer.watches();
-    sreq.watches.reserve(watches.size());
-    for (keel::usize i = 0u; i < watches.size(); ++i) {
-        sreq.watches.push_back(watches[i].clone());
-    }
     (void)session.debugStep(sreq);
 }
 
@@ -220,11 +284,6 @@ void ScriptEditorPanel::runActiveScript(EngineSession& session, bool force_debug
         dreq.breakpoints = collectU16Breakpoints(*doc);
         dreq.stop_on_error = m_stopOnError;
         dreq.step_first_line = force_debug_step;
-        const auto watches = m_debugDrawer.watches();
-        dreq.watches.reserve(watches.size());
-        for (keel::usize i = 0u; i < watches.size(); ++i) {
-            dreq.watches.push_back(watches[i].clone());
-        }
         (void)session.debugStart(dreq);
     } else {
         (void)session.eval(
@@ -370,11 +429,14 @@ void ScriptEditorPanel::renderDocument(
 
         // Merge paused error-pause diagnostic or last runtime Eval error for this script
         const DebugStateResponse& dbg = session.debugState();
-        if (paused && dbg.at_error_pause && !dbg.error_msg.empty() &&
-            (dbg.script_file.empty() || dbg.script_file == doc_id)) {
+        const keel::String paused_file = resolvePausedFilePath(session);
+        const bool paused_in_doc = paused && (paused_file.empty() || paused_file == doc_id);
+        const keel::usize paused_line = paused_in_doc ? resolvePausedLine(session) : 0u;
+
+        if (paused_in_doc && dbg.at_error_pause && !dbg.error_msg.empty()) {
             m_diagMsgOwners.push_back(dbg.error_msg.clone());
             gui_diags.push_back(guikit::CodeDiagnostic{
-                .line = keel::max<keel::usize>(1u, dbg.line),
+                .line = keel::max<keel::usize>(1u, paused_line),
                 .severity = guikit::DiagnosticSeverity::Error,
                 .message = m_diagMsgOwners.back().as_ref(),
                 .code = "runtime"
@@ -416,11 +478,7 @@ void ScriptEditorPanel::renderDocument(
             }
         }
 
-        keel::usize exec_line = 0u;
-        const bool paused_in_doc = paused && (dbg.script_file.empty() || dbg.script_file == doc_id);
-        if (paused_in_doc) {
-            exec_line = keel::max<keel::usize>(1u, dbg.line);
-        }
+        const keel::usize exec_line = paused_in_doc ? paused_line : 0u;
 
         // ── 5. GuiKit CodeEditor ────────────────────────────────────────────
         guikit::CodeEditorOptions ed_opts;
@@ -436,6 +494,7 @@ void ScriptEditorPanel::renderDocument(
         ed_opts.highlightOccurrences = true;
         ed_opts.matchBrackets = true;
         ed_opts.enableBreakpoints = true;
+        ed_opts.breakpointPlacement = guikit::BreakpointPlacement::AfterLineNumbers;
         ed_opts.breakpoints = doc.breakpoints;
         ed_opts.executionLine = exec_line;
         ed_opts.showDebugToolbar = paused_in_doc;
@@ -448,14 +507,28 @@ void ScriptEditorPanel::renderDocument(
         const guikit::CodeEditorResponse ed_res = guikit::CodeEditor(ui, doc.text_doc, ed_opts);
         doc.cursor_line = ed_res.cursorLine;
 
-        if (ed_res.focused && ui.ConsumeShortcut(guikit::Key::S, true)) {
-            for (keel::usize i = 0u; i < m_docs.size(); ++i) {
-                if (m_docs[i].get() == &doc) {
-                    if (saveDocument(i, window) && on_saved) {
-                        on_saved();
+        if (ed_res.focused) {
+            if (ui.ConsumeShortcut(guikit::Key::S, true, true)) {
+                for (keel::usize i = 0u; i < m_docs.size(); ++i) {
+                    if (m_docs[i].get() == &doc) {
+                        if (saveDocumentAs(i, window) && on_saved) {
+                            on_saved();
+                        }
+                        break;
                     }
-                    break;
                 }
+            } else if (ui.ConsumeShortcut(guikit::Key::S, true)) {
+                for (keel::usize i = 0u; i < m_docs.size(); ++i) {
+                    if (m_docs[i].get() == &doc) {
+                        if (saveDocument(i, window) && on_saved) {
+                            on_saved();
+                        }
+                        break;
+                    }
+                }
+            } else if (ui.ConsumeShortcut(guikit::Key::Enter, true) &&
+                       session.isConnected() && !session.isBusy() && !paused) {
+                runActiveSection(session);
             }
         }
 
@@ -487,9 +560,6 @@ void ScriptEditorPanel::renderDocument(
             default:
                 break;
         }
-
-        // ── 6. Debugger Call Stack & Watch Drawer ───────────────────────────
-        m_debugDrawer.render(ui, session);
     }
 }
 

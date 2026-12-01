@@ -11,7 +11,6 @@
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
 #include <numkit/ide/ide_protocol.hpp>
-#include <numkit/ide/views/widgets/debug_drawer.hpp>
 
 namespace numkit::ide {
 
@@ -48,7 +47,7 @@ struct ScriptDocument {
     }
 };
 
-/// Multi-tab MATLAB script editor with live IPC diagnostics, breakpoints, call stack, and watch inspector.
+/// Multi-tab MATLAB script editor with live IPC diagnostics and breakpoints.
 class ScriptEditorPanel {
 public:
     using SavedCallback = keel::Function<void()>;
@@ -68,19 +67,26 @@ public:
     bool saveDocument(keel::usize idx, guikit::MainWindow* window = nullptr, SavedCallback on_saved = {});
     bool saveActiveDocument(guikit::MainWindow* window = nullptr, SavedCallback on_saved = {});
 
+    /// Prompts for a destination path and saves active (or indexed) document under that new file name.
+    bool saveDocumentAs(keel::usize idx, guikit::MainWindow* window = nullptr, SavedCallback on_saved = {});
+    bool saveActiveDocumentAs(guikit::MainWindow* window = nullptr, SavedCallback on_saved = {});
+
+    /// Resolves the normalized file path (or untitled tab title) corresponding to the active paused debugger frame.
+    [[nodiscard]] static keel::String resolvePausedFilePath(const EngineSession& session);
+
+    /// Resolves the 1-based execution line for the active paused debugger frame (0 if not paused).
+    [[nodiscard]] static keel::usize resolvePausedLine(const EngineSession& session) noexcept;
+
     /// Runs the active script (debugging if breakpoints exist, `stopOnError` is enabled, or `force_debug_step` is true).
     void runActiveScript(EngineSession& session, bool force_debug_step = false);
 
     /// Runs only the `%%` section containing the active cursor line.
     void runActiveSection(EngineSession& session);
 
-    /// Dispatches a debugger step/continue/stop action with active document breakpoints & watches.
+    /// Dispatches a debugger step/continue/stop action with active document breakpoints.
     void dispatchDebugAction(EngineSession& session, WireDebugAction action);
 
-    /// Adds a debugger watch expression.
-    void addWatch(keel::StringRef expr);
-
-    /// Renders a single script document body (diagnostics banner, CodeEditor, and DebugDrawer) inside its DockArea tab.
+    /// Renders a single script document body (diagnostics banner and CodeEditor) inside its DockArea tab.
     void renderDocument(
         guikit::Context& ui,
         ScriptDocument& doc,
@@ -101,9 +107,9 @@ public:
     [[nodiscard]] bool& stopOnErrorRef() noexcept { return m_stopOnError; }
     void setStopOnError(bool enabled) noexcept { m_stopOnError = enabled; }
     [[nodiscard]] keel::StringRef lastError() const noexcept { return m_ioError.as_ref(); }
-    [[nodiscard]] DebugDrawer& debugDrawer() noexcept { return m_debugDrawer; }
 
 private:
+    bool saveDocumentImpl(keel::usize idx, bool force_prompt, guikit::MainWindow* window, SavedCallback on_saved);
     void dispatchDebugActionForDoc(EngineSession& session, ScriptDocument& doc, WireDebugAction action);
     [[nodiscard]] keel::Array<keel::u16> collectU16Breakpoints(const ScriptDocument& doc) const;
 
@@ -114,7 +120,6 @@ private:
     bool m_activationPending = false;
 
     bool m_stopOnError = false;
-    DebugDrawer m_debugDrawer{};
     keel::String m_ioError{};
 
     keel::Array<keel::String> m_diagCodeOwners{};

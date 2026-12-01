@@ -11,8 +11,8 @@ void IdeToolbar::render(
     guikit::MainWindow* window,
     bool has_active_doc,
     bool can_save_doc,
-    bool& stop_on_error,
-    const IdeViewToggles& toggles,
+    const IdeEngineToggles& engine_toggles,
+    const IdeViewToggles& view_toggles,
     const IdeToolbarCallbacks& cb
 ) {
     if (auto tb = guikit::HeaderBar(ui, {
@@ -52,9 +52,22 @@ void IdeToolbar::render(
                         }
                     }
                 }
-                if (file.Item("Save Script", {.shortcut = "Ctrl+S", .disabled = !has_active_doc})) {
+                if (file.Item("Save Script", {
+                    .shortcut = "Ctrl+S",
+                    .icon = guikit::Icon::Save(),
+                    .disabled = !has_active_doc
+                })) {
                     if (cb.on_save_script) {
                         cb.on_save_script();
+                    }
+                }
+                if (file.Item("Save Script As...", {
+                    .shortcut = "Ctrl+Shift+S",
+                    .icon = guikit::Icon::SaveAs(),
+                    .disabled = !has_active_doc
+                })) {
+                    if (cb.on_save_script_as) {
+                        cb.on_save_script_as();
                     }
                 }
                 if (window != nullptr) {
@@ -91,26 +104,35 @@ void IdeToolbar::render(
                         cb.on_run_script(false);
                     }
                 }
+                if (eng.Item("Run Section", {
+                    .shortcut = "Ctrl+Enter",
+                    .icon = guikit::Icon::RunSection(),
+                    .disabled = !connected || busy || paused || !has_active_doc
+                })) {
+                    if (cb.on_run_section) {
+                        cb.on_run_section();
+                    }
+                }
                 if (eng.Item("Continue Debugging", {
                     .shortcut = "F8",
-                    .icon = guikit::Icon::Play(),
+                    .icon = guikit::Icon::DebugContinue(),
                     .disabled = !paused
                 })) {
                     if (cb.on_debug_action) {
                         cb.on_debug_action(WireDebugAction::Continue);
                     }
                 }
-                if (eng.Item("Step Over", {.shortcut = "F10", .disabled = !paused})) {
+                if (eng.Item("Step Over", {.shortcut = "F10", .icon = guikit::Icon::StepOver(), .disabled = !paused})) {
                     if (cb.on_debug_action) {
                         cb.on_debug_action(WireDebugAction::StepOver);
                     }
                 }
-                if (eng.Item("Step Into", {.shortcut = "F11", .disabled = !paused})) {
+                if (eng.Item("Step Into", {.shortcut = "F11", .icon = guikit::Icon::StepInto(), .disabled = !paused})) {
                     if (cb.on_debug_action) {
                         cb.on_debug_action(WireDebugAction::StepInto);
                     }
                 }
-                if (eng.Item("Step Out", {.shortcut = "Shift+F11", .disabled = !paused})) {
+                if (eng.Item("Step Out", {.shortcut = "Shift+F11", .icon = guikit::Icon::StepOut(), .disabled = !paused})) {
                     if (cb.on_debug_action) {
                         cb.on_debug_action(WireDebugAction::StepOut);
                     }
@@ -126,6 +148,15 @@ void IdeToolbar::render(
                         }
                     } else {
                         session.cancelEval();
+                    }
+                }
+                if (engine_toggles.stop_on_error != nullptr || engine_toggles.auto_open_paused_file != nullptr) {
+                    eng.Separator();
+                    if (engine_toggles.stop_on_error != nullptr) {
+                        eng.Checkbox("Stop on Error", *engine_toggles.stop_on_error, {.keepOpen = true});
+                    }
+                    if (engine_toggles.auto_open_paused_file != nullptr) {
+                        eng.Checkbox("Auto-Open Paused File", *engine_toggles.auto_open_paused_file, {.keepOpen = true});
                     }
                 }
                 eng.Separator();
@@ -144,14 +175,14 @@ void IdeToolbar::render(
             }
 
             if (auto view = mb.Menu("View")) {
-                if (toggles.show_files != nullptr) {
-                    view.Checkbox("Current Folder", *toggles.show_files, {.keepOpen = true});
+                if (view_toggles.show_files != nullptr) {
+                    view.Checkbox("Current Folder", *view_toggles.show_files, {.keepOpen = true});
                 }
-                if (toggles.show_workspace != nullptr) {
-                    view.Checkbox("Workspace", *toggles.show_workspace, {.keepOpen = true});
+                if (view_toggles.show_workspace != nullptr) {
+                    view.Checkbox("Workspace", *view_toggles.show_workspace, {.keepOpen = true});
                 }
-                if (toggles.show_command != nullptr) {
-                    view.Checkbox("Command Window", *toggles.show_command, {.keepOpen = true});
+                if (view_toggles.show_command != nullptr) {
+                    view.Checkbox("Command Window", *view_toggles.show_command, {.keepOpen = true});
                 }
                 view.Separator();
                 if (view.Item("Reset Layout")) {
@@ -160,9 +191,9 @@ void IdeToolbar::render(
                     }
                 }
                 view.Separator();
-                if (toggles.dark_theme != nullptr) {
-                    if (view.Checkbox("Dark Theme", *toggles.dark_theme, {.keepOpen = true})) {
-                        ui.SetThemeMode(*toggles.dark_theme ? guikit::ThemeMode::Dark : guikit::ThemeMode::Light);
+                if (view_toggles.dark_theme != nullptr) {
+                    if (view.Checkbox("Dark Theme", *view_toggles.dark_theme, {.keepOpen = true})) {
+                        ui.SetThemeMode(*view_toggles.dark_theme ? guikit::ThemeMode::Dark : guikit::ThemeMode::Light);
                     }
                 }
                 if (window != nullptr && window->SupportsCustomTitleBar() && window->SupportsServerTitleBar()) {
@@ -180,13 +211,21 @@ void IdeToolbar::render(
             session,
             has_active_doc,
             can_save_doc,
-            stop_on_error,
             RunControlsCallbacks{
                 .on_new_script = [&cb]() { if (cb.on_new_script) cb.on_new_script(); },
                 .on_save = [&cb]() { if (cb.on_save_script) cb.on_save_script(); },
-                .on_run = [&cb](bool step) { if (cb.on_run_script) cb.on_run_script(step); },
+                .on_save_as = [&cb]() { if (cb.on_save_script_as) cb.on_save_script_as(); },
+                .on_run = [&cb]() { if (cb.on_run_script) cb.on_run_script(false); },
                 .on_run_section = [&cb]() { if (cb.on_run_section) cb.on_run_section(); },
-                .on_debug_action = [&cb](WireDebugAction a) { if (cb.on_debug_action) cb.on_debug_action(a); }
+                .on_stop = [&session, &cb]() {
+                    if (session.isDebugPaused()) {
+                        if (cb.on_debug_action) {
+                            cb.on_debug_action(WireDebugAction::Stop);
+                        }
+                    } else {
+                        session.cancelEval();
+                    }
+                }
             }
         );
 

@@ -19,11 +19,18 @@ struct IdeViewToggles {
     bool* dark_theme = nullptr;
 };
 
+/// Engine and debugger behavior toggles bound to the `Engine` menu inside `IdeToolbar`.
+struct IdeEngineToggles {
+    bool* stop_on_error = nullptr;
+    bool* auto_open_paused_file = nullptr;
+};
+
 /// Action callbacks dispatched by `IdeToolbar` menus and embedded control widgets.
 struct IdeToolbarCallbacks {
     keel::Function<void()> on_new_script{};
     keel::Function<void(keel::StringRef path)> on_open_script{};
     keel::Function<void()> on_save_script{};
+    keel::Function<void()> on_save_script_as{};
     keel::Function<void(keel::StringRef exe_path)> on_select_engine_exe{};
     keel::Function<void()> on_restart_engine{};
     keel::Function<void()> on_exit{};
@@ -44,11 +51,13 @@ public:
         guikit::MainWindow* window,
         bool has_active_doc,
         bool can_save_doc,
-        bool& stop_on_error,
-        const IdeViewToggles& toggles,
+        const IdeEngineToggles& engine_toggles,
+        const IdeViewToggles& view_toggles,
         const IdeToolbarCallbacks& cb
     );
 
+    [[nodiscard]] RunControlsBar& runControls() noexcept { return m_runControls; }
+    [[nodiscard]] const RunControlsBar& runControls() const noexcept { return m_runControls; }
     [[nodiscard]] WorkingDirBar& workingDirBar() noexcept { return m_workingDirBar; }
     [[nodiscard]] const WorkingDirBar& workingDirBar() const noexcept { return m_workingDirBar; }
 

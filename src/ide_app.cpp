@@ -1,6 +1,7 @@
 #include <numkit/ide/ide_app.hpp>
 
 #include <guikit/layout/column.hpp>
+#include <keel/fs.h>
 #include <keel/optional.h>
 
 namespace numkit::ide {
@@ -187,12 +188,47 @@ void IdeApp::syncDocumentTabsToLayout() {
     }
 }
 
+void IdeApp::autoOpenPausedDebugFile() {
+    const keel::u64 rev = m_session.debugRevision();
+    if (rev == m_lastAutoOpenedDebugRev) {
+        return;
+    }
+    m_lastAutoOpenedDebugRev = rev;
+
+    if (!m_autoOpenPausedFile || !m_session.isDebugPaused()) {
+        return;
+    }
+
+    const keel::String paused_file = ScriptEditorPanel::resolvePausedFilePath(m_session);
+    if (paused_file.empty()) {
+        return;
+    }
+
+    if (keel::fs_is_file(paused_file.as_ref())) {
+        (void)m_editor.openFile(paused_file.as_ref());
+        return;
+    }
+
+    const auto docs = m_editor.documents();
+    for (keel::usize i = 0u; i < docs.size(); ++i) {
+        const keel::StringRef doc_id = docs[i]->file_path.empty()
+            ? docs[i]->title.as_ref()
+            : docs[i]->file_path.as_ref();
+        if (doc_id == paused_file.as_ref()) {
+            m_editor.setActiveIndex(keel::as<keel::i32>(i));
+            (void)m_layout.SetActivePanel(docs[i]->dock_id.as_ref());
+            break;
+        }
+    }
+}
+
 void IdeApp::render(
     guikit::Context& ui,
     guikit::MainWindow* window,
     keel::StringRef backend_summary
 ) {
     m_session.poll();
+    autoOpenPausedDebugFile();
     syncDocumentTabsToLayout();
 
     if (auto root = guikit::Column(ui, {
@@ -219,7 +255,10 @@ void IdeApp::render(
             window,
             has_active_doc,
             can_save_doc,
-            m_editor.stopOnErrorRef(),
+            IdeEngineToggles{
+                .stop_on_error = &m_editor.stopOnErrorRef(),
+                .auto_open_paused_file = &m_autoOpenPausedFile
+            },
             IdeViewToggles{
                 .show_files = &m_showFiles,
                 .show_workspace = &m_showWorkspace,
@@ -235,6 +274,11 @@ void IdeApp::render(
                 },
                 .on_save_script = [this, window]() {
                     (void)m_editor.saveActiveDocument(window, [this]() {
+                        m_folder.refresh();
+                    });
+                },
+                .on_save_script_as = [this, window]() {
+                    (void)m_editor.saveActiveDocumentAs(window, [this]() {
                         m_folder.refresh();
                     });
                 },

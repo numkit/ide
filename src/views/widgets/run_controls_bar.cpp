@@ -10,135 +10,95 @@ void RunControlsBar::render(
     const EngineSession& session,
     bool has_active_doc,
     bool can_save,
-    bool& stop_on_error,
     const RunControlsCallbacks& cb
-) const {
+) {
     const bool paused = session.isDebugPaused();
     const bool connected = session.isConnected();
     const bool busy = session.isBusy();
+    const bool can_run = has_active_doc && connected && !busy && !paused;
+    const bool can_stop = busy || paused;
 
-    if (guikit::Button(ui, {
+    // ── Group 1: File Actions (New, Save, Save As) ──────────────────────────
+    const guikit::Response new_res = guikit::Button(ui, {
         .icon = guikit::Icon::Plus(),
         .square = true,
         .tooltip = "New Script (Ctrl+N)",
         .size = guikit::UiSize::Sm,
         .style = guikit::ButtonStyle::Ghost
-    })) {
-        if (cb.on_new_script) {
-            cb.on_new_script();
-        }
+    });
+    m_newId = new_res.id;
+    if (new_res && cb.on_new_script) {
+        cb.on_new_script();
     }
 
-    if (guikit::Button(ui, {
-        .text = "Save",
+    const guikit::Response save_res = guikit::Button(ui, {
         .icon = guikit::Icon::Save(),
+        .square = true,
+        .tooltip = "Save Script (Ctrl+S)",
         .disabled = !has_active_doc || !can_save,
         .size = guikit::UiSize::Sm,
-        .style = guikit::ButtonStyle::Outline
-    })) {
-        if (cb.on_save) {
-            cb.on_save();
-        }
+        .style = guikit::ButtonStyle::Ghost
+    });
+    m_saveId = save_res.id;
+    if (save_res && cb.on_save) {
+        cb.on_save();
+    }
+
+    const guikit::Response save_as_res = guikit::Button(ui, {
+        .icon = guikit::Icon::SaveAs(),
+        .square = true,
+        .tooltip = "Save Script As... (Ctrl+Shift+S)",
+        .disabled = !has_active_doc,
+        .size = guikit::UiSize::Sm,
+        .style = guikit::ButtonStyle::Ghost
+    });
+    m_saveAsId = save_as_res.id;
+    if (save_as_res && cb.on_save_as) {
+        cb.on_save_as();
     }
 
     guikit::Separator(ui, {.orientation = guikit::Orientation::Vertical, .extentRatio = 0.6f});
 
-    auto send_debug = [&](WireDebugAction action) {
-        if (cb.on_debug_action) {
-            cb.on_debug_action(action);
-        }
-    };
-
-    if (paused) {
-        if (guikit::Button(ui, {
-            .text = "Continue",
-            .icon = guikit::Icon::DebugContinue(),
-            .size = guikit::UiSize::Sm,
-            .style = guikit::ButtonStyle::Soft,
-            .variant = guikit::UiVariant::Success
-        })) {
-            send_debug(WireDebugAction::Continue);
-        }
-        if (guikit::Button(ui, {
-            .icon = guikit::Icon::StepOver(),
-            .square = true,
-            .tooltip = "Step Over (F10)",
-            .size = guikit::UiSize::Sm,
-            .style = guikit::ButtonStyle::Outline
-        })) {
-            send_debug(WireDebugAction::StepOver);
-        }
-        if (guikit::Button(ui, {
-            .icon = guikit::Icon::StepInto(),
-            .square = true,
-            .tooltip = "Step Into (F11)",
-            .size = guikit::UiSize::Sm,
-            .style = guikit::ButtonStyle::Outline
-        })) {
-            send_debug(WireDebugAction::StepInto);
-        }
-        if (guikit::Button(ui, {
-            .icon = guikit::Icon::StepOut(),
-            .square = true,
-            .tooltip = "Step Out (Shift+F11)",
-            .size = guikit::UiSize::Sm,
-            .style = guikit::ButtonStyle::Outline
-        })) {
-            send_debug(WireDebugAction::StepOut);
-        }
-        if (guikit::Button(ui, {
-            .text = "Stop",
-            .icon = guikit::Icon::Stop(),
-            .size = guikit::UiSize::Sm,
-            .style = guikit::ButtonStyle::Soft,
-            .variant = guikit::UiVariant::Danger
-        })) {
-            send_debug(WireDebugAction::Stop);
-        }
-    } else {
-        if (guikit::Button(ui, {
-            .text = "Run",
-            .icon = guikit::Icon::Play(),
-            .disabled = !has_active_doc || !connected || busy,
-            .size = guikit::UiSize::Sm,
-            .style = guikit::ButtonStyle::Soft,
-            .variant = guikit::UiVariant::Primary
-        })) {
-            if (cb.on_run) {
-                cb.on_run(false);
-            }
-        }
-        if (guikit::Button(ui, {
-            .text = "Run Section",
-            .disabled = !has_active_doc || !connected || busy,
-            .size = guikit::UiSize::Sm,
-            .style = guikit::ButtonStyle::Outline
-        })) {
-            if (cb.on_run_section) {
-                cb.on_run_section();
-            }
-        }
-        if (guikit::Button(ui, {
-            .text = "Step In",
-            .icon = guikit::Icon::StepInto(),
-            .disabled = !has_active_doc || !connected || busy,
-            .size = guikit::UiSize::Sm,
-            .style = guikit::ButtonStyle::Outline
-        })) {
-            if (cb.on_run) {
-                cb.on_run(true);
-            }
-        }
+    // ── Group 2: Execution Controls (Run, Run Section, Stop) ────────────────
+    const guikit::Response run_res = guikit::Button(ui, {
+        .icon = guikit::Icon::Play(),
+        .square = true,
+        .tooltip = "Run Script (F5)",
+        .disabled = !can_run,
+        .size = guikit::UiSize::Sm,
+        .style = guikit::ButtonStyle::Soft,
+        .variant = guikit::UiVariant::Primary
+    });
+    m_runId = run_res.id;
+    if (run_res && cb.on_run) {
+        cb.on_run();
     }
 
-    if (guikit::Button(ui, {
-        .text = "Stop on Error",
-        .active = stop_on_error,
+    const guikit::Response run_sec_res = guikit::Button(ui, {
+        .icon = guikit::Icon::RunSection(),
+        .square = true,
+        .tooltip = "Run Section (Ctrl+Enter)",
+        .disabled = !can_run,
         .size = guikit::UiSize::Sm,
-        .style = stop_on_error ? guikit::ButtonStyle::Soft : guikit::ButtonStyle::Ghost,
-        .variant = stop_on_error ? guikit::UiVariant::Warning : guikit::UiVariant::Default
-    })) {
-        stop_on_error = !stop_on_error;
+        .style = guikit::ButtonStyle::Ghost
+    });
+    m_runSectionId = run_sec_res.id;
+    if (run_sec_res && cb.on_run_section) {
+        cb.on_run_section();
+    }
+
+    const guikit::Response stop_res = guikit::Button(ui, {
+        .icon = guikit::Icon::Stop(),
+        .square = true,
+        .tooltip = paused ? "Stop Debugging (Ctrl+C)" : "Interrupt Execution (Ctrl+C)",
+        .disabled = !can_stop,
+        .size = guikit::UiSize::Sm,
+        .style = can_stop ? guikit::ButtonStyle::Soft : guikit::ButtonStyle::Ghost,
+        .variant = can_stop ? guikit::UiVariant::Danger : guikit::UiVariant::Default
+    });
+    m_stopId = stop_res.id;
+    if (stop_res && cb.on_stop) {
+        cb.on_stop();
     }
 }
 
