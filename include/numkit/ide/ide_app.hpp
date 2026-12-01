@@ -70,7 +70,6 @@ private:
 
     guikit::DockLayout m_layout{};
     keel::Array<keel::String> m_trackedDocIds{};
-    keel::Array<keel::String> m_trackedVarIds{};
     bool m_showFiles = true;
     bool m_showWorkspace = true;
     bool m_showCommand = true;

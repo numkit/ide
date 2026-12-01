@@ -102,6 +102,71 @@ int main() {
     CHECK(drv.ContainsText("c"));
     CHECK(!drv.Exists("Cards"));
 
+    // Double-clicking a Workspace row in ANY column (Name, Value, Size, etc.) must open the Variable Inspector modal
+    {
+        const guikit::Rect m_name_r = drv.GetBounds("M");
+        const guikit::Rect m_size_r = drv.GetBounds("100x50");
+        CHECK(m_name_r.w > 1.0f && m_size_r.w > 1.0f);
+        auto dblClickWorkspace = [&](guikit::Vec2 pt) {
+            drv.GetContext().AdvanceTime(0.6);
+            drv.GetContext().OnMouseMove(pt);
+            drv.StepFrame();
+            drv.GetContext().OnMouseDown(guikit::MouseButton::Left);
+            drv.StepFrame();
+            drv.GetContext().OnMouseUp(guikit::MouseButton::Left);
+            drv.StepFrame();
+            drv.GetContext().AdvanceTime(0.12);
+            drv.GetContext().OnMouseDown(guikit::MouseButton::Left);
+            drv.StepFrame();
+            drv.GetContext().OnMouseUp(guikit::MouseButton::Left);
+            drv.StepFrame();
+        };
+        // 1st open: double-click in leftmost Name column (x ~ 40, outside the centered 82% modal card!)
+        dblClickWorkspace(m_name_r.Center());
+        CHECK(app.inspectorPanel().isOpen());
+        CHECK(app.inspectorPanel().activeDocument() != nullptr);
+        if (app.inspectorPanel().activeDocument() != nullptr) {
+            CHECK(app.inspectorPanel().activeDocument()->root_name == "M");
+        }
+        // Close via Escape
+        drv.GetContext().OnKeyDown(guikit::Key::Escape);
+        drv.Settle(2u);
+        CHECK(!app.inspectorPanel().isOpen());
+
+        // 2nd open: double-click AGAIN in leftmost Name column -> MUST NOT self-dismiss on opening click!
+        dblClickWorkspace(m_name_r.Center());
+        CHECK(app.inspectorPanel().isOpen());
+        // Close via backdrop click (top-left corner {8, 50}, outside the 82% modal card)
+        drv.Click({8.0f, 50.0f});
+        drv.Settle(2u);
+        CHECK(!app.inspectorPanel().isOpen());
+
+        // 3rd open: double-click in Size column ("100x50") -> close via Escape
+        dblClickWorkspace(m_size_r.Center());
+        CHECK(app.inspectorPanel().isOpen());
+        drv.GetContext().OnKeyDown(guikit::Key::Escape);
+        drv.Settle(2u);
+        CHECK(!app.inspectorPanel().isOpen());
+
+        // 4th open: double-click in Value column (between Name and Size) at normal ~0.40s Windows cadence
+        const guikit::Vec2 value_col_pt{(m_name_r.Right() + m_size_r.x) * 0.5f, m_name_r.Center().y};
+        drv.GetContext().AdvanceTime(0.6);
+        drv.GetContext().OnMouseMove(value_col_pt);
+        drv.StepFrame();
+        drv.GetContext().OnMouseDown(guikit::MouseButton::Left);
+        drv.StepFrame();
+        drv.GetContext().OnMouseUp(guikit::MouseButton::Left);
+        drv.StepFrame();
+        drv.GetContext().AdvanceTime(0.40);
+        drv.GetContext().OnMouseDown(guikit::MouseButton::Left);
+        drv.StepFrame();
+        drv.GetContext().OnMouseUp(guikit::MouseButton::Left);
+        drv.StepFrame();
+        CHECK(app.inspectorPanel().isOpen());
+        app.inspectorPanel().close();
+        drv.Settle(1u);
+    }
+
     // ── Test 2: MatrixGrid tile streaming, scrolling, heatmap & mutation ────
     app.inspectorPanel().openVariable("M");
     CHECK(pumpUntil(drv, app, [&]() {
@@ -226,6 +291,23 @@ int main() {
         return add_done && drv.ContainsText("extra");
     }));
     CHECK(add_ok);
+
+    // Verify Variable Inspector runs as an ~82% modal (never merged into Current Folder or DockLayout),
+    // supports fullscreen toggle, and dismisses cleanly on Escape
+    CHECK(app.inspectorPanel().isOpen());
+    {
+        const keel::u32 files_node = app.dockLayout().FindPanelNode("files");
+        CHECK(files_node != guikit::kDockInvalidNode);
+        CHECK(app.dockLayout().Nodes()[files_node].panelIds.size() == 1u);
+    }
+    app.inspectorPanel().setFullscreen(true);
+    drv.Settle(1u);
+    CHECK(app.inspectorPanel().isFullscreen());
+    app.inspectorPanel().setFullscreen(false);
+    drv.Settle(1u);
+    drv.GetContext().OnKeyDown(guikit::Key::Escape);
+    drv.Settle(2u);
+    CHECK(!app.inspectorPanel().isOpen());
 
     // ── Test 5: Live Cancel of Infinite Loop & Clean Recovery ───────────────
     (void)app.session().eval("while true; end");
@@ -545,10 +627,45 @@ int main() {
         CHECK(!drv.Exists("Editor"));             // Flat document tabs: no nested 'Editor' wrapper tab
         CHECK(!drv.Exists("Variable Inspector")); // Flat inspector tabs: no nested wrapper tab
         CHECK(drv.GetContext().ResolveWindowHitRegion(caption_pt) == guikit::WindowHitRegion::Client);
+
+        // ── Test 8: MATLAB-style Typed Dock Isolation (Scripts & Tool Panes) ────
+        app.editorPanel().newUntitled("% second script\ny = 2;\n");
+        drv.Settle(2u);
+        const auto docs = app.editorPanel().documents();
+        CHECK(docs.size() >= 2u);
+        if (docs.size() >= 2u) {
+            const keel::StringRef d0 = docs[docs.size() - 2u]->dock_id.as_ref();
+            const keel::StringRef d1 = docs[docs.size() - 1u]->dock_id.as_ref();
+            CHECK(app.dockLayout().FindPanelNode(d0) == app.dockLayout().FindPanelNode(d1));
+
+            // Attempting to drag a script tab onto Workspace tab strip must be rejected
+            const guikit::Rect doc_tab_r = drv.GetBounds(docs[docs.size() - 1u]->title.as_ref());
+            const guikit::Rect ws_tab_r = drv.GetBounds("Workspace");
+            const guikit::Rect files_tab_r = drv.GetBounds("Current Folder");
+            CHECK(doc_tab_r.w > 1.0f && ws_tab_r.w > 1.0f && files_tab_r.w > 1.0f);
+
+            drv.Drag(doc_tab_r.Center(), ws_tab_r.Center());
+            drv.Settle(2u);
+            CHECK(app.dockLayout().FindPanelNode(d1) == app.dockLayout().FindPanelNode(d0));
+            CHECK(app.dockLayout().FindPanelNode(d1) != app.dockLayout().FindPanelNode("workspace"));
+
+            // Attempting to drag Workspace as a tab onto Current Folder tab strip must be rejected
+            drv.Drag(ws_tab_r.Center(), files_tab_r.Center());
+            drv.Settle(2u);
+            CHECK(app.dockLayout().FindPanelNode("workspace") != app.dockLayout().FindPanelNode("files"));
+
+            // Creating another script always lands as a tab in the scripts dock
+            app.editorPanel().newUntitled("% third script\nz = 3;\n");
+            drv.Settle(2u);
+            const auto docs_after = app.editorPanel().documents();
+            CHECK(docs_after.size() == docs.size() + 1u);
+            CHECK(app.dockLayout().FindPanelNode(docs_after.back()->dock_id.as_ref()) ==
+                  app.dockLayout().FindPanelNode(d0));
+        }
     }
 
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 7 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 8 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

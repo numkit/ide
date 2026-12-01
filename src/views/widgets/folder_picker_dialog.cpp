@@ -56,10 +56,6 @@ bool FolderPickerDialog::navigate(keel::StringRef dir_path) {
 }
 
 void FolderPickerDialog::render(guikit::Context& ui, SelectCallback on_selected) {
-    if (!m_open) {
-        return;
-    }
-
     keel::String pending_nav{};
     keel::String pending_select{};
 
@@ -220,6 +216,7 @@ void FolderPickerDialog::render(guikit::Context& ui, SelectCallback on_selected)
                     .variant = guikit::UiVariant::Primary
                 })) {
                     pending_select = keel::String::from(chosen_preview);
+                    modal.Close();
                 }
             }
         }

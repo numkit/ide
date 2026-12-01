@@ -289,6 +289,14 @@ void WorkspacePanel::render(
                         emitVarContextMenu(menu, entry);
                     }
                 }
+                if (pending_inspect.empty() &&
+                    ui.IsFocused(tbl.GetResponse().id) &&
+                    !ui.WantsTextInput() &&
+                    m_tableState.selectedRow >= 0 &&
+                    keel::as<keel::usize>(m_tableState.selectedRow) < visible_idx.size() &&
+                    ui.ConsumeKey(guikit::Key::Enter)) {
+                    pending_inspect = all_vars[visible_idx[keel::as<keel::usize>(m_tableState.selectedRow)]].name.clone();
+                }
             }
         }
 

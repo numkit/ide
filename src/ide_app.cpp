@@ -21,21 +21,13 @@ void IdeApp::resetLayout() {
     m_showCommand = true;
 
     const auto docs = m_editor.documents();
-    const auto vars = m_inspector.documents();
 
     if (!docs.empty()) {
         const keel::StringRef primary_doc = docs[0u]->dock_id.as_ref();
-        (void)m_layout.DockPanel(primary_doc, guikit::DockSide::Center, {}, 0.5f);
+        (void)m_layout.DockPanelInGroup(primary_doc, "scripts", guikit::DockSide::Center, {}, 0.5f);
         (void)m_layout.DockPanel("command", guikit::DockSide::Bottom, primary_doc, 0.30f);
         for (keel::usize i = 1u; i < docs.size(); ++i) {
-            (void)m_layout.DockPanel(docs[i]->dock_id.as_ref(), guikit::DockSide::Center, primary_doc);
-        }
-        for (keel::usize i = 0u; i < vars.size(); ++i) {
-            if (i == 0u) {
-                (void)m_layout.DockPanel(vars[0u]->dock_id.as_ref(), guikit::DockSide::Right, primary_doc, 0.48f);
-            } else {
-                (void)m_layout.DockPanel(vars[i]->dock_id.as_ref(), guikit::DockSide::Center, vars[0u]->dock_id.as_ref());
-            }
+            (void)m_layout.DockPanelInGroup(docs[i]->dock_id.as_ref(), "scripts");
         }
         (void)m_layout.DockPanelToRoot("files", guikit::DockSide::Left, 0.22f);
         (void)m_layout.DockPanel("workspace", guikit::DockSide::Bottom, "files", 0.50f);
@@ -44,27 +36,15 @@ void IdeApp::resetLayout() {
         }
     } else {
         (void)m_layout.DockPanel("command", guikit::DockSide::Center, {}, 0.5f);
-        for (keel::usize i = 0u; i < vars.size(); ++i) {
-            if (i == 0u) {
-                (void)m_layout.DockPanel(vars[0u]->dock_id.as_ref(), guikit::DockSide::Top, "command", 0.70f);
-            } else {
-                (void)m_layout.DockPanel(vars[i]->dock_id.as_ref(), guikit::DockSide::Center, vars[0u]->dock_id.as_ref());
-            }
-        }
         (void)m_layout.DockPanelToRoot("files", guikit::DockSide::Left, 0.22f);
         (void)m_layout.DockPanel("workspace", guikit::DockSide::Bottom, "files", 0.50f);
     }
 
     (void)m_editor.consumeActivationRequest();
-    (void)m_inspector.consumeActivationRequest();
 
     m_trackedDocIds.clear();
     for (keel::usize i = 0u; i < docs.size(); ++i) {
         m_trackedDocIds.push_back(docs[i]->dock_id.clone());
-    }
-    m_trackedVarIds.clear();
-    for (keel::usize i = 0u; i < vars.size(); ++i) {
-        m_trackedVarIds.push_back(vars[i]->dock_id.clone());
     }
 }
 
@@ -88,7 +68,6 @@ bool IdeApp::startEngine(keel::StringRef explicit_exe, EngineSession::WakeFn ui_
 
 void IdeApp::syncDocumentTabsToLayout() {
     const auto docs = m_editor.documents();
-    const auto vars = m_inspector.documents();
 
     // 1. Prune removed script documents from DockLayout
     for (keel::usize i = 0u; i < m_trackedDocIds.size(); ++i) {
@@ -104,49 +83,15 @@ void IdeApp::syncDocumentTabsToLayout() {
         }
     }
 
-    // 2. Prune removed inspector variable documents from DockLayout
-    for (keel::usize i = 0u; i < m_trackedVarIds.size(); ++i) {
-        bool still_exists = false;
-        for (keel::usize j = 0u; j < vars.size(); ++j) {
-            if (vars[j]->dock_id == m_trackedVarIds[i]) {
-                still_exists = true;
-                break;
-            }
-        }
-        if (!still_exists) {
-            (void)m_layout.RemovePanel(m_trackedVarIds[i].as_ref());
-        }
-    }
-
-    // 3. Dock newly created/opened script documents as flat native DockArea tabs
-    keel::StringRef doc_anchor{};
-    for (keel::usize i = 0u; i < docs.size(); ++i) {
-        if (m_layout.HasDockedPanel(docs[i]->dock_id.as_ref())) {
-            doc_anchor = docs[i]->dock_id.as_ref();
-            break;
-        }
-    }
-    keel::StringRef var_anchor{};
-    for (keel::usize i = 0u; i < vars.size(); ++i) {
-        if (m_layout.HasDockedPanel(vars[i]->dock_id.as_ref())) {
-            var_anchor = vars[i]->dock_id.as_ref();
-            break;
-        }
-    }
-
+    // 2. Dock newly created/opened script documents into the active `"scripts"` group
     for (keel::usize i = 0u; i < docs.size(); ++i) {
         const keel::StringRef id = docs[i]->dock_id.as_ref();
         if (!m_layout.HasPanel(id)) {
-            if (!doc_anchor.empty()) {
-                (void)m_layout.DockPanel(id, guikit::DockSide::Center, doc_anchor);
-            } else if (!var_anchor.empty()) {
-                (void)m_layout.DockPanel(id, guikit::DockSide::Left, var_anchor, 0.52f);
-            } else if (m_layout.HasDockedPanel("command")) {
-                (void)m_layout.DockPanel(id, guikit::DockSide::Top, "command", 0.70f);
+            if (m_layout.HasDockedPanel("command")) {
+                (void)m_layout.DockPanelInGroup(id, "scripts", guikit::DockSide::Top, "command", 0.70f);
             } else {
-                (void)m_layout.DockPanel(id, guikit::DockSide::Center);
+                (void)m_layout.DockPanelInGroup(id, "scripts", guikit::DockSide::Right, {}, 0.70f);
             }
-            doc_anchor = id;
         }
     }
     if (m_editor.consumeActivationRequest()) {
@@ -155,36 +100,10 @@ void IdeApp::syncDocumentTabsToLayout() {
         }
     }
 
-    // 4. Dock newly opened variable inspector tabs as flat native DockArea tabs
-    for (keel::usize i = 0u; i < vars.size(); ++i) {
-        const keel::StringRef id = vars[i]->dock_id.as_ref();
-        if (!m_layout.HasPanel(id)) {
-            if (!var_anchor.empty()) {
-                (void)m_layout.DockPanel(id, guikit::DockSide::Center, var_anchor);
-            } else if (!doc_anchor.empty()) {
-                (void)m_layout.DockPanel(id, guikit::DockSide::Right, doc_anchor, 0.48f);
-            } else if (m_layout.HasDockedPanel("command")) {
-                (void)m_layout.DockPanel(id, guikit::DockSide::Top, "command", 0.70f);
-            } else {
-                (void)m_layout.DockPanel(id, guikit::DockSide::Center);
-            }
-            var_anchor = id;
-        }
-    }
-    if (m_inspector.consumeActivationRequest()) {
-        if (const InspectorDocument* active = m_inspector.activeDocument()) {
-            (void)m_layout.SetActivePanel(active->dock_id.as_ref());
-        }
-    }
-
-    // 5. Snapshot current document IDs
+    // 3. Snapshot current script document IDs
     m_trackedDocIds.clear();
     for (keel::usize i = 0u; i < docs.size(); ++i) {
         m_trackedDocIds.push_back(docs[i]->dock_id.clone());
-    }
-    m_trackedVarIds.clear();
-    for (keel::usize i = 0u; i < vars.size(); ++i) {
-        m_trackedVarIds.push_back(vars[i]->dock_id.clone());
     }
 }
 
@@ -268,9 +187,12 @@ void IdeApp::render(
             IdeToolbarCallbacks{
                 .on_new_script = [this]() {
                     m_editor.newUntitled();
+                    syncDocumentTabsToLayout();
                 },
                 .on_open_script = [this](keel::StringRef path) {
-                    (void)m_editor.openFile(path);
+                    if (m_editor.openFile(path)) {
+                        syncDocumentTabsToLayout();
+                    }
                 },
                 .on_save_script = [this, window]() {
                     (void)m_editor.saveActiveDocument(window, [this]() {
@@ -317,11 +239,12 @@ void IdeApp::render(
 
         // ── 3. Central Docking Workspace (flat native tabs, zero nested TabBars) ─
         keel::Optional<keel::usize> pending_close_doc;
-        keel::Optional<keel::usize> pending_close_var;
 
         if (auto dock = guikit::DockArea(ui, m_layout, {
             .sashSize = 5.0f,
             .minPaneSize = 140.0f,
+            .tearable = false,
+            .expandable = true,
             .tabStyle = guikit::TabBarStyle::Underline,
             .width = guikit::SizeMode::Stretch,
             .height = guikit::SizeMode::Stretch
@@ -331,16 +254,20 @@ void IdeApp::render(
 
             if (auto p_files = dock.Panel("files", m_showFiles, {
                 .title = "Current Folder",
+                .dragFlags = guikit::DockDragFlags::ToolPane,
                 .closable = true
             })) {
                 m_folder.render(
                     ui,
                     m_session,
                     [this](keel::StringRef file_path) {
-                        (void)m_editor.openFile(file_path);
+                        if (m_editor.openFile(file_path)) {
+                            syncDocumentTabsToLayout();
+                        }
                     },
                     [this](keel::StringRef script_path) {
                         if (m_editor.openFile(script_path)) {
+                            syncDocumentTabsToLayout();
                             m_editor.runActiveScript(m_session, false);
                         }
                     }
@@ -349,6 +276,7 @@ void IdeApp::render(
 
             if (auto p_ws = dock.Panel("workspace", m_showWorkspace, {
                 .title = "Workspace",
+                .dragFlags = guikit::DockDragFlags::ToolPane,
                 .closable = true
             })) {
                 m_workspace.render(
@@ -363,7 +291,7 @@ void IdeApp::render(
                 );
             }
 
-            // First-class script document tabs directly in DockArea
+            // First-class script document tabs directly in DockArea (strictly isolated to `"scripts"` group)
             const auto docs = m_editor.documents();
             for (keel::usize i = 0u; i < docs.size(); ++i) {
                 ScriptDocument& doc = *docs[i];
@@ -378,6 +306,8 @@ void IdeApp::render(
 
                 auto p_doc = dock.Panel(doc_id, {
                     .title = tab_title,
+                    .group = "scripts",
+                    .dragFlags = guikit::DockDragFlags::Document,
                     .closable = true
                 });
                 if (p_doc.Closed() || closed_dock_id == doc_id) {
@@ -389,29 +319,9 @@ void IdeApp::render(
                 }
             }
 
-            // First-class variable inspector tabs directly in DockArea
-            const auto vars = m_inspector.documents();
-            for (keel::usize i = 0u; i < vars.size(); ++i) {
-                InspectorDocument& var_doc = *vars[i];
-                const keel::StringRef var_id = var_doc.dock_id.as_ref();
-
-                if (active_dock_id == var_id) {
-                    m_inspector.setActiveIndex(keel::as<keel::i32>(i));
-                }
-
-                auto p_var = dock.Panel(var_id, {
-                    .title = var_doc.root_name.as_ref(),
-                    .closable = true
-                });
-                if (p_var.Closed() || closed_dock_id == var_id) {
-                    pending_close_var = i;
-                } else if (p_var) {
-                    m_inspector.renderDocument(ui, var_doc, m_session);
-                }
-            }
-
             if (auto p_cmd = dock.Panel("command", m_showCommand, {
                 .title = "Command Window",
+                .dragFlags = guikit::DockDragFlags::ToolPane,
                 .closable = true
             })) {
                 m_command.render(ui, m_session);
@@ -425,18 +335,13 @@ void IdeApp::render(
                 m_editor.closeDocument(*pending_close_doc);
             }
         }
-        if (pending_close_var.has_value()) {
-            const auto vars = m_inspector.documents();
-            if (*pending_close_var < vars.size()) {
-                (void)m_layout.RemovePanel(vars[*pending_close_var]->dock_id.as_ref());
-                m_inspector.closeDocument(*pending_close_var);
-            }
-        }
 
         // ── 4. Bottom Status Bar ────────────────────────────────────────────
         m_statusBar.render(ui, m_session, window, backend_summary);
 
-        // ── 5. Virtual-FS Folder Picker Modal (Web / desktop fallback) ──────
+        // ── 5. Modals (Variable Inspector & Virtual-FS Folder Picker) ───────
+        m_inspector.render(ui, m_session);
+
         m_folderPicker.render(ui, [this](keel::StringRef selected_dir) {
             (void)m_session.setCwd(selected_dir);
             m_folder.refresh();

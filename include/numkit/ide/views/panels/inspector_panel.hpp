@@ -12,7 +12,7 @@
 
 namespace numkit::ide {
 
-/// One open variable tab inside the Variable Inspector dock panel.
+/// Active variable inspection session rendered inside the Variable Inspector modal.
 struct InspectorDocument {
     InspectorDocument() = default;
     ~InspectorDocument() noexcept {
@@ -25,7 +25,6 @@ struct InspectorDocument {
     InspectorDocument& operator=(const InspectorDocument&) = delete;
 
     keel::Arc<bool> alive{keel::make_arc<bool>(true)};
-    keel::String dock_id{};
     keel::String root_name{};
     keel::Array<InspectStep> path{};
 
@@ -49,46 +48,39 @@ struct InspectorDocument {
     }
 };
 
-/// Multi-tab Variable Inspector panel with Breadcrumb drill-in and MatrixGrid / StructInspector dispatch.
+/// Modal (~82% viewport, expandable to fullscreen) Variable Inspector with Workspace variable switcher,
+/// Breadcrumb drill-in, and MatrixGrid / StructInspector dispatch.
 class InspectorPanel {
 public:
-    /// Opens (or activates if already open) an inspector tab for `root_name` at the given `path`.
+    /// Opens the Variable Inspector modal on `root_name` at the given optional drill-in `path`.
     void openVariable(keel::StringRef root_name, keel::ArrayRef<InspectStep> path = {});
 
-    /// Closes an inspector tab if the variable was deleted.
+    /// Closes the modal if the currently inspected variable matches `root_name` (e.g. after deletion).
     void closeVariable(keel::StringRef root_name) noexcept;
 
-    /// Closes the inspector tab at `idx`.
-    void closeDocument(keel::usize idx) noexcept;
+    /// Closes the Variable Inspector modal and resets fullscreen state.
+    void close() noexcept;
 
-    /// Renders a single variable document (Breadcrumb + MatrixGridView/StructInspectorView) inside its DockArea tab.
-    void renderDocument(guikit::Context& ui, InspectorDocument& doc, EngineSession& session);
+    /// Renders the modal overlay when open.
+    void render(guikit::Context& ui, EngineSession& session);
 
-    [[nodiscard]] keel::ArrayRef<keel::Arc<InspectorDocument>> documents() const noexcept { return m_docs; }
-    [[nodiscard]] keel::usize documentCount() const noexcept { return m_docs.size(); }
-    [[nodiscard]] keel::i32 activeIndex() const noexcept { return m_activeTab; }
-    void setActiveIndex(keel::i32 idx) noexcept;
-    [[nodiscard]] bool consumeActivationRequest() noexcept;
+    [[nodiscard]] bool isOpen() const noexcept { return m_open && m_doc != nullptr; }
+    [[nodiscard]] bool isFullscreen() const noexcept { return m_fullscreen; }
+    void setFullscreen(bool fullscreen) noexcept { m_fullscreen = fullscreen; }
+
     [[nodiscard]] const InspectorDocument* activeDocument() const noexcept {
-        if (m_activeTab >= 0 && keel::as<keel::usize>(m_activeTab) < m_docs.size()) {
-            return m_docs[keel::as<keel::usize>(m_activeTab)].get();
-        }
-        return nullptr;
+        return isOpen() ? m_doc.get() : nullptr;
     }
     [[nodiscard]] InspectorDocument* activeDocument() noexcept {
-        if (m_activeTab >= 0 && keel::as<keel::usize>(m_activeTab) < m_docs.size()) {
-            return m_docs[keel::as<keel::usize>(m_activeTab)].get();
-        }
-        return nullptr;
+        return isOpen() ? m_doc.get() : nullptr;
     }
 
 private:
     void requestDocumentInspect(EngineSession& session, InspectorDocument& doc);
 
-    keel::Array<keel::Arc<InspectorDocument>> m_docs{};
-    keel::i32 m_activeTab = 0;
-    keel::u64 m_nextDockId = 1u;
-    bool m_activationPending = false;
+    keel::Arc<InspectorDocument> m_doc{};
+    bool m_open = false;
+    bool m_fullscreen = false;
 };
 
 } // namespace numkit::ide
