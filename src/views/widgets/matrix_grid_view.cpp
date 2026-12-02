@@ -731,7 +731,7 @@ void renderInlinePlotStub(
         .width = guikit::SizeMode::Stretch,
         .height = guikit::SizeMode::Stretch,
         .background = guikit::StateColor{pal.surface},
-        .border = {.width = 1.0f, .radius = 0.0f, .color = pal.borderSubtle}
+        .border = {.width = 1.0f, .radius = 0.0f, .color = guikit::StateColor{pal.borderSubtle}}
     })) {
         if (auto hdr = guikit::Row(ui, {
             .gap = 8.0f,
