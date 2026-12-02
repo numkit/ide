@@ -102,11 +102,91 @@ int main() {
     CHECK(drv.ContainsText("s"));
     CHECK(drv.ContainsText("c"));
     CHECK(!drv.Exists("Cards"));
+    CHECK(!drv.Exists("Sort: Name"));
+    CHECK(!drv.Exists("Columns"));
+    CHECK(!drv.Exists("Clear"));
+
+    // Verify Workspace column header LMB sorting & RMB header context menu (column toggles + reset)
+    {
+        const guikit::Rect name_hdr_r = drv.GetBounds("Name");
+        const guikit::Rect size_hdr_r = drv.GetBounds("Size");
+        CHECK(name_hdr_r.w > 1.0f && size_hdr_r.w > 1.0f);
+        CHECK(app.workspacePanel().sortKey() == WorkspacePanel::SortKey::Name);
+        CHECK(app.workspacePanel().sortAscending());
+
+        // Left-click "Size" column header -> sort by Size ascending, click again -> descending
+        drv.Click(size_hdr_r.Center());
+        drv.Settle(2u);
+        CHECK(app.workspacePanel().sortKey() == WorkspacePanel::SortKey::Size);
+        CHECK(app.workspacePanel().sortAscending());
+        drv.Click(size_hdr_r.Center());
+        drv.Settle(2u);
+        CHECK(app.workspacePanel().sortKey() == WorkspacePanel::SortKey::Size);
+        CHECK(!app.workspacePanel().sortAscending());
+
+        // Left-click "Name" column header -> restore Name ascending
+        drv.Click(name_hdr_r.Center());
+        drv.Settle(2u);
+        CHECK(app.workspacePanel().sortKey() == WorkspacePanel::SortKey::Name);
+        CHECK(app.workspacePanel().sortAscending());
+
+        // Right-click sticky header -> opens column chooser + Statistics + Sort By + Reset Default Columns
+        CHECK(drv.Exists("Value"));
+        drv.RightClick(name_hdr_r.Center());
+        drv.Settle(2u);
+        CHECK(drv.Exists("Bytes"));
+        CHECK(drv.Exists("Statistics"));
+        CHECK(drv.Exists("Sort By"));
+        CHECK(drv.Exists("Reset Default Columns"));
+
+        // Toggle "Value" column OFF first (before opening submenus that overlap narrow dock pane)
+        const keel::usize val_cnt = drv.CountText("Value");
+        CHECK(val_cnt >= 2u);
+        drv.Click(drv.GetBounds("Value", val_cnt - 1u).Center());
+        drv.Settle(2u);
+
+        // Hover "Statistics" submenu -> verify all 9 statistics (Min, Max, Range, Mean, Median, Mode, Var, Std, N)
+        CHECK(drv.MoveTo("Statistics"));
+        drv.GetContext().AdvanceTime(0.30);
+        drv.Settle(2u);
+        CHECK(drv.Exists("Min"));
+        CHECK(drv.Exists("Max"));
+        CHECK(drv.Exists("Range"));
+        CHECK(drv.Exists("Mean"));
+        CHECK(drv.Exists("Median"));
+        CHECK(drv.Exists("Mode"));
+        CHECK(drv.Exists("Var"));
+        CHECK(drv.Exists("Std"));
+        CHECK(drv.Exists("N"));
+
+        // Close submenu + root menu with Escape -> verify "Value" column is now hidden
+        drv.GetContext().OnKeyDown(guikit::Key::Escape);
+        drv.Settle(2u);
+        if (drv.GetContext().GetOpenPopupId().IsValid()) {
+            drv.GetContext().OnKeyDown(guikit::Key::Escape);
+            drv.Settle(2u);
+        }
+        CHECK(!drv.Exists("Value"));
+
+        // Right-click sticky header again -> "Reset Default Columns" restores "Value" column
+        drv.RightClick(name_hdr_r.Center());
+        drv.Settle(2u);
+        CHECK(drv.Click("Reset Default Columns"));
+        drv.Settle(2u);
+        CHECK(drv.Exists("Value"));
+    }
 
     // Double-clicking a Workspace row in ANY column (Name, Value, Size, etc.) must open the Variable Inspector modal
     {
-        const guikit::Rect m_name_r = drv.GetBounds("M");
         const guikit::Rect m_size_r = drv.GetBounds("100x50");
+        guikit::Rect m_name_r{};
+        for (keel::usize mi = 0u; mi < drv.CountText("M"); ++mi) {
+            const guikit::Rect cand = drv.GetBounds("M", mi);
+            if (cand.x < m_size_r.x && keel::abs(cand.Center().y - m_size_r.Center().y) < 6.0f) {
+                m_name_r = cand;
+                break;
+            }
+        }
         CHECK(m_name_r.w > 1.0f && m_size_r.w > 1.0f);
         auto dblClickWorkspace = [&](guikit::Vec2 pt) {
             drv.GetContext().AdvanceTime(0.6);
