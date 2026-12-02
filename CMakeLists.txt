@@ -117,10 +117,17 @@ set(NUMKIT_IDE_CORE_SOURCES
     src/views/widgets/matrix_grid_view.cpp
     src/views/widgets/struct_inspector_view.cpp
     src/views/widgets/variable_inspector_view.cpp
+    src/views/widgets/figure/tick_engine.cpp
+    src/views/widgets/figure/axes_layout.cpp
+    src/views/widgets/figure/marker_painter.cpp
+    src/views/widgets/figure/cartesian_2d_renderer.cpp
+    src/views/widgets/figure/figure_toolbar.cpp
+    src/views/widgets/figure/figure_view.cpp
     src/views/panels/current_folder_panel.cpp
     src/views/panels/workspace_panel.cpp
     src/views/panels/script_editor_panel.cpp
     src/views/panels/inspector_panel.cpp
+    src/views/panels/figure_panel.cpp
     src/views/panels/command_panel.cpp
     src/ide_app.cpp
 )
@@ -198,6 +205,32 @@ if(NUMKIT_IDE_BUILD_APP)
             guikit::text
     )
     guikit_enforce_guidelines(numkit_inspector
+        SCOPE ALL
+        BAN_RAW_INTS ALL
+        BAN_RAW_FLOATS ALL
+        ALLOW_STDEXCEPT OFF
+        ALLOW_STDEXCEPT_IN_HEADERS OFF
+        WARNINGS ON
+        WARNINGS_AS_ERRORS ${NUMKIT_IDE_WARNINGS_AS_ERRORS}
+        ALLOWED_INCLUDE_ROOTS
+            "${CMAKE_CURRENT_SOURCE_DIR}/include"
+            "${NUMKIT_PROTOCOL_INCLUDE_DIR}"
+        ALLOWED_ANGLE_PREFIXES "keel/" "numkit/ide/" "guikit/"
+        FORBID_HEADERS
+            "numkit/core/engine.hpp"
+            "numkit/core/standard_engine.hpp"
+            "numkit/value/value.hpp"
+    )
+
+    # ── 5c. Standalone Executable: numkit_figure ────────────────────────────
+    add_executable(numkit_figure apps/numkit_figure/main.cpp)
+    target_link_libraries(numkit_figure
+        PRIVATE
+            numkit_ide_core
+            guikit::native
+            guikit::text
+    )
+    guikit_enforce_guidelines(numkit_figure
         SCOPE ALL
         BAN_RAW_INTS ALL
         BAN_RAW_FLOATS ALL

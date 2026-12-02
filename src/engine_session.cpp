@@ -108,6 +108,48 @@ keel::String EngineSession::discoverInspectorExecutable(keel::StringRef explicit
     return {};
 }
 
+keel::String EngineSession::discoverFigureExecutable(keel::StringRef explicit_hint) {
+    if (!explicit_hint.empty() && keel::fs_exists(explicit_hint)) {
+        return keel::String::from(explicit_hint);
+    }
+
+    if (const auto env_exe = keel::env_get("NUMKIT_FIGURE_EXE");
+        env_exe.has_value() && keel::fs_exists(env_exe->as_ref())) {
+        return env_exe->clone();
+    }
+
+    const keel::String exe_name = keel::format("numkit_figure{}", keel::process_exe_extension());
+
+    if (const auto exe_dir = keel::fs_exe_dir(); exe_dir.is_ok()) {
+        keel::String same_dir = keel::path_join(*exe_dir, exe_name);
+        if (keel::fs_exists(same_dir)) {
+            return same_dir;
+        }
+        const keel::String rel_candidates[] = {
+            keel::path_join(*exe_dir, "..", "Release"),
+            keel::path_join(*exe_dir, "..", "Debug"),
+        };
+        for (keel::usize i = 0u; i < 2u; ++i) {
+            keel::String full = keel::path_join(rel_candidates[i].as_ref(), exe_name.as_ref());
+            if (keel::fs_exists(full)) {
+                return full;
+            }
+        }
+    }
+
+    const keel::String cwd_candidates[] = {
+        keel::path_join("build", "Release", exe_name),
+        keel::path_join("build", "Debug", exe_name),
+    };
+    for (keel::usize i = 0u; i < 2u; ++i) {
+        if (keel::fs_exists(cwd_candidates[i])) {
+            return cwd_candidates[i].clone();
+        }
+    }
+
+    return {};
+}
+
 keel::Result<void> EngineSession::start(keel::StringRef numkit_exe_path, WakeFn ui_wake) {
     stop();
 
@@ -143,6 +185,7 @@ keel::Result<void> EngineSession::start(keel::StringRef numkit_exe_path, WakeFn 
 
     (void)requestCwd();
     (void)refreshWorkspace();
+    (void)requestFigureList();
     return {};
 }
 
@@ -169,6 +212,7 @@ keel::Result<void> EngineSession::connect(keel::StringRef endpoint, WakeFn ui_wa
 
     (void)requestCwd();
     (void)refreshWorkspace();
+    (void)requestFigureList();
     return {};
 }
 
@@ -208,6 +252,12 @@ void EngineSession::stop() noexcept {
     m_pendingCompletes.clear();
     m_pendingSyntax.clear();
     m_pendingEndpoints.clear();
+    m_pendingFigureViews.clear();
+    m_pendingFigureHitTests.clear();
+    m_pendingFigureInteracts.clear();
+    m_pendingFigureExports.clear();
+    m_figures.clear();
+    m_currentFigureId = -1;
 }
 
 void EngineSession::appendTranscriptLine(keel::StringRef line) {
@@ -448,6 +498,76 @@ keel::u32 EngineSession::requestClientEndpoint(EndpointCallback on_done) {
     return id;
 }
 
+keel::u32 EngineSession::requestFigureList() {
+    if (!m_connected) return 0u;
+    const keel::u32 id = nextReqId();
+    if (!m_channel.send(keel::to_underlying(IdeMsgType::GetFigureListReq), id).is_ok()) {
+        m_connected = false;
+        return 0u;
+    }
+    return id;
+}
+
+keel::u32 EngineSession::queryFigureView(const FigureViewRequest& req, FigureViewCallback on_done) {
+    if (!m_connected) return 0u;
+    const keel::u32 id = nextReqId();
+    auto frame = encode_figure_view_req(id, req);
+    if (!frame.is_ok()) return 0u;
+    if (!m_channel.send(frame.value()).is_ok()) {
+        m_connected = false;
+        return 0u;
+    }
+    if (on_done) {
+        m_pendingFigureViews.push_back(PendingFigureView{id, keel::move(on_done)});
+    }
+    return id;
+}
+
+keel::u32 EngineSession::figureHitTest(const FigureHitTestRequest& req, FigureHitTestCallback on_done) {
+    if (!m_connected) return 0u;
+    const keel::u32 id = nextReqId();
+    auto frame = encode_figure_hit_test_req(id, req);
+    if (!frame.is_ok()) return 0u;
+    if (!m_channel.send(frame.value()).is_ok()) {
+        m_connected = false;
+        return 0u;
+    }
+    if (on_done) {
+        m_pendingFigureHitTests.push_back(PendingFigureHitTest{id, keel::move(on_done)});
+    }
+    return id;
+}
+
+keel::u32 EngineSession::figureInteract(const FigureInteractRequest& req, FigureInteractCallback on_done) {
+    if (!m_connected) return 0u;
+    const keel::u32 id = nextReqId();
+    auto frame = encode_figure_interact_req(id, req);
+    if (!frame.is_ok()) return 0u;
+    if (!m_channel.send(frame.value()).is_ok()) {
+        m_connected = false;
+        return 0u;
+    }
+    if (on_done) {
+        m_pendingFigureInteracts.push_back(PendingFigureInteract{id, keel::move(on_done)});
+    }
+    return id;
+}
+
+keel::u32 EngineSession::figureExport(const FigureExportRequest& req, FigureExportCallback on_done) {
+    if (!m_connected) return 0u;
+    const keel::u32 id = nextReqId();
+    auto frame = encode_figure_export_req(id, req);
+    if (!frame.is_ok()) return 0u;
+    if (!m_channel.send(frame.value()).is_ok()) {
+        m_connected = false;
+        return 0u;
+    }
+    if (on_done) {
+        m_pendingFigureExports.push_back(PendingFigureExport{id, keel::move(on_done)});
+    }
+    return id;
+}
+
 void EngineSession::poll() {
     if (!m_connected || !m_channel.is_open()) {
         return;
@@ -647,6 +767,88 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
                         cb(frame.request_id, ep.value().ok, ep.value().endpoint.as_ref(), ep.value().error_msg.as_ref());
                     } else {
                         cb(frame.request_id, false, {}, "Failed to decode client endpoint response");
+                    }
+                    break;
+                }
+            }
+            break;
+        }
+        case IdeMsgType::FigureListResp: {
+            auto fl = decode_figure_list_resp(frame.bytes());
+            if (fl.is_ok()) {
+                m_figureSceneGen = fl.value().scene_generation;
+                m_currentFigureId = fl.value().current_figure_id;
+                m_figures = keel::move(fl.value().figures);
+                ++m_figureListRev;
+            }
+            break;
+        }
+        case IdeMsgType::FigureViewResp: {
+            for (keel::usize i = 0u; i < m_pendingFigureViews.size(); ++i) {
+                if (m_pendingFigureViews[i].req_id == frame.request_id) {
+                    FigureViewCallback cb = keel::move(m_pendingFigureViews[i].cb);
+                    m_pendingFigureViews.swap_remove(i);
+                    auto vr = decode_figure_view_resp(frame.bytes());
+                    if (vr.is_ok()) {
+                        const bool ok = vr.value().ok;
+                        const keel::String err = vr.value().error_msg.clone();
+                        cb(frame.request_id, ok, keel::move(vr.value()), err.as_ref());
+                    } else {
+                        cb(frame.request_id, false, FigureViewResponse{}, "Failed to decode figure view");
+                    }
+                    break;
+                }
+            }
+            break;
+        }
+        case IdeMsgType::FigureHitTestResp: {
+            for (keel::usize i = 0u; i < m_pendingFigureHitTests.size(); ++i) {
+                if (m_pendingFigureHitTests[i].req_id == frame.request_id) {
+                    FigureHitTestCallback cb = keel::move(m_pendingFigureHitTests[i].cb);
+                    m_pendingFigureHitTests.swap_remove(i);
+                    auto hr = decode_figure_hit_test_resp(frame.bytes());
+                    if (hr.is_ok()) {
+                        cb(frame.request_id, true, keel::move(hr.value()), {});
+                    } else {
+                        cb(frame.request_id, false, FigureHitTestResponse{}, "Failed to decode figure hit-test");
+                    }
+                    break;
+                }
+            }
+            break;
+        }
+        case IdeMsgType::FigureInteractResp: {
+            for (keel::usize i = 0u; i < m_pendingFigureInteracts.size(); ++i) {
+                if (m_pendingFigureInteracts[i].req_id == frame.request_id) {
+                    FigureInteractCallback cb = keel::move(m_pendingFigureInteracts[i].cb);
+                    m_pendingFigureInteracts.swap_remove(i);
+                    auto ir = decode_figure_interact_resp(frame.bytes());
+                    if (ir.is_ok()) {
+                        cb(frame.request_id, keel::move(ir.value()));
+                    } else {
+                        FigureInteractResponse fail;
+                        fail.ok = false;
+                        fail.error_msg = keel::String::from("Failed to decode figure interact response");
+                        cb(frame.request_id, keel::move(fail));
+                    }
+                    break;
+                }
+            }
+            break;
+        }
+        case IdeMsgType::FigureExportResp: {
+            for (keel::usize i = 0u; i < m_pendingFigureExports.size(); ++i) {
+                if (m_pendingFigureExports[i].req_id == frame.request_id) {
+                    FigureExportCallback cb = keel::move(m_pendingFigureExports[i].cb);
+                    m_pendingFigureExports.swap_remove(i);
+                    auto er = decode_figure_export_resp(frame.bytes());
+                    if (er.is_ok()) {
+                        cb(frame.request_id, keel::move(er.value()));
+                    } else {
+                        FigureExportResponse fail;
+                        fail.ok = false;
+                        fail.error_msg = keel::String::from("Failed to decode figure export response");
+                        cb(frame.request_id, keel::move(fail));
                     }
                     break;
                 }

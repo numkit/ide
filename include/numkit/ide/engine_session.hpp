@@ -23,6 +23,10 @@ public:
     using CompleteCallback = keel::Function<void(keel::u32 req_id, CompleteResponse)>;
     using SyntaxCallback = keel::Function<void(keel::u32 req_id, CheckSyntaxResponse)>;
     using EndpointCallback = keel::Function<void(keel::u32 req_id, bool ok, keel::StringRef endpoint, keel::StringRef err)>;
+    using FigureViewCallback = keel::Function<void(keel::u32 req_id, bool ok, FigureViewResponse, keel::StringRef err)>;
+    using FigureHitTestCallback = keel::Function<void(keel::u32 req_id, bool ok, FigureHitTestResponse, keel::StringRef err)>;
+    using FigureInteractCallback = keel::Function<void(keel::u32 req_id, FigureInteractResponse)>;
+    using FigureExportCallback = keel::Function<void(keel::u32 req_id, FigureExportResponse)>;
 
     EngineSession() = default;
     ~EngineSession();
@@ -35,6 +39,9 @@ public:
 
     /// Locates the standalone `numkit_inspector` executable via explicit hint, `NUMKIT_INSPECTOR_EXE`, or `<exe_dir>`.
     [[nodiscard]] static keel::String discoverInspectorExecutable(keel::StringRef explicit_hint = {});
+
+    /// Locates the standalone `numkit_figure` executable via explicit hint, `NUMKIT_FIGURE_EXE`, or `<exe_dir>`.
+    [[nodiscard]] static keel::String discoverFigureExecutable(keel::StringRef explicit_hint = {});
 
     /// Spawns a separate `numkit --ide-connect <endpoint>` child process and connects over binary IPC.
     [[nodiscard]] keel::Result<void> start(keel::StringRef numkit_exe_path = {}, WakeFn ui_wake = {});
@@ -73,6 +80,11 @@ public:
     keel::u32 debugStep(const DebugStepRequest& req);
     keel::u32 debugSelectFrame(keel::u32 depth);
     keel::u32 requestClientEndpoint(EndpointCallback on_done = {});
+    keel::u32 requestFigureList();
+    keel::u32 queryFigureView(const FigureViewRequest& req, FigureViewCallback on_done);
+    keel::u32 figureHitTest(const FigureHitTestRequest& req, FigureHitTestCallback on_done);
+    keel::u32 figureInteract(const FigureInteractRequest& req, FigureInteractCallback on_done = {});
+    keel::u32 figureExport(const FigureExportRequest& req, FigureExportCallback on_done);
 
     // ── Session State Queries (UI thread) ───────────────────────────────────
     [[nodiscard]] bool isConnected() const noexcept { return m_connected; }
@@ -92,6 +104,10 @@ public:
     [[nodiscard]] const EvalResponse& lastEvalResponse() const noexcept { return m_lastEvalResp; }
     [[nodiscard]] keel::StringRef lastEvalScriptFile() const noexcept { return m_lastEvalScriptFile.as_ref(); }
     [[nodiscard]] keel::ArrayRef<WorkspaceVarEntry> workspace() const noexcept { return m_workspace; }
+    [[nodiscard]] keel::ArrayRef<WireFigureSummary> figures() const noexcept { return m_figures; }
+    [[nodiscard]] keel::i32 currentFigureId() const noexcept { return m_currentFigureId; }
+    [[nodiscard]] keel::u64 figureSceneGeneration() const noexcept { return m_figureSceneGen; }
+    [[nodiscard]] keel::u64 figureListRevision() const noexcept { return m_figureListRev; }
 
     void clearTranscript() noexcept {
         m_transcript.clear();
@@ -133,6 +149,22 @@ private:
         keel::u32 req_id = 0u;
         EndpointCallback cb{};
     };
+    struct PendingFigureView {
+        keel::u32 req_id = 0u;
+        FigureViewCallback cb{};
+    };
+    struct PendingFigureHitTest {
+        keel::u32 req_id = 0u;
+        FigureHitTestCallback cb{};
+    };
+    struct PendingFigureInteract {
+        keel::u32 req_id = 0u;
+        FigureInteractCallback cb{};
+    };
+    struct PendingFigureExport {
+        keel::u32 req_id = 0u;
+        FigureExportCallback cb{};
+    };
 
     keel::ipc::IpcChannel m_channel{};
     keel::ChildProcess m_child{};
@@ -147,6 +179,9 @@ private:
     keel::u64 m_cwdRev = 0u;
     keel::u64 m_debugRev = 0u;
     keel::u64 m_evalErrorRev = 0u;
+    keel::u64 m_figureSceneGen = 0u;
+    keel::u64 m_figureListRev = 0u;
+    keel::i32 m_currentFigureId = -1;
 
     keel::String m_exePath{};
     keel::String m_clientEndpoint{};
@@ -158,6 +193,7 @@ private:
     EvalResponse m_lastEvalResp{};
     DebugStateResponse m_debugState{};
     keel::Array<WorkspaceVarEntry> m_workspace{};
+    keel::Array<WireFigureSummary> m_figures{};
 
     keel::Array<PendingTile> m_pendingTiles{};
     keel::Array<PendingStats> m_pendingStats{};
@@ -166,6 +202,10 @@ private:
     keel::Array<PendingComplete> m_pendingCompletes{};
     keel::Array<PendingSyntax> m_pendingSyntax{};
     keel::Array<PendingEndpoint> m_pendingEndpoints{};
+    keel::Array<PendingFigureView> m_pendingFigureViews{};
+    keel::Array<PendingFigureHitTest> m_pendingFigureHitTests{};
+    keel::Array<PendingFigureInteract> m_pendingFigureInteracts{};
+    keel::Array<PendingFigureExport> m_pendingFigureExports{};
 };
 
 } // namespace numkit::ide

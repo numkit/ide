@@ -14,6 +14,7 @@
 #include <numkit/ide/views/chrome/title_bar.hpp>
 #include <numkit/ide/views/panels/command_panel.hpp>
 #include <numkit/ide/views/panels/current_folder_panel.hpp>
+#include <numkit/ide/views/panels/figure_panel.hpp>
 #include <numkit/ide/views/panels/inspector_panel.hpp>
 #include <numkit/ide/views/panels/script_editor_panel.hpp>
 #include <numkit/ide/views/panels/workspace_panel.hpp>
@@ -55,6 +56,7 @@ public:
     [[nodiscard]] WorkspacePanel& workspacePanel() noexcept { return m_workspace; }
     [[nodiscard]] ScriptEditorPanel& editorPanel() noexcept { return m_editor; }
     [[nodiscard]] InspectorPanel& inspectorPanel() noexcept { return m_inspector; }
+    [[nodiscard]] FigurePanel& figurePanel() noexcept { return m_figure; }
     [[nodiscard]] CommandPanel& commandPanel() noexcept { return m_command; }
     [[nodiscard]] FolderPickerDialog& folderPicker() noexcept { return m_folderPicker; }
     [[nodiscard]] guikit::DockLayout& dockLayout() noexcept { return m_layout; }
@@ -65,12 +67,22 @@ public:
     [[nodiscard]] bool inspectInSeparateWindow() const noexcept { return m_inspectInSeparateWindow; }
     void setInspectInSeparateWindow(bool enabled) noexcept { m_inspectInSeparateWindow = enabled; }
 
+    [[nodiscard]] bool figuresInSeparateWindow() const noexcept { return m_figuresInSeparateWindow; }
+    void setFiguresInSeparateWindow(bool enabled) noexcept { m_figuresInSeparateWindow = enabled; }
+
     /// Opens `var_name` using the user's preferred inspector mode (modal vs separate `numkit_inspector` process).
     void inspectVariable(keel::StringRef var_name, keel::ArrayRef<InspectStep> path = {});
 
     /// Launches a standalone `numkit_inspector` window attached directly to the live `numkit` IPC hub.
     /// Falls back to the in-IDE modal if the standalone binary cannot be located.
     bool openInspectorWindow(keel::StringRef var_name, keel::ArrayRef<InspectStep> path = {});
+
+    /// Opens `fig_id` (`-1` = active `gcf`) using the user's preferred figure mode (modal vs `numkit_figure` process).
+    void openFigure(keel::i32 fig_id = -1);
+
+    /// Launches a standalone `numkit_figure` window attached directly to the live `numkit` IPC hub.
+    /// Falls back to the in-IDE modal if the standalone binary cannot be located.
+    bool openFigureWindow(keel::i32 fig_id = -1);
 
 private:
     void spawnInspectorWithEndpoint(
@@ -79,7 +91,13 @@ private:
         keel::StringRef var_name,
         keel::ArrayRef<InspectStep> path
     );
+    void spawnFigureWithEndpoint(
+        keel::StringRef figure_exe,
+        keel::StringRef endpoint,
+        keel::i32 fig_id
+    );
     void reapFinishedInspectors() noexcept;
+    void autoOpenNewFigures();
     void syncDocumentTabsToLayout();
     void autoOpenPausedDebugFile();
 
@@ -88,6 +106,7 @@ private:
     EngineSession::WakeFn m_savedWake{};
     keel::String m_exeHint{};
     keel::Array<keel::ChildProcess> m_inspectorChildren{};
+    keel::Array<keel::ChildProcess> m_figureChildren{};
 
     guikit::DockLayout m_layout{};
     keel::Array<keel::String> m_trackedDocIds{};
@@ -96,8 +115,11 @@ private:
     bool m_showCommand = true;
     bool m_darkTheme = true;
     bool m_inspectInSeparateWindow = false;
+    bool m_figuresInSeparateWindow = false;
     bool m_autoOpenPausedFile = true;
     keel::u64 m_lastAutoOpenedDebugRev = 0u;
+    keel::u64 m_lastFigureListRev = 0u;
+    keel::usize m_lastKnownFigureCount = 0u;
 
     TitleBar m_titleBar{};
     IdeToolbar m_toolbar{};
@@ -108,6 +130,7 @@ private:
     WorkspacePanel m_workspace{};
     ScriptEditorPanel m_editor{};
     InspectorPanel m_inspector{};
+    FigurePanel m_figure{};
     CommandPanel m_command{};
 };
 

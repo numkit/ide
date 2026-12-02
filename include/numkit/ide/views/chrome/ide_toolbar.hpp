@@ -18,6 +18,7 @@ struct IdeViewToggles {
     bool* show_command = nullptr;
     bool* dark_theme = nullptr;
     bool* inspect_in_separate_window = nullptr;
+    bool* figures_in_separate_window = nullptr;
 };
 
 /// Engine and debugger behavior toggles bound to the `Engine` menu inside `IdeToolbar`.
@@ -41,6 +42,7 @@ struct IdeToolbarCallbacks {
     keel::Function<void(WireDebugAction action)> on_debug_action{};
     keel::Function<void(keel::StringRef current_dir)> on_open_virtual_folder_picker{};
     keel::Function<void(keel::StringRef new_dir)> on_cwd_changed{};
+    keel::Function<void()> on_open_figures{};
 };
 
 /// Unified top IDE toolbar composing compact `File / Engine / View` menus, `RunControlsBar`, and `WorkingDirBar`.

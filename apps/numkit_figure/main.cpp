@@ -1,0 +1,77 @@
+#include <guikit/native.hpp>
+#include <keel/core.h>
+#include <keel/number.h>
+#include <keel/string.h>
+#include <numkit/ide/engine_session.hpp>
+#include <numkit/ide/views/widgets/figure/figure_view.hpp>
+
+int main(int argc, char* argv[]) {
+    keel::String connect_endpoint;
+    keel::i32 initial_fig = -1;
+    bool light_mode = false;
+    bool custom_title_bar = true;
+
+    const keel::i32 arg_count = keel::as<keel::i32>(argc);
+    for (keel::i32 i = 1; i < arg_count; ++i) {
+        const keel::StringRef arg(argv[i]);
+        if (arg == "--connect" && (i + 1) < arg_count) {
+            connect_endpoint = keel::String::from(argv[++i]);
+        } else if (arg.starts_with("--connect=")) {
+            connect_endpoint = keel::String::from(arg.substr(10u));
+        } else if (arg == "--fig" && (i + 1) < arg_count) {
+            const auto parsed = keel::parse_i64(keel::StringRef(argv[++i]));
+            if (parsed.is_ok()) {
+                initial_fig = keel::as<keel::i32>(parsed.value());
+            }
+        } else if (arg.starts_with("--fig=")) {
+            const auto parsed = keel::parse_i64(arg.substr(6u));
+            if (parsed.is_ok()) {
+                initial_fig = keel::as<keel::i32>(parsed.value());
+            }
+        } else if (arg == "--light") {
+            light_mode = true;
+        } else if (arg == "--system-titlebar") {
+            custom_title_bar = false;
+        }
+    }
+
+    guikit::MainWindow app({
+        .title = "NumKit Figure",
+        .width = 1080,
+        .height = 740,
+        .customTitleBar = custom_title_bar,
+        .initialThemeMode = light_mode ? guikit::ThemeMode::Light : guikit::ThemeMode::Dark
+    });
+
+    numkit::ide::EngineSession session;
+    if (!connect_endpoint.empty()) {
+        (void)session.connect(connect_endpoint.as_ref(), [&app]() {
+            app.WakeUp();
+        });
+    }
+
+    numkit::ide::FigureView fig_view;
+    fig_view.openFigure(initial_fig);
+
+    keel::String last_title = keel::String::from("NumKit Figure");
+
+    const keel::i32 rc = app.Run([&](guikit::Context& ui) {
+        session.poll();
+
+        const keel::String cur_title = fig_view.buildWindowTitle();
+        if (cur_title != last_title) {
+            last_title = cur_title.clone();
+            app.SetTitle(last_title.as_ref());
+        }
+
+        const bool use_csd = app.IsCustomTitleBar();
+        numkit::ide::FigureViewOptions opts;
+        opts.show_title_bar = use_csd;
+        opts.bind_to_window = use_csd;
+        opts.show_fig_switcher = true;
+        fig_view.render(ui, session, opts);
+    });
+
+    session.stop();
+    return rc;
+}

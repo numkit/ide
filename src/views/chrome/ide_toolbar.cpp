@@ -1,5 +1,6 @@
 #include <numkit/ide/views/chrome/ide_toolbar.hpp>
 
+#include <guikit/actions/button.hpp>
 #include <guikit/surfaces/header_bar.hpp>
 #include <guikit/surfaces/menu_bar.hpp>
 
@@ -184,9 +185,20 @@ void IdeToolbar::render(
                 if (view_toggles.show_command != nullptr) {
                     view.Checkbox("Command Window", *view_toggles.show_command, {.keepOpen = true});
                 }
+                view.Separator();
+                if (view.Item("Open Figure Window", {
+                    .icon = guikit::Icon::LineChart(),
+                    .disabled = session.figures().empty()
+                })) {
+                    if (cb.on_open_figures) {
+                        cb.on_open_figures();
+                    }
+                }
                 if (view_toggles.inspect_in_separate_window != nullptr) {
-                    view.Separator();
                     view.Checkbox("Inspect in Separate Window", *view_toggles.inspect_in_separate_window, {.keepOpen = true});
+                }
+                if (view_toggles.figures_in_separate_window != nullptr) {
+                    view.Checkbox("Figures in Separate Window", *view_toggles.figures_in_separate_window, {.keepOpen = true});
                 }
                 view.Separator();
                 if (view.Item("Reset Layout")) {
@@ -249,6 +261,26 @@ void IdeToolbar::render(
                 }
             }
         );
+
+        const auto figs = session.figures();
+        if (!figs.empty()) {
+            tb.Separator();
+            const keel::StringRef figs_label = (figs.size() == 1u)
+                ? keel::StringRef("Figure")
+                : ui.Format("Figures ({})", figs.size());
+            if (guikit::Button(ui, {
+                .text = figs_label,
+                .icon = guikit::Icon::LineChart(),
+                .tooltip = "Open active Figure window",
+                .size = guikit::UiSize::Sm,
+                .style = guikit::ButtonStyle::Soft,
+                .variant = guikit::UiVariant::Primary
+            })) {
+                if (cb.on_open_figures) {
+                    cb.on_open_figures();
+                }
+            }
+        }
     }
 }
 

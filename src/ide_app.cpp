@@ -1,6 +1,7 @@
 #include <numkit/ide/ide_app.hpp>
 
 #include <guikit/layout/column.hpp>
+#include <keel/format.h>
 #include <keel/fs.h>
 #include <keel/optional.h>
 #include <numkit/ide/value_formatter.hpp>
@@ -78,6 +79,16 @@ void IdeApp::reapFinishedInspectors() noexcept {
             m_inspectorChildren.swap_remove(i);
         } else {
             ++i;
+        }
+    }
+
+    keel::usize j = 0u;
+    while (j < m_figureChildren.size()) {
+        auto wr = m_figureChildren[j].try_wait();
+        if (wr.is_err() || wr.value().has_value()) {
+            m_figureChildren.swap_remove(j);
+        } else {
+            ++j;
         }
     }
 }
@@ -172,6 +183,115 @@ void IdeApp::inspectVariable(keel::StringRef var_name, keel::ArrayRef<InspectSte
     }
 }
 
+void IdeApp::spawnFigureWithEndpoint(
+    keel::StringRef figure_exe,
+    keel::StringRef endpoint,
+    keel::i32 fig_id
+) {
+    keel::Array<keel::String> owned_args;
+    owned_args.push_back(keel::String::from(figure_exe));
+    owned_args.push_back(keel::String::from("--connect"));
+    owned_args.push_back(keel::String::from(endpoint));
+    if (fig_id >= 0) {
+        owned_args.push_back(keel::String::from("--fig"));
+        owned_args.push_back(keel::format("{}", fig_id));
+    }
+    if (!m_darkTheme) {
+        owned_args.push_back(keel::String::from("--light"));
+    }
+
+    keel::Array<keel::StringRef> argv;
+    argv.reserve(owned_args.size());
+    for (keel::usize i = 0u; i < owned_args.size(); ++i) {
+        argv.push_back(owned_args[i].as_ref());
+    }
+
+    auto child_res = keel::ChildProcess::spawn(argv.as_ref());
+    if (child_res.is_ok()) {
+        m_figureChildren.push_back(keel::move(child_res.value()));
+    } else {
+        m_figure.openFigure(fig_id);
+    }
+}
+
+bool IdeApp::openFigureWindow(keel::i32 fig_id) {
+    if (!m_session.isConnected()) {
+        return false;
+    }
+
+    const keel::i32 resolved_id = (fig_id >= 0) ? fig_id : m_session.currentFigureId();
+    const keel::String figure_exe = EngineSession::discoverFigureExecutable();
+    if (figure_exe.empty()) {
+        m_figure.openFigure(resolved_id);
+        return false;
+    }
+
+    const keel::StringRef existing_ep = m_session.clientEndpoint();
+    if (!existing_ep.empty()) {
+        spawnFigureWithEndpoint(figure_exe.as_ref(), existing_ep, resolved_id);
+        return true;
+    }
+
+    keel::Arc<bool> alive = m_alive;
+    IdeApp* self = this;
+    keel::String exe_copy = figure_exe.clone();
+
+    const keel::u32 rid = m_session.requestClientEndpoint(
+        [alive, self, exe_copy = keel::move(exe_copy), resolved_id](
+            keel::u32, bool ok, keel::StringRef ep, keel::StringRef
+        ) {
+            if (!*alive) return;
+            if (ok && !ep.empty()) {
+                self->spawnFigureWithEndpoint(exe_copy.as_ref(), ep, resolved_id);
+            } else {
+                self->m_figure.openFigure(resolved_id);
+            }
+        }
+    );
+    if (rid == 0u) {
+        m_figure.openFigure(resolved_id);
+        return false;
+    }
+    return true;
+}
+
+void IdeApp::openFigure(keel::i32 fig_id) {
+    const keel::i32 resolved_id = (fig_id >= 0) ? fig_id : m_session.currentFigureId();
+    if (m_figuresInSeparateWindow) {
+        (void)openFigureWindow(resolved_id);
+    } else {
+        m_figure.openFigure(resolved_id);
+    }
+}
+
+void IdeApp::autoOpenNewFigures() {
+    const keel::u64 rev = m_session.figureListRevision();
+    if (rev == m_lastFigureListRev) {
+        return;
+    }
+    m_lastFigureListRev = rev;
+
+    const auto figs = m_session.figures();
+    const keel::usize prev_count = m_lastKnownFigureCount;
+    m_lastKnownFigureCount = figs.size();
+
+    if (figs.empty()) {
+        m_figure.close();
+        return;
+    }
+
+    if (m_figuresInSeparateWindow) {
+        // In separate-window mode, spawn a new window only when figure count increases
+        // or no standalone figure processes are currently alive.
+        if (figs.size() > prev_count || m_figureChildren.empty()) {
+            (void)openFigureWindow(m_session.currentFigureId());
+        }
+    } else {
+        // In modal mode, automatically open or sync to active figure whenever plotting occurs.
+        m_figure.openFigure(m_session.currentFigureId());
+    }
+}
+
 void IdeApp::syncDocumentTabsToLayout() {
     const auto docs = m_editor.documents();
 
@@ -255,6 +375,7 @@ void IdeApp::render(
     m_session.poll();
     reapFinishedInspectors();
     autoOpenPausedDebugFile();
+    autoOpenNewFigures();
     syncDocumentTabsToLayout();
 
     if (auto root = guikit::Column(ui, {
@@ -290,7 +411,8 @@ void IdeApp::render(
                 .show_workspace = &m_showWorkspace,
                 .show_command = &m_showCommand,
                 .dark_theme = &m_darkTheme,
-                .inspect_in_separate_window = &m_inspectInSeparateWindow
+                .inspect_in_separate_window = &m_inspectInSeparateWindow,
+                .figures_in_separate_window = &m_figuresInSeparateWindow
             },
             IdeToolbarCallbacks{
                 .on_new_script = [this]() {
@@ -341,6 +463,9 @@ void IdeApp::render(
                 },
                 .on_cwd_changed = [this](keel::StringRef) {
                     m_folder.refresh();
+                },
+                .on_open_figures = [this]() {
+                    openFigure(m_session.currentFigureId());
                 }
             }
         );
@@ -450,12 +575,20 @@ void IdeApp::render(
         // ── 4. Bottom Status Bar ────────────────────────────────────────────
         m_statusBar.render(ui, m_session, window, backend_summary);
 
-        // ── 5. Modals (Variable Inspector & Virtual-FS Folder Picker) ───────
+        // ── 5. Modals (Variable Inspector, Figure Window & Folder Picker) ───
         m_inspector.render(
             ui,
             m_session,
             [this](keel::StringRef root_name, keel::ArrayRef<InspectStep> path) {
                 (void)openInspectorWindow(root_name, path);
+            }
+        );
+
+        m_figure.render(
+            ui,
+            m_session,
+            [this](keel::i32 fig_id) {
+                (void)openFigureWindow(fig_id);
             }
         );
 
