@@ -5,6 +5,7 @@
 #include <keel/process.h>
 #include <keel/time.h>
 #include <numkit/ide/ide_app.hpp>
+#include <numkit/ide/views/widgets/figure/tick_engine.hpp>
 
 using namespace numkit::ide;
 
@@ -932,10 +933,226 @@ int main() {
             CHECK(app.dockLayout().FindPanelNode(docs_after.back()->dock_id.as_ref()) ==
                   app.dockLayout().FindPanelNode(d0));
         }
+
+        drv.GetContext().SetWindowHostService({});
+    }
+
+    // ── Test 9: MATLAB Figure Modal, 1M-Point LOD, Zoom/Pan/Home, Data Tips, All 2D/Polar/3D Charts & Export ──
+    {
+        CHECK(app.startEngine(numkit_exe.as_ref()));
+        CHECK(app.session().isConnected());
+        drv.Settle(2u);
+
+        // 9a. Evaluating a 1,000,000-point signal with a 1-sample needle spike auto-opens FigurePanel
+        (void)app.session().eval(
+            "close all;\n"
+            "N_big = 1000000;\n"
+            "x_big = linspace(0, 100, N_big);\n"
+            "y_big = sin(x_big * 0.5);\n"
+            "y_big(500000) = 42.5;\n"
+            "figure('Name', 'Million Signal');\n"
+            "plot(x_big, y_big, 'DisplayName', 'Carrier');\n"
+            "grid on; title('Big Signal Title'); xlabel('Time (s)'); ylabel('Amp'); legend('show');\n"
+        );
+        CHECK(pumpUntil(drv, app, [&]() {
+            return !app.session().isBusy() &&
+                   app.figurePanel().isOpen() &&
+                   app.figurePanel().view().hasFigure() &&
+                   !app.figurePanel().view().figureData().axes.empty() &&
+                   !app.figurePanel().view().layoutBoxes().empty();
+        }, 8000ULL));
+
+        FigureView& fv = app.figurePanel().view();
+        CHECK(drv.ContainsText("Figure 1: Million Signal"));
+        CHECK(drv.ContainsText("Big Signal Title"));
+        CHECK(drv.ContainsText("Time (s)"));
+        CHECK(drv.ContainsText("Carrier"));
+        CHECK(drv.ContainsText("LOD"));
+
+        // Verify 1M points were decimated to compact M4 LOD while preserving the exact 42.5 needle spike!
+        {
+            const FigureViewResponse& fd = fv.figureData();
+            CHECK(fd.axes.size() == 1u);
+            if (!fd.axes.empty() && !fd.axes[0u].series.empty()) {
+                const WireSeriesData& s0 = fd.axes[0u].series[0u];
+                CHECK(s0.raw_point_count == 1000000ULL);
+                CHECK(s0.decimated);
+                CHECK(s0.x.size() < 16000u);
+                keel::f64 max_lod_y = -1e9;
+                for (keel::usize k = 0u; k < s0.y.size(); ++k) {
+                    if (s0.y[k] > max_lod_y) max_lod_y = s0.y[k];
+                }
+                CHECK(keel::abs(max_lod_y - 42.5) < 1e-6);
+            }
+        }
+
+        // 9b. Wheel Zoom & Drag Pan inside plot box update engine XLim, and Home button restores full [0, 100]
+        {
+            const guikit::Rect pr = fv.layoutBoxes()[0u].plot_rect;
+            const guikit::Vec2 center = pr.Center();
+            drv.GetContext().OnMouseMove(center);
+            drv.StepFrame();
+            drv.GetContext().OnMouseWheel(0.0f, 1.0f);
+            drv.StepFrame();
+            drv.GetContext().AdvanceTime(0.20); // Trigger debounced LOD commit to engine
+            CHECK(pumpUntil(drv, app, [&]() {
+                return !fv.interactiveStates().empty() &&
+                       (fv.interactiveStates()[0u].x_hi - fv.interactiveStates()[0u].x_lo) < 90.0;
+            }));
+
+            // Drag Pan horizontally
+            const keel::f64 x_before_pan = fv.interactiveStates()[0u].x_lo;
+            drv.Drag(center, {center.x - 80.0f, center.y});
+            CHECK(pumpUntil(drv, app, [&]() {
+                return !fv.interactiveStates().empty() &&
+                       fv.interactiveStates()[0u].x_lo > x_before_pan + 1.0;
+            }));
+
+            // Click "Home" button on FigureToolbar -> restores [0, 100]
+            CHECK(drv.Click("Home"));
+            CHECK(pumpUntil(drv, app, [&]() {
+                return !fv.interactiveStates().empty() &&
+                       keel::abs(fv.interactiveStates()[0u].x_lo - 0.0) < 1e-3 &&
+                       keel::abs(fv.interactiveStates()[0u].x_hi - 100.0) < 1e-3;
+            }));
+        }
+
+        // 9c. Data Tip tool hovers & pins exact sample coordinate from the 1,000,000-point raw array
+        {
+            CHECK(drv.Click("Data Tip"));
+            CHECK(fv.activeTool() == FigureTool::DataCursor);
+            const guikit::Rect pr = fv.layoutBoxes()[0u].plot_rect;
+            // Hover on `y = sin(x * 0.5)` at `x = 50` (strictly inside `plot_rect`)
+            const guikit::Vec2 curve_px{
+                pr.x + pr.w * 0.5f,
+                TickEngine::dataToScreenY(
+                    0.0,
+                    fv.interactiveStates()[0u].y_lo,
+                    fv.interactiveStates()[0u].y_hi,
+                    false,
+                    false,
+                    pr
+                )
+            };
+            drv.GetContext().AdvanceTime(0.6);
+            drv.Click(curve_px);
+            CHECK(pumpUntil(drv, app, [&]() {
+                return !fv.pinnedDataTips().empty();
+            }));
+            CHECK(drv.Click("Pan"));
+        }
+
+        // 9d. Export Figure to PNG and SVG files and verify non-empty valid headers
+        {
+            auto fig_dir_res = keel::fs_create_temp_dir("nk_fig_exp_");
+            CHECK(fig_dir_res.is_ok());
+            if (fig_dir_res.is_ok()) {
+                const keel::String fig_dir = keel::path_normalize(fig_dir_res.value());
+                const keel::String png_path = keel::path_join(fig_dir.as_ref(), "plot.png");
+                const keel::String svg_path = keel::path_join(fig_dir.as_ref(), "plot.svg");
+                fv.exportToFile(app.session(), FigureExportFormat::Png, png_path.as_ref(), 800u, 600u);
+                CHECK(pumpUntil(drv, app, [&]() { return keel::fs_exists(png_path.as_ref()); }));
+                fv.exportToFile(app.session(), FigureExportFormat::Svg, svg_path.as_ref(), 800u, 600u);
+                CHECK(pumpUntil(drv, app, [&]() { return keel::fs_exists(svg_path.as_ref()); }));
+
+                const auto png_bytes = keel::fs_read_file(png_path.as_ref());
+                CHECK(png_bytes.is_ok() && png_bytes.value().size() > 64u);
+                if (png_bytes.is_ok() && png_bytes.value().size() >= 4u) {
+                    CHECK(png_bytes.value()[0u] == 0x89u && png_bytes.value()[1u] == 0x50u);
+                }
+                const auto svg_txt = keel::fs_read_text(svg_path.as_ref());
+                CHECK(svg_txt.is_ok() && svg_txt.value().as_ref().contains("<svg"));
+                (void)keel::fs_remove_all(fig_dir.as_ref());
+            }
+        }
+
+        // 9e. Multi-chart Subplot Showcase: Statistical (bar, histogram, boxchart), Matrix/Contour (imagesc, contourf, quiver)
+        (void)app.session().eval(
+            "clf;\n"
+            "subplot(2, 3, 1); bar([3 7 5; 2 6 4]); title('Grouped Bar');\n"
+            "subplot(2, 3, 2); histogram(randn(500, 1), 15); title('Hist');\n"
+            "subplot(2, 3, 3); boxchart(randn(60, 3)); title('BoxChart');\n"
+            "subplot(2, 3, 4); imagesc(magic(8)); colorbar; title('Imagesc');\n"
+            "subplot(2, 3, 5); [XC, YC] = meshgrid(linspace(-2, 2, 25)); contourf(XC, YC, XC.*exp(-XC.^2 - YC.^2)); title('Contourf');\n"
+            "subplot(2, 3, 6); [XQ, YQ] = meshgrid(-2:1:2); quiver(XQ, YQ, -YQ, XQ); title('Quiver');\n"
+            "sgtitle('2D Chart Suite');\n"
+        );
+        CHECK(pumpUntil(drv, app, [&]() {
+            return !app.session().isBusy() &&
+                   fv.figureData().axes.size() == 6u &&
+                   drv.ContainsText("2D Chart Suite") &&
+                   drv.ContainsText("Contourf");
+        }, 8000ULL));
+        CHECK(drv.ContainsText("Grouped Bar"));
+        CHECK(drv.ContainsText("BoxChart"));
+        CHECK(drv.ContainsText("Imagesc"));
+        CHECK(drv.ContainsText("Quiver"));
+
+        // 9f. Polar Chart (`polarplot`) & Heatmap (`heatmap`)
+        (void)app.session().eval(
+            "clf; th = linspace(0, 2*pi, 200); polarplot(th, abs(sin(3*th))); title('Polar Rose');\n"
+        );
+        CHECK(pumpUntil(drv, app, [&]() {
+            return !app.session().isBusy() &&
+                   !fv.figureData().axes.empty() &&
+                   fv.figureData().axes[0u].polar &&
+                   drv.ContainsText("Polar Rose");
+        }));
+
+        (void)app.session().eval(
+            "clf; heatmap(magic(4));\n"
+        );
+        CHECK(pumpUntil(drv, app, [&]() {
+            return !app.session().isBusy() &&
+                   !fv.figureData().axes.empty() &&
+                   fv.figureData().axes[0u].is_heatmap &&
+                   drv.ContainsText("16");
+        }));
+
+        // 9g. 3D Surface (`surfc`) + Interactive 3D Camera Orbit Drag
+        (void)app.session().eval(
+            "clf;\n"
+            "[XS, YS] = meshgrid(linspace(-3, 3, 30));\n"
+            "ZS = sin(XS) .* cos(YS);\n"
+            "surfc(XS, YS, ZS);\n"
+            "xlabel('X3'); ylabel('Y3'); zlabel('Z3'); title('3D Surface');\n"
+        );
+        CHECK(pumpUntil(drv, app, [&]() {
+            return !app.session().isBusy() &&
+                   !fv.figureData().axes.empty() &&
+                   fv.figureData().axes[0u].is_3d &&
+                   drv.ContainsText("3D Surface") &&
+                   !fv.layoutBoxes().empty();
+        }));
+        CHECK(drv.ContainsText("X3"));
+        CHECK(drv.ContainsText("Y3"));
+        CHECK(drv.ContainsText("Z3"));
+
+        {
+            const keel::f64 az_before = fv.interactiveStates()[0u].view_az;
+            const guikit::Vec2 c3 = fv.layoutBoxes()[0u].plot_rect.Center();
+            drv.Drag(c3, {c3.x + 60.0f, c3.y - 30.0f});
+            CHECK(pumpUntil(drv, app, [&]() {
+                return !fv.interactiveStates().empty() &&
+                       keel::abs(fv.interactiveStates()[0u].view_az - az_before) > 5.0;
+            }));
+        }
+
+        // Close FigurePanel modal and reopen via toolbar "Figure" button
+        app.figurePanel().close();
+        drv.Settle(2u);
+        CHECK(!app.figurePanel().isOpen());
+        CHECK(drv.Exists("Figure"));
+        CHECK(drv.Click("Figure"));
+        drv.Settle(2u);
+        CHECK(app.figurePanel().isOpen());
+        app.figurePanel().close();
+        drv.Settle(1u);
+        app.session().stop();
     }
 
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 8 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 9 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

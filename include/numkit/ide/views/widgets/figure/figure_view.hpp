@@ -65,6 +65,7 @@ public:
     [[nodiscard]] const FigureViewResponse& figureData() const noexcept { return m_figData; }
     [[nodiscard]] keel::ArrayRef<AxesInteractiveState> interactiveStates() noexcept { return m_axesStates; }
     [[nodiscard]] keel::ArrayRef<AxesInteractiveState> interactiveStates() const noexcept { return m_axesStates; }
+    [[nodiscard]] keel::ArrayRef<ResolvedAxesBox> layoutBoxes() const noexcept { return m_layoutBoxes; }
     [[nodiscard]] keel::ArrayRef<FigureDataTip> pinnedDataTips() const noexcept { return m_pinnedTips; }
     [[nodiscard]] guikit::Id canvasWidgetId() const noexcept { return m_canvasId; }
 

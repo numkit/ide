@@ -18,6 +18,7 @@
 #include <numkit/ide/views/widgets/figure/matrix_contour_renderer.hpp>
 #include <numkit/ide/views/widgets/figure/polar_renderer.hpp>
 #include <numkit/ide/views/widgets/figure/statistical_renderer.hpp>
+#include <numkit/ide/views/widgets/figure/surface_3d_renderer.hpp>
 #include <numkit/ide/views/widgets/figure/tick_engine.hpp>
 
 namespace numkit::ide {
@@ -284,6 +285,16 @@ const WireAxesData* FigureView::findWireAxes(keel::i32 axes_node_id) const noexc
 }
 
 void FigureView::syncAxesStatesFromWire() {
+    // Prune axes states belonging to axes removed via `clf` / `subplot` / `delete`
+    keel::usize s_idx = 0u;
+    while (s_idx < m_axesStates.size()) {
+        if (findWireAxes(m_axesStates[s_idx].axes_node_id) == nullptr) {
+            m_axesStates.swap_remove(s_idx);
+        } else {
+            ++s_idx;
+        }
+    }
+
     for (keel::usize i = 0u; i < m_figData.axes.size(); ++i) {
         AxesInteractiveState* st = findOrCreateAxesState(m_figData.axes[i]);
         st->syncFromWireIfIdle(m_figData.axes[i]);
@@ -950,9 +961,7 @@ void FigureView::render(
                             MatrixContourRenderer::drawScatterAndQuiverSeries(canvas, ax, *st, box);
                             Cartesian2DRenderer::drawAxesBorderAndTitles(canvas, ax, *st, box, is_active, fig_bg);
                         } else {
-                            // 3D renderer is plugged in Stage 4
-                            Cartesian2DRenderer::drawBackdropAndGrids(canvas, ax, *st, box, fig_bg);
-                            Cartesian2DRenderer::drawAxesBorderAndTitles(canvas, ax, *st, box, is_active, fig_bg);
+                            Surface3DRenderer::drawAxes3D(canvas, ax, *st, box, is_active, fig_bg);
                         }
 
                         drawBasicColorbar(canvas, ax, box, fig_bg);
@@ -1282,12 +1291,50 @@ void FigureView::render(
                 if (!clicked_legend && box.plot_rect.Contains(mouse)) {
                     const bool shift = ui.GetKeyModifiers().shift;
                     if (m_tool == FigureTool::DataCursor) {
-                        if (m_hasHoverTip) {
+                        if (m_hasHoverTip && m_hoverTip.axes_node_id == ax.node_id) {
                             if (!shift) {
                                 m_pinnedTips.clear();
                             }
                             m_pinnedTips.push_back(m_hoverTip.clone());
                             ui.RequestRepaint(2);
+                        } else if (!ax.polar && !ax.is_3d) {
+                            // Immediate click-to-pin hit-test (works even without prior hover dwell!)
+                            FigureHitTestRequest hreq;
+                            hreq.fig_node_id = m_targetFigId;
+                            hreq.axes_node_id = ax.node_id;
+                            hreq.query_x = TickEngine::screenToDataX(mouse.x, st->x_lo, st->x_hi, ax.x_log, ax.x_reverse, box.plot_rect);
+                            hreq.query_y = TickEngine::screenToDataY(mouse.y, st->y_lo, st->y_hi, ax.y_log, ax.y_reverse, box.plot_rect);
+                            hreq.x_lo = st->x_lo; hreq.x_hi = st->x_hi;
+                            hreq.y_lo = st->y_lo; hreq.y_hi = st->y_hi;
+                            hreq.y2_lo = st->y2_lo; hreq.y2_hi = st->y2_hi;
+                            hreq.x_log = ax.x_log; hreq.y_log = ax.y_log; hreq.y2_log = ax.y2_log;
+
+                            keel::Arc<bool> alive = m_alive;
+                            FigureView* self_ptr = this;
+                            const keel::i32 target_ax_id = ax.node_id;
+                            (void)session.figureHitTest(
+                                hreq,
+                                [alive, self_ptr, target_ax_id, shift](keel::u32, bool ok, FigureHitTestResponse hr, keel::StringRef) {
+                                    if (!*alive || !ok || !hr.found) return;
+                                    if (!shift) {
+                                        self_ptr->m_pinnedTips.clear();
+                                    }
+                                    FigureDataTip tip;
+                                    tip.axes_node_id = target_ax_id;
+                                    tip.series_node_id = hr.series_node_id;
+                                    tip.point_index = hr.point_index;
+                                    tip.x = hr.exact_x;
+                                    tip.y = hr.exact_y;
+                                    tip.z = hr.exact_z;
+                                    tip.c = hr.exact_c;
+                                    tip.has_z = hr.has_z;
+                                    tip.has_c = hr.has_c;
+                                    tip.right_y = hr.right_y_axis;
+                                    tip.color = hr.series_color;
+                                    tip.label = keel::move(hr.series_label);
+                                    self_ptr->m_pinnedTips.push_back(keel::move(tip));
+                                }
+                            );
                         }
                     } else if (m_tool == FigureTool::ZoomIn || m_tool == FigureTool::ZoomOut) {
                         const keel::f64 factor = (m_tool == FigureTool::ZoomIn) ? 0.68 : (1.0 / 0.68);
