@@ -15,6 +15,9 @@
 #include <numkit/ide/views/widgets/figure/cartesian_2d_renderer.hpp>
 #include <numkit/ide/views/widgets/figure/figure_toolbar.hpp>
 #include <numkit/ide/views/widgets/figure/marker_painter.hpp>
+#include <numkit/ide/views/widgets/figure/matrix_contour_renderer.hpp>
+#include <numkit/ide/views/widgets/figure/polar_renderer.hpp>
+#include <numkit/ide/views/widgets/figure/statistical_renderer.hpp>
 #include <numkit/ide/views/widgets/figure/tick_engine.hpp>
 
 namespace numkit::ide {
@@ -937,12 +940,17 @@ void FigureView::render(
                         AxesInteractiveState* st = self->findOrCreateAxesState(ax);
                         const bool is_active = (self->m_figData.axes.size() > 1u) && (ax.node_id == self->m_activeAxesId);
 
-                        if (!ax.polar && !ax.is_3d) {
+                        if (ax.polar) {
+                            PolarRenderer::drawPolarAxes(canvas, ax, *st, box, is_active, fig_bg);
+                        } else if (!ax.is_3d) {
                             Cartesian2DRenderer::drawBackdropAndGrids(canvas, ax, *st, box, fig_bg);
+                            MatrixContourRenderer::drawMatrixAndContourSeries(canvas, ax, *st, box);
+                            StatisticalRenderer::drawStatisticalSeries(canvas, ax, *st, box);
                             Cartesian2DRenderer::drawSignalSeries(canvas, ax, *st, box, fig_bg);
+                            MatrixContourRenderer::drawScatterAndQuiverSeries(canvas, ax, *st, box);
                             Cartesian2DRenderer::drawAxesBorderAndTitles(canvas, ax, *st, box, is_active, fig_bg);
                         } else {
-                            // Polar & 3D renderers are plugged in Stages 3 & 4
+                            // 3D renderer is plugged in Stage 4
                             Cartesian2DRenderer::drawBackdropAndGrids(canvas, ax, *st, box, fig_bg);
                             Cartesian2DRenderer::drawAxesBorderAndTitles(canvas, ax, *st, box, is_active, fig_bg);
                         }
@@ -951,30 +959,87 @@ void FigureView::render(
                         drawBasicLegend(canvas, ax, box, fig_bg);
                     }
 
-                    // Figure-level normalized annotations
+                    // Figure-level normalized annotations (`line`, `arrow`, `doublearrow`, `textarrow`, `ellipse`, `rectangle`, `textbox`)
                     for (keel::usize a = 0u; a < self->m_figData.annotations.size(); ++a) {
                         const WireAnnotationData& an = self->m_figData.annotations[a];
                         const keel::f32 ax0 = bounds.x + keel::as<keel::f32>(an.x1) * bounds.w;
-                        const keel::f32 ay1 = bounds.y + bounds.h - keel::as<keel::f32>(an.y1) * bounds.h;
+                        const keel::f32 ay0 = bounds.y + bounds.h - keel::as<keel::f32>(an.y1) * bounds.h;
                         const keel::f32 ax1 = bounds.x + keel::as<keel::f32>(an.x2) * bounds.w;
-                        const keel::f32 ay0 = bounds.y + bounds.h - keel::as<keel::f32>(an.y2) * bounds.h;
-                        const guikit::Rect ar(
-                            keel::min(ax0, ax1),
-                            keel::min(ay0, ay1),
-                            keel::max(8.0f, keel::abs(ax1 - ax0)),
-                            keel::max(8.0f, keel::abs(ay1 - ay0))
-                        );
+                        const keel::f32 ay1 = bounds.y + bounds.h - keel::as<keel::f32>(an.y2) * bounds.h;
+                        const guikit::Color ac = toGuiColor(an.color);
                         const guikit::Color fc = an.has_face_color ? toGuiColor(an.face_color, 235u) : guikit::Color(0u, 0u, 0u, 0u);
-                        canvas.DrawRoundRect(ar, 2.0f, fc, toGuiColor(an.color), 1.0f);
-                        if (!an.text.empty()) {
-                            canvas.DrawTextBox(
-                                an.text.as_ref(),
-                                guikit::Rect(ar.x + 6.0f, ar.y + 2.0f, keel::max(4.0f, ar.w - 12.0f), keel::max(4.0f, ar.h - 4.0f)),
-                                keel::clamp(an.font_size, 9.0f, 20.0f),
-                                toGuiColor(an.color),
-                                0.0f,
-                                0.5f
+
+                        auto drawArrowHead = [&](guikit::Vec2 from, guikit::Vec2 to) {
+                            const keel::f32 dx = to.x - from.x;
+                            const keel::f32 dy = to.y - from.y;
+                            const keel::f32 len = keel::sqrt(dx * dx + dy * dy);
+                            if (len < 1.0f) return;
+                            const keel::f32 ux = dx / len;
+                            const keel::f32 uy = dy / len;
+                            const keel::f32 hl = 8.5f;
+                            const guikit::Vec2 p1{to.x - ux * hl - uy * 4.2f, to.y - uy * hl + ux * 4.2f};
+                            const guikit::Vec2 p2{to.x - ux * hl + uy * 4.2f, to.y - uy * hl - ux * 4.2f};
+                            canvas.DrawTriangle(to, p1, p2, ac, ac, 0.5f);
+                        };
+
+                        if (an.shape_type == "line" || an.shape_type == "arrow" ||
+                            an.shape_type == "doublearrow" || an.shape_type == "textarrow") {
+                            canvas.DrawLine({ax0, ay0}, {ax1, ay1}, ac, 1.3f);
+                            if (an.shape_type == "arrow" || an.shape_type == "doublearrow" || an.shape_type == "textarrow") {
+                                drawArrowHead({ax0, ay0}, {ax1, ay1});
+                            }
+                            if (an.shape_type == "doublearrow") {
+                                drawArrowHead({ax1, ay1}, {ax0, ay0});
+                            }
+                            if (!an.text.empty()) {
+                                canvas.DrawTextBox(
+                                    an.text.as_ref(),
+                                    guikit::Rect(ax0 - 80.0f, ay0 - 18.0f, 160.0f, 18.0f),
+                                    keel::clamp(an.font_size, 9.0f, 20.0f),
+                                    ac,
+                                    0.5f,
+                                    0.5f
+                                );
+                            }
+                        } else if (an.shape_type == "ellipse") {
+                            const keel::f32 cx = 0.5f * (ax0 + ax1);
+                            const keel::f32 cy = 0.5f * (ay0 + ay1);
+                            const keel::f32 rx = keel::max(4.0f, 0.5f * keel::abs(ax1 - ax0));
+                            const keel::f32 ry = keel::max(4.0f, 0.5f * keel::abs(ay1 - ay0));
+                            guikit::VectorPath ep;
+                            ep.Reserve(50u, 48u);
+                            for (keel::usize k = 0u; k < 48u; ++k) {
+                                const keel::f32 ang = keel::as<keel::f32>(k) * (6.2831853f / 48.0f);
+                                const guikit::Vec2 pt{cx + rx * keel::cos(ang), cy + ry * keel::sin(ang)};
+                                if (k == 0u) ep.MoveTo(pt);
+                                else ep.LineTo(pt);
+                            }
+                            ep.Close();
+                            canvas.DrawPath(ep, guikit::PathPaint{
+                                .fillColor = fc,
+                                .strokeColor = ac,
+                                .strokeWidthPx = 1.1f,
+                                .renderFill = (fc.a > 0u),
+                                .renderStroke = true
+                            });
+                        } else {
+                            const guikit::Rect ar(
+                                keel::min(ax0, ax1),
+                                keel::min(ay0, ay1),
+                                keel::max(8.0f, keel::abs(ax1 - ax0)),
+                                keel::max(8.0f, keel::abs(ay1 - ay0))
                             );
+                            canvas.DrawRoundRect(ar, 2.0f, fc, ac, 1.0f);
+                            if (!an.text.empty()) {
+                                canvas.DrawTextBox(
+                                    an.text.as_ref(),
+                                    guikit::Rect(ar.x + 6.0f, ar.y + 2.0f, keel::max(4.0f, ar.w - 12.0f), keel::max(4.0f, ar.h - 4.0f)),
+                                    keel::clamp(an.font_size, 9.0f, 20.0f),
+                                    ac,
+                                    0.0f,
+                                    0.5f
+                                );
+                            }
                         }
                     }
 
@@ -1092,7 +1157,12 @@ void FigureView::render(
             const ResolvedAxesBox& box = m_layoutBoxes[hit_idx];
             AxesInteractiveState* st = findOrCreateAxesState(ax);
 
-            if (box.plot_rect.Contains(mouse) && !ax.polar && !ax.is_3d) {
+            if (box.plot_rect.Contains(mouse) && ax.polar) {
+                if (PolarRenderer::screenToPolar(mouse, ax, *st, box, m_hoverDataX, m_hoverDataY)) {
+                    m_hasHoverReadout = true;
+                    m_hoverAxesId = ax.node_id;
+                }
+            } else if (box.plot_rect.Contains(mouse) && !ax.polar && !ax.is_3d) {
                 m_hasHoverReadout = true;
                 m_hoverAxesId = ax.node_id;
                 m_hoverDataX = TickEngine::screenToDataX(mouse.x, st->x_lo, st->x_hi, ax.x_log, ax.x_reverse, box.plot_rect);
@@ -1365,11 +1435,15 @@ void FigureView::render(
             .border = {.width = 1.0f, .radius = 0.0f, .color = guikit::StateColor{pal.borderSubtle}}
         })) {
             if (m_hasHoverReadout) {
+                const WireAxesData* hax = findWireAxes(m_hoverAxesId);
+                const bool is_polar_hover = (hax != nullptr) && hax->polar;
                 guikit::Text(
                     ui,
-                    ui.Format("X: {}   Y: {}",
-                              TickEngine::formatValueCompact(m_hoverDataX),
-                              TickEngine::formatValueCompact(m_hoverDataY)),
+                    is_polar_hover
+                        ? ui.Format("Theta: {:.1f}°   R: {}", m_hoverDataX, TickEngine::formatValueCompact(m_hoverDataY))
+                        : ui.Format("X: {}   Y: {}",
+                                    TickEngine::formatValueCompact(m_hoverDataX),
+                                    TickEngine::formatValueCompact(m_hoverDataY)),
                     {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Default}
                 );
             } else if (active_wire_ax != nullptr && active_wire_ax->is_3d && active_st != nullptr) {

@@ -121,6 +121,9 @@ set(NUMKIT_IDE_CORE_SOURCES
     src/views/widgets/figure/axes_layout.cpp
     src/views/widgets/figure/marker_painter.cpp
     src/views/widgets/figure/cartesian_2d_renderer.cpp
+    src/views/widgets/figure/statistical_renderer.cpp
+    src/views/widgets/figure/matrix_contour_renderer.cpp
+    src/views/widgets/figure/polar_renderer.cpp
     src/views/widgets/figure/figure_toolbar.cpp
     src/views/widgets/figure/figure_view.cpp
     src/views/panels/current_folder_panel.cpp
