@@ -35,6 +35,15 @@ keel::String EngineSession::discoverNumkitExecutable(keel::StringRef explicit_hi
         }
 
         const keel::String rel_candidates[] = {
+            keel::path_join(*exe_dir, "..", "bundle/build/bin/Release"),
+            keel::path_join(*exe_dir, "..", "..", "bundle/build/bin/Release"),
+            keel::path_join(*exe_dir, "../../..", "bundle/build/bin/Release"),
+            keel::path_join(*exe_dir, "..", "bundle/build/bin/Debug"),
+            keel::path_join(*exe_dir, "..", "..", "bundle/build/bin/Debug"),
+            keel::path_join(*exe_dir, "../../..", "bundle/build/bin/Debug"),
+            keel::path_join(*exe_dir, "..", "bundle/build/bin"),
+            keel::path_join(*exe_dir, "..", "..", "bundle/build/bin"),
+            keel::path_join(*exe_dir, "../../..", "bundle/build/bin"),
             keel::path_join(*exe_dir, "..", "numkit", "build/Release"),
             keel::path_join(*exe_dir, "..", "..", "numkit/build/Release"),
             keel::path_join(*exe_dir, "../../..", "numkit/build/Release"),
@@ -44,8 +53,8 @@ keel::String EngineSession::discoverNumkitExecutable(keel::StringRef explicit_hi
             keel::path_join(*exe_dir, "..", "numkit/build"),
             keel::path_join(*exe_dir, "..", "..", "numkit/build"),
         };
-        for (keel::usize i = 0u; i < 8u; ++i) {
-            keel::String full = keel::path_join(rel_candidates[i].as_ref(), exe_name.as_ref());
+        for (const keel::String& rel_dir : rel_candidates) {
+            keel::String full = keel::path_join(rel_dir.as_ref(), exe_name.as_ref());
             if (keel::fs_exists(full)) {
                 return full;
             }
@@ -53,13 +62,18 @@ keel::String EngineSession::discoverNumkitExecutable(keel::StringRef explicit_hi
     }
 
     const keel::String cwd_candidates[] = {
+        keel::path_join("bundle", "build/bin/Release", exe_name),
+        keel::path_join("..", "bundle", "build/bin/Release", exe_name),
+        keel::path_join("../..", "bundle", "build/bin/Release", exe_name),
+        keel::path_join("bundle", "build/bin", exe_name),
+        keel::path_join("..", "bundle", "build/bin", exe_name),
         keel::path_join("numkit", "build", "Release", exe_name),
         keel::path_join("..", "numkit", "build/Release", exe_name),
         keel::path_join("../..", "numkit", "build/Release", exe_name),
     };
-    for (keel::usize i = 0u; i < 3u; ++i) {
-        if (keel::fs_exists(cwd_candidates[i])) {
-            return cwd_candidates[i].clone();
+    for (const keel::String& cand : cwd_candidates) {
+        if (keel::fs_exists(cand)) {
+            return cand.clone();
         }
     }
 
@@ -87,8 +101,8 @@ keel::String EngineSession::discoverInspectorExecutable(keel::StringRef explicit
             keel::path_join(*exe_dir, "..", "Release"),
             keel::path_join(*exe_dir, "..", "Debug"),
         };
-        for (keel::usize i = 0u; i < 2u; ++i) {
-            keel::String full = keel::path_join(rel_candidates[i].as_ref(), exe_name.as_ref());
+        for (const keel::String& rel_dir : rel_candidates) {
+            keel::String full = keel::path_join(rel_dir.as_ref(), exe_name.as_ref());
             if (keel::fs_exists(full)) {
                 return full;
             }
@@ -99,9 +113,9 @@ keel::String EngineSession::discoverInspectorExecutable(keel::StringRef explicit
         keel::path_join("build", "Release", exe_name),
         keel::path_join("build", "Debug", exe_name),
     };
-    for (keel::usize i = 0u; i < 2u; ++i) {
-        if (keel::fs_exists(cwd_candidates[i])) {
-            return cwd_candidates[i].clone();
+    for (const keel::String& cand : cwd_candidates) {
+        if (keel::fs_exists(cand)) {
+            return cand.clone();
         }
     }
 
@@ -129,8 +143,8 @@ keel::String EngineSession::discoverFigureExecutable(keel::StringRef explicit_hi
             keel::path_join(*exe_dir, "..", "Release"),
             keel::path_join(*exe_dir, "..", "Debug"),
         };
-        for (keel::usize i = 0u; i < 2u; ++i) {
-            keel::String full = keel::path_join(rel_candidates[i].as_ref(), exe_name.as_ref());
+        for (const keel::String& rel_dir : rel_candidates) {
+            keel::String full = keel::path_join(rel_dir.as_ref(), exe_name.as_ref());
             if (keel::fs_exists(full)) {
                 return full;
             }
@@ -141,9 +155,9 @@ keel::String EngineSession::discoverFigureExecutable(keel::StringRef explicit_hi
         keel::path_join("build", "Release", exe_name),
         keel::path_join("build", "Debug", exe_name),
     };
-    for (keel::usize i = 0u; i < 2u; ++i) {
-        if (keel::fs_exists(cwd_candidates[i])) {
-            return cwd_candidates[i].clone();
+    for (const keel::String& cand : cwd_candidates) {
+        if (keel::fs_exists(cand)) {
+            return cand.clone();
         }
     }
 

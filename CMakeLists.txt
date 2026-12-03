@@ -43,7 +43,7 @@ foreach(_dep_spec IN ITEMS
     "keel_compress|keel::compress|../../keelcpp/compress|https://github.com/keelcpp/compress.git|main"
     "keel_imagefile|keel::imagefile|../../keelcpp/imagefile|https://github.com/keelcpp/imagefile.git|main"
     "keel_font|keel::font|../../keelcpp/font|https://github.com/keelcpp/font.git|main"
-    "keel_ipc|keel::ipc|../../keelcpp/ipc|https://github.com/keelcpp/ipc.git|940d714191bc53d2cd0f7125c603bde581603209"
+    "keel_ipc|keel::ipc|../../keelcpp/ipc|https://github.com/keelcpp/ipc.git|main"
 )
     string(REPLACE "|" ";" _parts "${_dep_spec}")
     list(GET _parts 0 _name)
