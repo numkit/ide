@@ -275,16 +275,7 @@ void EngineSession::stop() noexcept {
 }
 
 void EngineSession::appendTranscriptLine(keel::StringRef line) {
-    if (!m_transcript.empty() && m_transcript.back() != '\n') {
-        m_transcript.append("\n");
-    }
-    m_transcript.append(line);
-    m_transcript.append("\n");
-    if (m_transcript.size() > 262144u) {
-        const keel::usize trim = m_transcript.size() - 196608u;
-        m_transcript = keel::String::from(m_transcript.as_ref().substr(trim));
-    }
-    ++m_transcriptRev;
+    m_console.AppendOutput(line);
 }
 
 keel::u32 EngineSession::eval(
@@ -316,11 +307,13 @@ keel::u32 EngineSession::eval(
         m_busy = true;
         m_activeEvalReqId = id;
         m_pendingEvalScriptFile = keel::String::from(script_file);
-        const keel::StringRef prompt_pfx = isDebugPaused() ? "K>>" : ">>";
+        const bool paused = isDebugPaused();
+        const keel::StringRef prompt_pfx = paused ? "K>> " : ">> ";
+        const guikit::UiVariant prompt_var = paused ? guikit::UiVariant::Warning : guikit::UiVariant::Primary;
         if (!script_file.empty()) {
-            appendTranscriptLine(keel::format("{} run '{}'", prompt_pfx, script_file).as_ref());
+            m_console.AppendCommand(prompt_pfx, keel::format("run '{}'", script_file).as_ref(), prompt_var);
         } else {
-            appendTranscriptLine(keel::format("{} {}", prompt_pfx, code).as_ref());
+            m_console.AppendCommand(prompt_pfx, code, prompt_var);
         }
     }
     return id;
@@ -468,7 +461,7 @@ keel::u32 EngineSession::debugStart(const DebugStartRequest& req) {
     m_busy = true;
     m_activeEvalReqId = id;
     if (!req.script_file.empty()) {
-        appendTranscriptLine(keel::format(">> debug '{}'", req.script_file).as_ref());
+        m_console.AppendCommand(">> ", keel::format("debug '{}'", req.script_file).as_ref(), guikit::UiVariant::Primary);
     }
     return id;
 }
@@ -609,11 +602,10 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
             auto evt = decode_stdout_chunk(frame.bytes());
             if (evt.is_ok()) {
                 if (evt.value().clear_screen) {
-                    m_transcript.clear();
+                    m_console.Clear();
                 } else {
-                    m_transcript.append(evt.value().text.as_ref());
+                    m_console.AppendStream(evt.value().text.as_ref());
                 }
-                ++m_transcriptRev;
             }
             break;
         }
@@ -630,9 +622,9 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
                 ++m_evalErrorRev;
                 if (!m_lastEvalResp.ok) {
                     if (m_lastEvalResp.cancelled) {
-                        appendTranscriptLine("^C Execution interrupted");
+                        m_console.AppendWarning("^C Execution interrupted");
                     } else if (!m_lastEvalResp.error_msg.empty()) {
-                        appendTranscriptLine(keel::format("Error: {}", m_lastEvalResp.error_msg).as_ref());
+                        m_console.AppendError(keel::format("Error: {}", m_lastEvalResp.error_msg).as_ref());
                     }
                 }
             }
@@ -763,7 +755,7 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
                 m_debugState = keel::move(dr.value());
                 ++m_debugRev;
                 if (!m_debugState.paused && !m_debugState.error_msg.empty()) {
-                    appendTranscriptLine(keel::format("Error: {}", m_debugState.error_msg).as_ref());
+                    m_console.AppendError(keel::format("Error: {}", m_debugState.error_msg).as_ref());
                 }
             }
             break;

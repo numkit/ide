@@ -1,9 +1,6 @@
 #include <numkit/ide/views/panels/command_panel.hpp>
 
-#include <guikit/actions/button.hpp>
-#include <guikit/layout/column.hpp>
-#include <guikit/layout/row.hpp>
-#include <keel/format.h>
+#include <keel/math.h>
 
 namespace numkit::ide {
 
@@ -28,91 +25,57 @@ void CommandPanel::requestCompletion(EngineSession& session, keel::StringRef inp
         --start;
     }
     const keel::StringRef prefix = input.substr(start, safe_cur - start);
-    m_compHead = keel::String::from(input.substr(0u, start));
-    m_compTail = keel::String::from(input.substr(safe_cur));
+    const keel::u64 expected_input_rev = session.consoleBuffer().InputRevision();
 
     keel::Arc<bool> alive = m_alive;
-    CommandPanel* self = this;
-    keel::String head = m_compHead.clone();
-    keel::String tail = m_compTail.clone();
+    EngineSession* sess_ptr = &session;
     (void)session.requestComplete(
         prefix,
-        [alive, self, head = keel::move(head), tail = keel::move(tail)](keel::u32, CompleteResponse cr) {
+        [alive, sess_ptr, start, safe_cur, expected_input_rev](keel::u32, CompleteResponse cr) {
             if (!*alive) return;
-            self->m_completions = keel::move(cr.matches);
-            if (self->m_completions.size() == 1u) {
-                const keel::String completed = keel::format("{}{}{}", head, self->m_completions[0u], tail);
-                const keel::usize new_cur = head.size() + self->m_completions[0u].size();
-                self->m_completions.clear();
-                self->m_console.setInput(completed.as_ref(), new_cur);
-                self->m_console.requestFocusNextFrame();
+            guikit::ConsoleBuffer& buf = sess_ptr->consoleBuffer();
+            if (buf.InputRevision() != expected_input_rev) {
+                return;
             }
+            buf.SetCompletions(cr.matches.as_ref(), start, safe_cur);
         }
     );
 }
 
 void CommandPanel::render(guikit::Context& ui, EngineSession& session) {
-    if (auto root = guikit::Column(ui, {
-        .gap = 4.0f,
-        .padding = guikit::Padding::All(0.0f),
-        .width = guikit::SizeMode::Stretch,
-        .height = guikit::SizeMode::Stretch
-    })) {
-        CommandConsoleCallbacks cb{};
-        cb.on_submit = [this, &session](keel::StringRef cmd) {
-            m_completions.clear();
-            (void)session.eval(cmd, false);
-        };
-        cb.on_complete = [this, &session](keel::StringRef input, keel::usize cursor) {
-            requestCompletion(session, input, cursor);
-        };
-        cb.on_interrupt = [&session]() {
-            if (session.isDebugPaused()) {
-                (void)session.debugStep({.action = WireDebugAction::Stop});
-            } else {
-                session.cancelEval();
-            }
-        };
-        cb.on_clear = [this, &session]() {
-            m_completions.clear();
-            session.clearTranscript();
-        };
-        cb.on_input_edited = [this]() {
-            m_completions.clear();
-        };
+    guikit::ConsoleBuffer& buf = session.consoleBuffer();
+    m_boundBuffer = &buf;
+    if (m_pendingZoom.has_value()) {
+        buf.SetZoom(*m_pendingZoom);
+        m_pendingZoom = keel::kNullOpt;
+    }
 
-        m_console.render(
-            ui,
-            session.transcript(),
-            session.transcriptRevision(),
-            session.isConnected(),
-            session.isBusy(),
-            session.isDebugPaused(),
-            cb
-        );
+    const bool connected = session.isConnected();
+    const bool paused = session.isDebugPaused();
+    const bool busy = session.isBusy();
 
-        // Optional compact Tab-completion suggestion bar when multiple matches exist
-        if (m_completions.size() > 1u) {
-            if (auto comp_row = guikit::Row(ui, {
-                .gap = 4.0f,
-                .padding = guikit::Padding::Symmetric(8.0f, 4.0f),
-                .align = guikit::Alignment::Center
-            })) {
-                const keel::usize limit = keel::min<keel::usize>(8u, m_completions.size());
-                for (keel::usize i = 0u; i < limit; ++i) {
-                    if (guikit::Button(ui, {
-                        .text = m_completions[i].as_ref(),
-                        .size = guikit::UiSize::Xs,
-                        .style = guikit::ButtonStyle::Soft
-                    })) {
-                        const keel::String completed = keel::format("{}{}{}", m_compHead, m_completions[i], m_compTail);
-                        const keel::usize new_cur = m_compHead.size() + m_completions[i].size();
-                        m_completions.clear();
-                        m_console.setInput(completed.as_ref(), new_cur);
-                        m_console.requestFocusNextFrame();
-                    }
-                }
-            }
+    m_lastResponse = guikit::Console(ui, buf, {
+        .prompt = paused ? "K>> " : ">> ",
+        .emptyPlaceholder = "Engine disconnected...",
+        .promptVariant = paused ? guikit::UiVariant::Warning : guikit::UiVariant::Primary,
+        .syntax = guikit::SyntaxConfig::Matlab(),
+        .diagnosticStyle = guikit::ConsoleDiagnosticStyle::Callout,
+        .showPrompt = connected && (!busy || paused),
+        .busy = busy || paused,
+        .size = guikit::UiSize::Sm
+    });
+
+    if (m_lastResponse.submitted) {
+        (void)session.eval(m_lastResponse.submittedCommand, false);
+    }
+    if (m_lastResponse.completionRequested) {
+        requestCompletion(session, m_lastResponse.completionInput, m_lastResponse.completionCursor);
+    }
+    if (m_lastResponse.interruptRequested) {
+        if (paused) {
+            (void)session.debugStep({.action = WireDebugAction::Stop});
+        } else {
+            session.cancelEval();
         }
     }
 }

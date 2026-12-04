@@ -1,5 +1,6 @@
 #pragma once
 
+#include <guikit/views/console.hpp>
 #include <keel/array.h>
 #include <keel/core.h>
 #include <keel/function.h>
@@ -91,11 +92,13 @@ public:
     [[nodiscard]] bool isBusy() const noexcept { return m_busy; }
     [[nodiscard]] bool isDebugPaused() const noexcept { return m_connected && m_debugState.paused; }
     [[nodiscard]] keel::u64 workspaceGeneration() const noexcept { return m_workspaceGen; }
-    [[nodiscard]] keel::u64 transcriptRevision() const noexcept { return m_transcriptRev; }
+    [[nodiscard]] keel::u64 transcriptRevision() const noexcept { return m_console.Revision(); }
     [[nodiscard]] keel::u64 cwdRevision() const noexcept { return m_cwdRev; }
     [[nodiscard]] keel::u64 debugRevision() const noexcept { return m_debugRev; }
     [[nodiscard]] keel::u64 evalErrorRevision() const noexcept { return m_evalErrorRev; }
-    [[nodiscard]] keel::StringRef transcript() const noexcept { return m_transcript.as_ref(); }
+    [[nodiscard]] guikit::ConsoleBuffer& consoleBuffer() noexcept { return m_console; }
+    [[nodiscard]] const guikit::ConsoleBuffer& consoleBuffer() const noexcept { return m_console; }
+    [[nodiscard]] keel::String transcript() const { return m_console.ExportPlainText(); }
     [[nodiscard]] keel::StringRef cwd() const noexcept { return m_cwd.as_ref(); }
     [[nodiscard]] keel::StringRef lastError() const noexcept { return m_lastError.as_ref(); }
     [[nodiscard]] keel::StringRef executablePath() const noexcept { return m_exePath.as_ref(); }
@@ -110,8 +113,7 @@ public:
     [[nodiscard]] keel::u64 figureListRevision() const noexcept { return m_figureListRev; }
 
     void clearTranscript() noexcept {
-        m_transcript.clear();
-        ++m_transcriptRev;
+        m_console.Clear();
     }
 
     void appendTranscriptLine(keel::StringRef line);
@@ -175,7 +177,6 @@ private:
     keel::u32 m_nextReqId = 1u;
     keel::u32 m_activeEvalReqId = 0u;
     keel::u64 m_workspaceGen = 0u;
-    keel::u64 m_transcriptRev = 0u;
     keel::u64 m_cwdRev = 0u;
     keel::u64 m_debugRev = 0u;
     keel::u64 m_evalErrorRev = 0u;
@@ -183,10 +184,10 @@ private:
     keel::u64 m_figureListRev = 0u;
     keel::i32 m_currentFigureId = -1;
 
+    guikit::ConsoleBuffer m_console{};
     keel::String m_exePath{};
     keel::String m_clientEndpoint{};
     keel::String m_cwd{};
-    keel::String m_transcript{};
     keel::String m_lastError{};
     keel::String m_pendingEvalScriptFile{};
     keel::String m_lastEvalScriptFile{};

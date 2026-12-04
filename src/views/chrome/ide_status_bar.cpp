@@ -14,10 +14,10 @@ void IdeStatusBar::render(
     if (auto sb = guikit::StatusBar(ui, {.size = guikit::UiSize::Sm})) {
         const bool paused = session.isDebugPaused();
         const guikit::Color led = !session.isConnected()
-            ? ui.GetTheme().GetVariant(guikit::UiVariant::Danger).text
+            ? ui.GetTheme().GetSemanticAccent(guikit::UiVariant::Danger)
             : ((paused || session.isBusy())
-                ? ui.GetTheme().GetVariant(guikit::UiVariant::Warning).text
-                : ui.GetTheme().GetVariant(guikit::UiVariant::Success).text);
+                ? ui.GetTheme().GetSemanticAccent(guikit::UiVariant::Warning)
+                : ui.GetTheme().GetSemanticAccent(guikit::UiVariant::Success));
 
         const keel::StringRef conn_text = !session.isConnected()
             ? (!session.lastError().empty() ? session.lastError() : keel::StringRef("Disconnected"))

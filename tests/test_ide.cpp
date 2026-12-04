@@ -841,9 +841,9 @@ int main() {
 
         // History recall via Up arrow & clear via Escape
         drv.PressKey(guikit::Key::Up);
-        CHECK(app.commandPanel().console().input() == "cmd_two = 22;");
+        CHECK(app.session().consoleBuffer().Input() == "cmd_two = 22;");
         drv.PressKey(guikit::Key::Escape);
-        CHECK(app.commandPanel().console().input().empty());
+        CHECK(app.session().consoleBuffer().Input().empty());
 
         // Multi-line console output auto-scrolls unified console to the bottom
         (void)app.session().eval("for k_scr = 1:40, disp(k_scr); end");
@@ -854,7 +854,7 @@ int main() {
 
         // Command Window Zoom (`Ctrl + Wheel`, `Ctrl + =/-`, 2D horizontal auto-scroll, floating `%` reset badge)
         CHECK(keel::abs(app.commandPanel().consoleZoom() - 1.0f) < 1e-4f);
-        CHECK(app.commandPanel().console().zoomBadgeRect().w <= 0.0f);
+        CHECK(app.commandPanel().zoomBadgeRect().w <= 0.0f);
         {
             const keel::f32 scroll_before_zoom = app.commandPanel().consoleScrollY();
             drv.GetContext().OnMouseMove(console_rect.Center());
@@ -869,7 +869,7 @@ int main() {
             CHECK(keel::abs(app.commandPanel().consoleZoom() - 1.20f) < 1e-3f);
             CHECK(app.commandPanel().consoleScrollY() > scroll_before_zoom);
             CHECK(drv.Exists("120%"));
-            CHECK(app.commandPanel().console().zoomBadgeRect().w > 10.0f);
+            CHECK(app.commandPanel().zoomBadgeRect().w > 10.0f);
 
             // Keyboard `Ctrl + =` zooms to 130%, `Ctrl + -` zooms back to 120%
             drv.GetContext().OnKeyDown(guikit::Key::Equal, {.ctrl = true});
@@ -895,14 +895,35 @@ int main() {
             CHECK(keel::abs(app.commandPanel().consoleScrollX()) < 1e-3f);
 
             // Clicking the floating `250%` badge resets Command Window zoom cleanly back to 100%
-            const guikit::Rect badge_r = app.commandPanel().console().zoomBadgeRect();
+            const guikit::Rect badge_r = app.commandPanel().zoomBadgeRect();
             CHECK(badge_r.w > 10.0f);
             drv.Click(badge_r.Center());
             drv.Settle(2u);
             CHECK(keel::abs(app.commandPanel().consoleZoom() - 1.0f) < 1e-4f);
-            CHECK(app.commandPanel().console().zoomBadgeRect().w <= 0.0f);
+            CHECK(app.commandPanel().zoomBadgeRect().w <= 0.0f);
             CHECK(!drv.Exists("250%"));
         }
+
+        // Error output in Light themes (`Pulse Light`): `Error: ...` renders with high-contrast visible ink (>= 4.5:1)
+        app.setThemePreset(guikit::ThemePreset::PulseLight);
+        drv.Settle(2u);
+        (void)app.session().eval("notfunc_undefined_sym");
+        CHECK(pumpUntil(drv, app, [&]() {
+            return !app.session().isBusy() && drv.ContainsText("Error:");
+        }));
+        {
+            const guikit::Color console_bg = drv.GetContext().GetTheme().syntax.editorBg.WithAlpha(255u);
+            bool found_err = false;
+            for (const guikit::FoundText& ft : drv.RenderedTexts()) {
+                if (ft.Text().starts_with("Error:") && ft.Text().find("notfunc_undefined_sym") != keel::StringRef::npos) {
+                    found_err = true;
+                    CHECK(guikit::Color::ContrastRatio(ft.color.WithAlpha(255u), console_bg) >= 4.5f);
+                }
+            }
+            CHECK(found_err);
+        }
+        app.setThemePreset(guikit::ThemePreset::Dark);
+        drv.Settle(2u);
 
         app.session().stop();
         (void)keel::fs_remove_all(tmp_dir.as_ref());
