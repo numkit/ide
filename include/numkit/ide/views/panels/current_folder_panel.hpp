@@ -1,6 +1,7 @@
 #pragma once
 
 #include <guikit/context.hpp>
+#include <guikit/core/types.hpp>
 #include <keel/array.h>
 #include <keel/core.h>
 #include <keel/function.h>
@@ -10,17 +11,33 @@
 
 namespace numkit::ide {
 
+enum class FolderSortKey : keel::u8 {
+    Name = 0,
+    DateModified,
+    Type,
+    Size
+};
+
+enum class FolderGroupMode : keel::u8 {
+    None = 0,
+    Type,
+    Size
+};
+
 /// Cached directory tree node representing a folder or file in the Current Folder panel.
 struct CachedDirNode {
     keel::String name{};
     keel::String full_path{};
+    keel::u64 size_bytes = 0u;
+    keel::i64 mtime_ns = 0;
     bool is_dir = false;
     bool expanded = false;
     bool loaded = false;
     keel::Array<keel::Arc<CachedDirNode>> children{};
 };
 
-/// Current Folder file browser dock panel with cached directory tree, file actions, and New/Rename modals.
+/// Current Folder file browser dock panel with parent `..` navigation, unified toolbar,
+/// optional metadata columns (`Show`), sorting (`Sort By`), grouping (`Group By`), and New File/Folder modals.
 class CurrentFolderPanel {
 public:
     using OpenFileCallback = keel::Function<void(keel::StringRef full_path)>;
@@ -38,8 +55,35 @@ public:
 
     [[nodiscard]] keel::StringRef displayedPath() const noexcept { return m_rootPath.as_ref(); }
 
+    [[nodiscard]] bool showDateModified() const noexcept { return m_showDateModified; }
+    void setShowDateModified(bool show) noexcept { m_showDateModified = show; }
+
+    [[nodiscard]] bool showType() const noexcept { return m_showType; }
+    void setShowType(bool show) noexcept { m_showType = show; }
+
+    [[nodiscard]] bool showSize() const noexcept { return m_showSize; }
+    void setShowSize(bool show) noexcept { m_showSize = show; }
+
+    [[nodiscard]] bool showHiddenFiles() const noexcept { return m_showHiddenFiles; }
+    void setShowHiddenFiles(bool show) noexcept { m_showHiddenFiles = show; }
+
+    [[nodiscard]] FolderSortKey sortKey() const noexcept { return m_sortKey; }
+    void setSortKey(FolderSortKey key) noexcept { m_sortKey = key; }
+
+    [[nodiscard]] bool sortAscending() const noexcept { return m_sortAsc; }
+    void setSortAscending(bool asc) noexcept { m_sortAsc = asc; }
+
+    [[nodiscard]] FolderGroupMode groupMode() const noexcept { return m_groupMode; }
+    void setGroupMode(FolderGroupMode mode) noexcept { m_groupMode = mode; }
+
+    [[nodiscard]] guikit::Id newFileButtonId() const noexcept { return m_newFileBtnId; }
+    [[nodiscard]] guikit::Id newFolderButtonId() const noexcept { return m_newFolderBtnId; }
+    [[nodiscard]] guikit::Id refreshButtonId() const noexcept { return m_refreshBtnId; }
+    [[nodiscard]] guikit::Rect treeBounds() const noexcept { return m_lastTreeBounds; }
+
 private:
     void populateDirectory(CachedDirNode& dir_node) const;
+    void reloadRootPreservingExpansion(keel::StringRef extra_expand_path = {});
     void syncToCwd(keel::StringRef cwd);
     void syncToCwdIfNeeded(const EngineSession& session);
 
@@ -48,15 +92,33 @@ private:
     keel::u64 m_syncedCwdRev = 0u;
     bool m_needsReload = true;
 
+    bool m_showDateModified = false;
+    bool m_showType = false;
+    bool m_showSize = false;
+    bool m_showHiddenFiles = true;
+    FolderSortKey m_sortKey = FolderSortKey::Name;
+    bool m_sortAsc = true;
+    FolderGroupMode m_groupMode = FolderGroupMode::None;
+
     keel::Array<keel::Arc<CachedDirNode>> m_rootChildren{};
 
     bool m_newFileOpen = false;
     keel::String m_newFileName{};
+    bool m_newFolderOpen = false;
+    keel::String m_newFolderName{};
+    keel::String m_createTargetDir{};
+
     bool m_renameOpen = false;
     keel::String m_renameOldPath{};
     keel::String m_renameOldName{};
     keel::String m_renameNewName{};
+    bool m_focusModalInput = false;
     keel::String m_errorMsg{};
+
+    guikit::Id m_newFileBtnId{};
+    guikit::Id m_newFolderBtnId{};
+    guikit::Id m_refreshBtnId{};
+    guikit::Rect m_lastTreeBounds{};
 };
 
 } // namespace numkit::ide

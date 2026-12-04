@@ -153,8 +153,17 @@ int main() {
 
     // Verify Workspace column header LMB sorting & RMB header context menu (column toggles + reset)
     {
-        const guikit::Rect name_hdr_r = drv.GetBounds("Name");
+        // Both Current Folder and Workspace display persistent "Name" sticky headers
+        CHECK(drv.CountText("Name") >= 2u);
         const guikit::Rect size_hdr_r = drv.GetBounds("Size");
+        guikit::Rect name_hdr_r{};
+        for (keel::usize ni = 0u; ni < drv.CountText("Name"); ++ni) {
+            const guikit::Rect cand = drv.GetBounds("Name", ni);
+            if (keel::abs(cand.Center().y - size_hdr_r.Center().y) < 6.0f) {
+                name_hdr_r = cand;
+                break;
+            }
+        }
         CHECK(name_hdr_r.w > 1.0f && size_hdr_r.w > 1.0f);
         CHECK(app.workspacePanel().sortKey() == WorkspacePanel::SortKey::Name);
         CHECK(app.workspacePanel().sortAscending());
@@ -1079,18 +1088,27 @@ int main() {
             CHECK(engine_col.a > 0u && engine_col.r <= 32u && engine_col.g <= 32u && engine_col.b <= 32u);
         }
 
-        if (!drv.Exists("Dark")) {
-            if (!drv.Exists("Theme")) {
-                CHECK(drv.Click("View"));
-            }
-            CHECK(drv.MoveTo("Theme"));
-            drv.GetContext().AdvanceTime(0.30);
-            drv.Settle(2u);
-        }
+        // Submenu stays open across Classic 98 (HeaderBar -6dp) and Pulse (HeaderBar +6dp) without needing re-open
+        CHECK(drv.Exists("Pulse"));
+        CHECK(drv.Exists("Dark"));
+        CHECK(drv.Click("Pulse"));
+        drv.Settle(2u);
+        CHECK(app.themePreset() == guikit::ThemePreset::Pulse);
+        CHECK(drv.GetContext().GetTheme().preset == guikit::ThemePreset::Pulse);
+        CHECK(drv.Exists("Pulse Light"));
+        CHECK(drv.Exists("Dark"));
+
+        CHECK(drv.Click("Pulse Light"));
+        drv.Settle(2u);
+        CHECK(app.themePreset() == guikit::ThemePreset::PulseLight);
+        CHECK(drv.GetContext().GetTheme().preset == guikit::ThemePreset::PulseLight);
+        CHECK(drv.Exists("Dark"));
+
         CHECK(drv.Click("Dark"));
         drv.Settle(2u);
         CHECK(app.themePreset() == guikit::ThemePreset::Dark);
         CHECK(drv.GetContext().GetTheme().preset == guikit::ThemePreset::Dark);
+        CHECK(drv.Exists("Classic 98"));
         if (drv.GetContext().GetOpenPopupId().IsValid()) {
             drv.GetContext().OnKeyDown(guikit::Key::Escape);
             drv.Settle(2u);
@@ -1480,6 +1498,153 @@ int main() {
                    !app.figurePanel().isOpen() &&
                    app.figuresPanel().cachedPreviewCount() == 0u;
         }));
+
+        // ── Current Folder: unified toolbar, `..` parent row, New File/Folder, Show/Sort/Group & RMB menu ──
+        if (auto tmp_res = keel::fs_create_temp_dir("nk_cf_"); tmp_res.is_ok()) {
+            const keel::String orig_cwd = keel::String::from(app.session().cwd());
+            const keel::String tmp_root = keel::path_normalize(tmp_res.value().as_ref());
+            (void)keel::fs_write_text(keel::path_join(tmp_root.as_ref(), "alpha.m").as_ref(), "x = 1;\n");
+            (void)keel::fs_write_text(keel::path_join(tmp_root.as_ref(), "notes.txt").as_ref(), "hello\n");
+
+            (void)app.session().setCwd(tmp_root.as_ref());
+            CHECK(pumpUntil(drv, app, [&]() {
+                return app.folderPanel().displayedPath() == tmp_root.as_ref() &&
+                       drv.Exists("alpha.m") &&
+                       drv.Exists("..");
+            }));
+
+            // Unified single-row toolbar: no separate "+ New Script" row; Filter + action icons share one y-band
+            CHECK(!drv.Exists("New Script"));
+            CHECK(app.folderPanel().newFileButtonId().IsValid());
+            CHECK(app.folderPanel().newFolderButtonId().IsValid());
+            CHECK(app.folderPanel().refreshButtonId().IsValid());
+            {
+                const guikit::Rect ff_r = drv.GetBounds("Filter files...");
+                const guikit::Rect nf_r = drv.GetBounds(app.folderPanel().newFileButtonId());
+                const guikit::Rect nd_r = drv.GetBounds(app.folderPanel().newFolderButtonId());
+                CHECK(ff_r.w > 1.0f && nf_r.w > 1.0f && nd_r.w > 1.0f);
+                CHECK(keel::abs(ff_r.Center().y - nf_r.Center().y) < 6.0f);
+                CHECK(keel::abs(ff_r.Center().y - nd_r.Center().y) < 6.0f);
+            }
+
+            // Create New Folder via toolbar button -> "sub_work" appears below pinned ".."
+            drv.Click(drv.GetBounds(app.folderPanel().newFolderButtonId()).Center());
+            drv.Settle(2u);
+            CHECK(drv.Exists("Create New Folder"));
+            drv.PressKey(guikit::Key::Backspace);
+            drv.TypeText("sub_work");
+            drv.PressKey(guikit::Key::Enter);
+            drv.Settle(2u);
+            CHECK(drv.Exists("sub_work"));
+            CHECK(drv.GetBounds("..").y < drv.GetBounds("sub_work").y);
+
+            // Double-click "sub_work" to enter subfolder, create New File inside it, then double-click ".." to go up
+            const keel::String sub_dir = keel::path_normalize(keel::path_join(tmp_root.as_ref(), "sub_work").as_ref());
+            drv.GetContext().AdvanceTime(0.6);
+            drv.DoubleClick(drv.GetBounds("sub_work").Center());
+            CHECK(pumpUntil(drv, app, [&]() {
+                return app.folderPanel().displayedPath() == sub_dir.as_ref() &&
+                       !drv.Exists("alpha.m") &&
+                       drv.Exists("..");
+            }));
+
+            drv.Click(drv.GetBounds(app.folderPanel().newFileButtonId()).Center());
+            drv.Settle(2u);
+            CHECK(drv.Exists("Create New File"));
+            drv.PressKey(guikit::Key::Backspace);
+            drv.TypeText("inside_sub.m");
+            drv.PressKey(guikit::Key::Enter);
+            drv.Settle(2u);
+            CHECK(drv.Exists("inside_sub.m"));
+
+            // Double-clicking ".." navigates back up to tmp_root
+            drv.GetContext().AdvanceTime(0.6);
+            drv.DoubleClick(drv.GetBounds("..").Center());
+            CHECK(pumpUntil(drv, app, [&]() {
+                return app.folderPanel().displayedPath() == tmp_root.as_ref() &&
+                       drv.Exists("alpha.m") &&
+                       drv.Exists("sub_work");
+            }));
+
+            // Persistent "Name" sticky header is always visible at the top of Current Folder:
+            // LMB click toggles sort direction; RMB click opens Show / Sort / Group By header menu
+            const guikit::Rect tb = app.folderPanel().treeBounds();
+            CHECK(tb.w > 40.0f && tb.h > 80.0f);
+            const guikit::Vec2 cf_hdr_pt{tb.x + 40.0f, tb.y + 12.0f};
+            CHECK(app.folderPanel().sortAscending());
+            drv.Click(cf_hdr_pt);
+            drv.Settle(2u);
+            CHECK(!app.folderPanel().sortAscending());
+            drv.Click(cf_hdr_pt);
+            drv.Settle(2u);
+            CHECK(app.folderPanel().sortAscending());
+
+            drv.RightClick(cf_hdr_pt);
+            drv.Settle(2u);
+            CHECK(drv.Exists("Show"));
+            CHECK(drv.Exists("Sort"));
+            CHECK(drv.Exists("Group By"));
+            CHECK(!drv.Exists("Open Current Folder in Explorer"));
+            CHECK(!drv.Exists("Indicate Files Not on Path"));
+            CHECK(!drv.Exists("Source Control"));
+
+            // Hover "Show" in header menu -> verify Date Modified / Type / Size / Hidden Files (NO Preview / Source Control)
+            CHECK(drv.MoveTo("Show"));
+            drv.GetContext().AdvanceTime(0.30);
+            drv.Settle(2u);
+            CHECK(drv.Exists("Date Modified"));
+            CHECK(drv.Exists("Type"));
+            CHECK(drv.Exists("Size"));
+            CHECK(drv.Exists("Hidden Files"));
+            CHECK(!drv.Exists("Preview"));
+            CHECK(!drv.Exists("Source Control"));
+            CHECK(drv.Click("Type"));
+            CHECK(drv.CountText("Size") >= 2u);
+            drv.Click(drv.GetBounds("Size", drv.CountText("Size") - 1u).Center());
+            CHECK(app.folderPanel().showType());
+            CHECK(app.folderPanel().showSize());
+            drv.PressKey(guikit::Key::Escape);
+            drv.Settle(2u);
+            if (drv.GetContext().GetOpenPopupId().IsValid()) {
+                drv.PressKey(guikit::Key::Escape);
+                drv.Settle(2u);
+            }
+
+            // Right-clicking empty body space below files opens full folder menu (Explorer, New File/Folder, Show, Sort By, Group By)
+            drv.RightClick({tb.x + tb.w * 0.5f, tb.Bottom() - 16.0f});
+            drv.Settle(2u);
+            CHECK(drv.Exists("Open Current Folder in Explorer"));
+            CHECK(drv.Exists("New File..."));
+            CHECK(drv.Exists("New Folder..."));
+            CHECK(drv.Exists("Show"));
+            CHECK(drv.Exists("Sort By"));
+            CHECK(drv.Exists("Group By"));
+            CHECK(!drv.Exists("Indicate Files Not on Path"));
+            CHECK(!drv.Exists("Add to Path"));
+            CHECK(!drv.Exists("Source Control"));
+            drv.PressKey(guikit::Key::Escape);
+            drv.Settle(2u);
+
+            // Multi-column cells render Type & Size, and Group By -> Type keeps ".." pinned above groups
+            CHECK(drv.Exists("Folder"));
+            CHECK(drv.Exists("M Script"));
+            app.folderPanel().setGroupMode(FolderGroupMode::Type);
+            drv.Settle(2u);
+            CHECK(drv.Exists("Folders"));
+            CHECK(drv.Exists("Scripts"));
+            CHECK(drv.GetBounds("..").y < drv.GetBounds("Folders").y);
+
+            app.folderPanel().setGroupMode(FolderGroupMode::None);
+            app.folderPanel().setShowType(false);
+            app.folderPanel().setShowSize(false);
+            if (!orig_cwd.empty()) {
+                (void)app.session().setCwd(orig_cwd.as_ref());
+                (void)pumpUntil(drv, app, [&]() {
+                    return app.folderPanel().displayedPath() == orig_cwd.as_ref();
+                });
+            }
+            (void)keel::fs_remove_all(tmp_root.as_ref());
+        }
 
         app.session().stop();
     }
