@@ -106,6 +106,51 @@ int main() {
     CHECK(!drv.Exists("Columns"));
     CHECK(!drv.Exists("Clear"));
 
+    // Verify unified IDE typography & narrow right-dock Figures Preview layout
+    {
+        auto findFontSize = [&](keel::StringRef exact) -> keel::f32 {
+            for (const guikit::FoundText& ft : drv.RenderedTexts()) {
+                if (ft.Text() == exact) return ft.fontSize;
+            }
+            return 0.0f;
+        };
+        auto findSubstrFontSize = [&](keel::StringRef sub) -> keel::f32 {
+            for (const guikit::FoundText& ft : drv.RenderedTexts()) {
+                if (ft.Text().find(sub) != keel::StringRef::npos) return ft.fontSize;
+            }
+            return 0.0f;
+        };
+
+        // Workspace Table cells & Filter inputs match compact Sm typography (11px)
+        const keel::f32 ws_cell_fs = findFontSize("100x50");
+        const keel::f32 ws_filter_fs = findFontSize("Filter variables...");
+        const keel::f32 cf_filter_fs = findFontSize("Filter files...");
+        CHECK(keel::abs(ws_cell_fs - 11.0f) < 0.05f);
+        CHECK(keel::abs(ws_filter_fs - cf_filter_fs) < 0.05f);
+        CHECK(keel::abs(drv.GetBounds("Filter files...").h - drv.GetBounds("Filter variables...").h) < 1.5f);
+
+        // Current Folder TreeView items inherit Sm typography (11px, never 14px Md)
+        for (const guikit::FoundText& ft : drv.RenderedTexts()) {
+            if (ft.Text() == "CMakeLists.txt" || ft.Text() == "src" || ft.Text() == "tests") {
+                CHECK(keel::abs(ft.fontSize - 11.0f) < 0.05f);
+            }
+        }
+
+        // Script Editor & Command Window share identical 12px base code font at 100% zoom
+        const keel::f32 editor_fs = findSubstrFontSize("magic");
+        const keel::f32 console_fs = findSubstrFontSize(">>");
+        CHECK(keel::abs(editor_fs - 12.0f) < 0.05f);
+        CHECK(keel::abs(console_fs - 12.0f) < 0.05f);
+
+        // Figures Preview empty state wraps cleanly without "..." truncation & controls fit viewport at UiSize::Sm
+        CHECK(drv.Exists("1x"));
+        CHECK(drv.Exists("16:9"));
+        CHECK(keel::abs(findFontSize("1x") - 11.0f) < 0.05f);
+        CHECK(keel::abs(findFontSize("16:9") - 11.0f) < 0.05f);
+        CHECK(drv.ContainsText("create plots."));
+        CHECK(drv.GetBounds("16:9").Right() < 1360.0f);
+    }
+
     // Verify Workspace column header LMB sorting & RMB header context menu (column toggles + reset)
     {
         const guikit::Rect name_hdr_r = drv.GetBounds("Name");
@@ -960,6 +1005,7 @@ int main() {
         CHECK(!drv.Exists("Inspect in Separate Window"));
         CHECK(!drv.Exists("Figures in Separate Window"));
         CHECK(!drv.Exists("Dark Theme"));
+        CHECK(!drv.Exists("Custom Title Bar"));
         CHECK(drv.Exists("Figures Preview"));
         CHECK(drv.Exists("Inspect Mode"));
         CHECK(drv.Exists("Figure Mode"));
@@ -1384,7 +1430,7 @@ int main() {
         app.figurePanel().close();
         drv.Settle(2u);
         CHECK(!app.figurePanel().isOpen());
-        CHECK(drv.Exists("Cols: 1"));
+        CHECK(drv.Exists("1x"));
         CHECK(drv.Exists("16:9"));
 
         app.figuresPanel().setColumns(2u);
@@ -1403,7 +1449,7 @@ int main() {
         }));
         drv.Settle(2u);
         CHECK(!app.figurePanel().isOpen());
-        CHECK(drv.Exists("Cols: 2"));
+        CHECK(drv.Exists("2x"));
         CHECK(drv.Exists("4:3"));
         {
             const keel::i32 f0 = app.session().figures()[0u].node_id;

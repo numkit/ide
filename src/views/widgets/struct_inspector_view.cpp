@@ -143,7 +143,7 @@ void StructInspectorView::renderStructScalar(
                 pending_drill = InspectStep{StepKind::Field, 0u, entry.name.clone()};
             }
 
-            if (auto menu = guikit::ContextMenuOnRightClick(ui, row.GetResponse())) {
+            if (auto menu = guikit::ContextMenuOnRightClick(ui, row.GetResponse(), {.size = guikit::UiSize::Sm})) {
                 if (entry.can_drill && menu.Item("Inspect Field", {.icon = guikit::Icon::ArrowRight()})) {
                     pending_drill = InspectStep{StepKind::Field, 0u, entry.name.clone()};
                 }

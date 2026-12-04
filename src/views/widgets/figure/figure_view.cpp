@@ -1522,7 +1522,7 @@ void FigureView::render(
         }
 
         // Right-Click Context Menu on Figure Canvas
-        if (auto cmenu = guikit::ContextMenuOnRightClick(ui, cres)) {
+        if (auto cmenu = guikit::ContextMenuOnRightClick(ui, cres, {.size = guikit::UiSize::Sm})) {
             if (cmenu.Item("Restore Auto View", {.disabled = (m_activeAxesId < 0)})) {
                 restoreAxesAutoView(session, m_activeAxesId);
             }

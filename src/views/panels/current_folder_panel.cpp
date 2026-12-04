@@ -178,7 +178,7 @@ void CurrentFolderPanel::render(
                             action.kind = PendingAction::Kind::SetCwd;
                             action.path = node.full_path.clone();
                         }
-                        if (auto menu = guikit::ContextMenuOnRightClick(ui, item.GetResponse())) {
+                        if (auto menu = guikit::ContextMenuOnRightClick(ui, item.GetResponse(), {.size = guikit::UiSize::Sm})) {
                             if (menu.Item("Open Folder as CWD", {.icon = guikit::Icon::Folder()})) {
                                 action.kind = PendingAction::Kind::SetCwd;
                                 action.path = node.full_path.clone();
@@ -211,7 +211,7 @@ void CurrentFolderPanel::render(
                                 action.path = node.full_path.clone();
                             }
                         }
-                        if (auto menu = guikit::ContextMenuOnRightClick(ui, leaf.GetResponse())) {
+                        if (auto menu = guikit::ContextMenuOnRightClick(ui, leaf.GetResponse(), {.size = guikit::UiSize::Sm})) {
                             if (menu.Item("Open in Editor", {.icon = guikit::Icon::Edit()})) {
                                 action.kind = PendingAction::Kind::OpenFile;
                                 action.path = node.full_path.clone();

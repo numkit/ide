@@ -2037,7 +2037,7 @@ void MatrixGridView::render(
         }
 
         // Right-click context menu on grid
-        if (auto menu = guikit::ContextMenuOnRightClick(ui, grid_res)) {
+        if (auto menu = guikit::ContextMenuOnRightClick(ui, grid_res, {.size = guikit::UiSize::Sm})) {
             if (is_drillable && on_drill && st.has_selection) {
                 if (menu.Item("Drill Into Element", {.icon = guikit::Icon::ArrowRight()})) {
                     on_drill(st.sel_active_col * total_rows + st.sel_active_row);

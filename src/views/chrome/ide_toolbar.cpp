@@ -257,12 +257,6 @@ void IdeToolbar::render(
                         ui.PopId();
                     }
                 }
-                if (window != nullptr && window->SupportsCustomTitleBar() && window->SupportsServerTitleBar()) {
-                    bool csd = window->IsCustomTitleBar();
-                    if (view.Checkbox("Custom Title Bar", csd, {.keepOpen = true})) {
-                        (void)window->SetCustomTitleBar(csd);
-                    }
-                }
             }
         }
 

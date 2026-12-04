@@ -445,7 +445,7 @@ void WorkspacePanel::render(
                     if (row_res.rightClicked) {
                         row_right_clicked = true;
                     }
-                    if (auto menu = guikit::ContextMenuOnRightClick(ui, row_res)) {
+                    if (auto menu = guikit::ContextMenuOnRightClick(ui, row_res, {.size = guikit::UiSize::Sm})) {
                         emitVarContextMenu(menu, entry);
                     }
                 }

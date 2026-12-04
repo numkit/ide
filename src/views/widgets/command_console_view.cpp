@@ -539,7 +539,7 @@ void CommandConsoleView::render(
     }
 
     const guikit::UiTheme& theme_pre = ui.GetTheme();
-    const keel::f32 base_font_size = theme_pre.GetTypography(guikit::TextRole::CodeSmall).fontSize;
+    const keel::f32 base_font_size = theme_pre.ResolveFontSize(guikit::TextRole::CodeMedium, guikit::UiSize::Sm);
     const keel::f32 font_size = keel::max(6.0f, base_font_size * m_zoom);
     const keel::f32 line_height = keel::max(10.0f, keel::ceil(font_size * 1.48f));
     guikit::ScrollbarMetrics sb_metrics = theme_pre.GetScrollbar(guikit::UiSize::Sm);
@@ -1150,7 +1150,7 @@ void CommandConsoleView::render(
     };
 
     // ── Context Menu (Copy / Paste / Zoom / Clear) ──────────────────────────
-    if (auto menu = guikit::ContextMenuOnRightClick(ui, res)) {
+    if (auto menu = guikit::ContextMenuOnRightClick(ui, res, {.size = guikit::UiSize::Sm})) {
         if (menu.Item("Copy", {.shortcut = "Ctrl+C", .icon = guikit::Icon::Copy(), .disabled = !hasSelection()})) {
             const keel::String sel = extractSelectedText(show_prompt, debug_paused);
             if (!sel.empty()) {

@@ -8,6 +8,7 @@
 #include <guikit/layout/column.hpp>
 #include <guikit/layout/row.hpp>
 #include <guikit/layout/scroll_area.hpp>
+#include <guikit/layout/spacer.hpp>
 #include <guikit/overlays/context_menu.hpp>
 #include <guikit/surfaces/box.hpp>
 #include <guikit/surfaces/card.hpp>
@@ -166,22 +167,22 @@ void FiguresPanel::render(
 
     if (auto root = guikit::Column(ui, {
         .gap = 6.0f,
-        .padding = guikit::Padding::All(6.0f),
+        .padding = guikit::Padding::All(4.0f),
         .width = guikit::SizeMode::Stretch,
         .height = guikit::SizeMode::Stretch
     })) {
         // ── 1. Columns, Aspect Ratio & Figure Actions Bar ───────────────────
         if (auto bar_row = guikit::Row(ui, {
-            .gap = 4.0f,
+            .gap = 2.0f,
             .align = guikit::Alignment::Center,
             .width = guikit::SizeMode::Stretch
         })) {
-            const keel::StringRef col_items[4] = {"Cols: 1", "Cols: 2", "Cols: 3", "Cols: 4"};
+            const keel::StringRef col_items[4] = {"1x", "2x", "3x", "4x"};
             keel::usize col_idx = keel::as<keel::usize>(keel::clamp(m_columns, 1u, 4u) - 1u);
             guikit::SelectOptions col_opts;
             col_opts.tooltip = "Number of columns in Figures Preview";
             col_opts.size = guikit::UiSize::Sm;
-            col_opts.width = 76.0f;
+            col_opts.width = 48.0f;
             if (guikit::Select(ui, col_idx, keel::ArrayRef<keel::StringRef>(col_items, 4u), col_opts).changed) {
                 m_columns = keel::as<keel::u32>(col_idx + 1u);
             }
@@ -191,12 +192,12 @@ void FiguresPanel::render(
             guikit::SelectOptions aspect_opts;
             aspect_opts.tooltip = "Aspect ratio for figure previews";
             aspect_opts.size = guikit::UiSize::Sm;
-            aspect_opts.width = 66.0f;
+            aspect_opts.width = 64.0f;
             if (guikit::Select(ui, aspect_idx, keel::ArrayRef<keel::StringRef>(aspect_items, 4u), aspect_opts).changed) {
                 m_aspect = keel::from_underlying<FigurePreviewAspect>(aspect_idx);
             }
 
-            (void)guikit::Box(ui, {.width = guikit::SizeMode::Stretch});
+            guikit::Spacer(ui);
 
             if (guikit::Button(ui, {
                 .icon = guikit::Icon::Plus(),
@@ -270,7 +271,7 @@ void FiguresPanel::render(
                 if (auto empty = guikit::Box(ui, {
                     .direction = guikit::FlexDirection::Column,
                     .gap = 6.0f,
-                    .padding = guikit::Padding::All(18.0f),
+                    .padding = guikit::Padding::All(10.0f),
                     .align = guikit::Alignment::Center,
                     .justify = guikit::Justify::Center,
                     .width = guikit::SizeMode::Stretch,
@@ -278,8 +279,8 @@ void FiguresPanel::render(
                 })) {
                     guikit::Text(
                         ui,
-                        "No figures. Run a script to create plots.",
-                        {.role = guikit::TextRole::BodySmall, .variant = guikit::UiVariant::Muted, .align = guikit::Align::Center}
+                        {"No figures. Run a script to create plots.", guikit::TextWrap::Word()},
+                        {.role = guikit::TextRole::LabelMedium, .variant = guikit::UiVariant::Muted, .align = guikit::Align::Center}
                     );
                 }
             } else {
