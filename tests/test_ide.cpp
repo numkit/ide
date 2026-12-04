@@ -1696,6 +1696,66 @@ int main() {
             CHECK(echo_hits == 1u);
         }
 
+        // Cross-file script -> function error formats full stack in console & preserves per-frame file origins
+        {
+            auto err_dir_res = keel::fs_create_temp_dir("nk_ide_e2e_err_");
+            CHECK(err_dir_res.is_ok());
+            if (err_dir_res.is_ok()) {
+                const keel::String err_dir = err_dir_res.value().clone();
+                const keel::String callee_p = keel::path_join(err_dir.as_ref(), "e2e_callee_fn.m");
+                const keel::String caller_p = keel::path_join(err_dir.as_ref(), "e2e_caller_main.m");
+                CHECK(keel::fs_write_text(
+                    callee_p.as_ref(),
+                    "function out = e2e_callee_fn(v)\n"
+                    "a = v + 1;\n"
+                    "b = a + 2;\n"
+                    "out = missing_fn_e2e_xyz(b);\n"
+                    "end\n"
+                ).is_ok());
+                CHECK(keel::fs_write_text(
+                    caller_p.as_ref(),
+                    "k = 42;\n"
+                    "r = e2e_callee_fn(k);\n"
+                ).is_ok());
+
+                CHECK(app.editorPanel().openFile(caller_p.as_ref()));
+                drv.Settle(2u);
+                const keel::u64 err_rev_before = app.session().evalErrorRevision();
+                app.editorPanel().runActiveScript(app.session(), false);
+                CHECK(pumpUntil(drv, app, [&]() {
+                    return !app.session().isBusy() && app.session().evalErrorRevision() > err_rev_before;
+                }));
+                drv.Settle(2u);
+
+                const EvalResponse& er = app.session().lastEvalResponse();
+                CHECK(!er.ok);
+                CHECK(er.error_stack.size() >= 2u);
+                if (er.error_stack.size() >= 2u) {
+                    CHECK(er.error_stack[0u].function_name == "e2e_callee_fn");
+                    CHECK(er.error_stack[0u].line == 4u);
+                    CHECK(er.error_stack[1u].function_name == "<script>");
+                    CHECK(er.error_stack[1u].line == 2u);
+                }
+
+                bool saw_callee_header = false;
+                bool saw_caller_stack = false;
+                for (keel::usize li = 0u; li < app.session().consoleBuffer().LineCount(); ++li) {
+                    const keel::StringRef ln = app.session().consoleBuffer().Line(li).text.as_ref();
+                    if (ln.find("Error: e2e_callee_fn.m (line 4") != keel::kInvalidIndex) {
+                        saw_callee_header = true;
+                    }
+                    if (ln.find("in <script> (") != keel::kInvalidIndex &&
+                        ln.find("e2e_caller_main.m:2)") != keel::kInvalidIndex) {
+                        saw_caller_stack = true;
+                    }
+                }
+                CHECK(saw_callee_header);
+                CHECK(saw_caller_stack);
+
+                (void)keel::fs_remove_all(err_dir.as_ref());
+            }
+        }
+
         app.session().stop();
     }
 

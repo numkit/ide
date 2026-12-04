@@ -5,10 +5,32 @@
 #include <guikit/layout/row.hpp>
 #include <keel/format.h>
 #include <keel/fs.h>
+#include <keel/utf8.h>
 
 namespace numkit::ide {
 
 namespace {
+
+[[nodiscard]] bool sameScriptPath(keel::StringRef a, keel::StringRef b) {
+    if (a.empty() || b.empty()) {
+        return false;
+    }
+    const keel::String na = keel::path_normalize(a);
+    const keel::String nb = keel::path_normalize(b);
+    if (na.size() != nb.size()) {
+        return false;
+    }
+#if defined(_WIN32)
+    for (keel::usize i = 0u; i < na.size(); ++i) {
+        if (keel::to_ascii_lower(na[i]) != keel::to_ascii_lower(nb[i])) {
+            return false;
+        }
+    }
+    return true;
+#else
+    return na == nb;
+#endif
+}
 
 [[nodiscard]] bool isSectionHeaderLine(const guikit::TextDocument& doc, keel::usize line_idx) {
     keel::String line_str;
@@ -178,6 +200,9 @@ keel::String ScriptEditorPanel::resolvePausedFilePath(const EngineSession& sessi
         return {};
     }
     const DebugStateResponse& dbg = session.debugState();
+    if (dbg.selected_depth < dbg.frames.size() && !dbg.frames[dbg.selected_depth].file.empty()) {
+        return keel::path_normalize(dbg.frames[dbg.selected_depth].file.as_ref());
+    }
     keel::StringRef fn_name = dbg.function_name.as_ref();
     if (dbg.selected_depth < dbg.frames.size()) {
         fn_name = dbg.frames[dbg.selected_depth].function_name.as_ref();
@@ -442,18 +467,50 @@ void ScriptEditorPanel::renderDocument(
                 .code = "runtime"
             });
         } else if (!session.lastEvalResponse().ok &&
-                   !session.lastEvalResponse().cancelled &&
-                   session.lastEvalResponse().error_line > 0 &&
-                   session.lastEvalScriptFile() == doc_id) {
-            m_diagCodeOwners.push_back(session.lastEvalResponse().error_id.clone());
-            m_diagMsgOwners.push_back(session.lastEvalResponse().error_msg.clone());
-            gui_diags.push_back(guikit::CodeDiagnostic{
-                .line = keel::as<keel::usize>(session.lastEvalResponse().error_line),
-                .startCol = keel::as<keel::u32>(keel::max(0, session.lastEvalResponse().error_col - 1)),
-                .severity = guikit::DiagnosticSeverity::Error,
-                .message = m_diagMsgOwners.back().as_ref(),
-                .code = m_diagCodeOwners.back().as_ref()
-            });
+                   !session.lastEvalResponse().cancelled) {
+            const EvalResponse& er = session.lastEvalResponse();
+            keel::usize matched_line = 0u;
+            keel::u32 matched_col = 0u;
+            bool matched_innermost = false;
+
+            for (keel::usize si = 0u; si < er.error_stack.size(); ++si) {
+                const WireStackFrame& fr = er.error_stack[si];
+                if (fr.line > 0u && sameScriptPath(fr.file.as_ref(), doc_id)) {
+                    matched_line = keel::as<keel::usize>(fr.line);
+                    matched_col = (si == 0u && fr.col > 0u) ? (fr.col - 1u) : 0u;
+                    matched_innermost = (si == 0u);
+                    break;
+                }
+            }
+
+            if (matched_line == 0u && er.error_line > 0) {
+                const keel::StringRef fallback_file = !er.error_file.empty()
+                    ? er.error_file.as_ref()
+                    : session.lastEvalScriptFile();
+                if (sameScriptPath(fallback_file, doc_id)) {
+                    matched_line = keel::as<keel::usize>(er.error_line);
+                    matched_col = keel::as<keel::u32>(keel::max(0, er.error_col - 1));
+                    matched_innermost = true;
+                }
+            }
+
+            if (matched_line > 0u) {
+                m_diagCodeOwners.push_back(er.error_id.clone());
+                if (matched_innermost || er.error_stack.empty() || er.error_stack[0u].function_name.empty()) {
+                    m_diagMsgOwners.push_back(er.error_msg.clone());
+                } else {
+                    m_diagMsgOwners.push_back(
+                        keel::format("{} (in {})", er.error_msg, er.error_stack[0u].function_name)
+                    );
+                }
+                gui_diags.push_back(guikit::CodeDiagnostic{
+                    .line = matched_line,
+                    .startCol = matched_col,
+                    .severity = guikit::DiagnosticSeverity::Error,
+                    .message = m_diagMsgOwners.back().as_ref(),
+                    .code = m_diagCodeOwners.back().as_ref()
+                });
+            }
         }
 
         m_dbgVarNameOwners.clear();

@@ -627,7 +627,45 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
                     if (m_lastEvalResp.cancelled) {
                         m_console.AppendWarning("^C Execution interrupted");
                     } else if (!m_lastEvalResp.error_msg.empty()) {
-                        m_console.AppendError(keel::format("Error: {}", m_lastEvalResp.error_msg).as_ref());
+                        const keel::String ctx = m_lastEvalResp.error_context.empty()
+                            ? keel::String{}
+                            : keel::format(" ({})", m_lastEvalResp.error_context);
+                        keel::String formatted;
+                        if (!m_lastEvalResp.error_file.empty() && m_lastEvalResp.error_line > 0) {
+                            const keel::StringRef base = keel::path_basename(m_lastEvalResp.error_file.as_ref());
+                            formatted = keel::format(
+                                "Error: {} (line {}, column {}): {}{}",
+                                base.empty() ? m_lastEvalResp.error_file.as_ref() : base,
+                                m_lastEvalResp.error_line,
+                                m_lastEvalResp.error_col,
+                                m_lastEvalResp.error_msg,
+                                ctx
+                            );
+                        } else if (m_lastEvalResp.error_line > 0) {
+                            formatted = keel::format(
+                                "Error: {}{} (line {}, column {})",
+                                m_lastEvalResp.error_msg,
+                                ctx,
+                                m_lastEvalResp.error_line,
+                                m_lastEvalResp.error_col
+                            );
+                        } else {
+                            formatted = keel::format("Error: {}{}", m_lastEvalResp.error_msg, ctx);
+                        }
+                        if (m_lastEvalResp.error_stack.size() > 1u ||
+                            (!m_lastEvalResp.error_stack.empty() && !m_lastEvalResp.error_stack[0u].file.empty())) {
+                            for (keel::usize si = 0u; si < m_lastEvalResp.error_stack.size(); ++si) {
+                                const WireStackFrame& fr = m_lastEvalResp.error_stack[si];
+                                if (!fr.file.empty() && fr.line > 0u) {
+                                    keel::format_into(formatted, "\n  in {} ({}:{})", fr.function_name, fr.file, fr.line);
+                                } else if (fr.line > 0u) {
+                                    keel::format_into(formatted, "\n  in {} (line {})", fr.function_name, fr.line);
+                                } else {
+                                    keel::format_into(formatted, "\n  in {}", fr.function_name);
+                                }
+                            }
+                        }
+                        m_console.AppendError(formatted.as_ref());
                     }
                 }
             }
