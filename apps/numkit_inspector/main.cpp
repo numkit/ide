@@ -1,5 +1,7 @@
 #include <guikit/native.hpp>
 #include <keel/core.h>
+#include <keel/number.h>
+#include <keel/optional.h>
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
 #include <numkit/ide/value_formatter.hpp>
@@ -10,6 +12,7 @@ int main(int argc, char* argv[]) {
     keel::String initial_var;
     keel::String initial_path_raw;
     bool light_mode = false;
+    keel::Optional<guikit::ThemePreset> theme_preset = keel::kNullOpt;
     bool custom_title_bar = true;
 
     const keel::i32 arg_count = keel::as<keel::i32>(argc);
@@ -27,11 +30,25 @@ int main(int argc, char* argv[]) {
             initial_path_raw = keel::String::from(argv[++i]);
         } else if (arg.starts_with("--path=")) {
             initial_path_raw = keel::String::from(arg.substr(7u));
+        } else if (arg == "--theme" && (i + 1) < arg_count) {
+            const auto parsed = keel::parse_u64(keel::StringRef(argv[++i]));
+            if (parsed.is_ok() && parsed.value() < guikit::kThemePresetCount) {
+                theme_preset = keel::from_underlying<guikit::ThemePreset>(parsed.value());
+            }
+        } else if (arg.starts_with("--theme=")) {
+            const auto parsed = keel::parse_u64(arg.substr(8u));
+            if (parsed.is_ok() && parsed.value() < guikit::kThemePresetCount) {
+                theme_preset = keel::from_underlying<guikit::ThemePreset>(parsed.value());
+            }
         } else if (arg == "--light") {
             light_mode = true;
         } else if (arg == "--system-titlebar") {
             custom_title_bar = false;
         }
+    }
+
+    if (!theme_preset.has_value() && light_mode) {
+        theme_preset = guikit::ThemePreset::Light;
     }
 
     const keel::Array<numkit::ide::InspectStep> initial_path =
@@ -46,7 +63,8 @@ int main(int argc, char* argv[]) {
         .width = 1040,
         .height = 720,
         .customTitleBar = custom_title_bar,
-        .initialThemeMode = light_mode ? guikit::ThemeMode::Light : guikit::ThemeMode::Dark
+        .initialThemeMode = light_mode ? guikit::ThemeMode::Light : guikit::ThemeMode::Dark,
+        .initialThemePreset = theme_preset
     });
 
     numkit::ide::EngineSession session;

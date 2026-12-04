@@ -221,6 +221,152 @@ void drawDataTipCallout(
     }
 }
 
+void drawBaseFigureScene(
+    guikit::ICanvas& canvas,
+    guikit::Rect bounds,
+    const FigureViewResponse& fig_data,
+    keel::ArrayRef<AxesInteractiveState> axes_states,
+    keel::ArrayRef<ResolvedAxesBox> layout_boxes,
+    guikit::Rect super_title_rect,
+    keel::i32 active_axes_id
+) {
+    const guikit::Color fig_bg = toGuiColor(fig_data.bg_color);
+    const keel::i32 bg_luma = (keel::as<keel::i32>(fig_bg.r) * 299 + keel::as<keel::i32>(fig_bg.g) * 587 + keel::as<keel::i32>(fig_bg.b) * 114) / 1000;
+    const guikit::Color super_fg = (bg_luma < 110) ? guikit::Color(230u, 236u, 245u, 255u) : guikit::Color(33u, 33u, 33u, 255u);
+
+    canvas.DrawRect(bounds, fig_bg);
+
+    if (!fig_data.super_title.empty() && super_title_rect.w > 4.0f) {
+        canvas.DrawTextBoxStyled(
+            fig_data.super_title.as_ref(),
+            super_title_rect,
+            keel::clamp(fig_data.super_title_font_size, 11.0f, 22.0f),
+            super_fg,
+            fig_data.super_title_bold ? guikit::FontStyle::Bold : guikit::FontStyle::Regular,
+            0.5f,
+            0.5f
+        );
+    }
+
+    for (keel::usize i = 0u; i < fig_data.axes.size() && i < layout_boxes.size(); ++i) {
+        const WireAxesData& ax = fig_data.axes[i];
+        const ResolvedAxesBox& box = layout_boxes[i];
+        AxesInteractiveState fallback_st;
+        const AxesInteractiveState* st = nullptr;
+        for (keel::usize s = 0u; s < axes_states.size(); ++s) {
+            if (axes_states[s].axes_node_id == ax.node_id) {
+                st = &axes_states[s];
+                break;
+            }
+        }
+        if (st == nullptr) {
+            fallback_st.axes_node_id = ax.node_id;
+            fallback_st.syncFromWireIfIdle(ax);
+            st = &fallback_st;
+        }
+        const bool is_active = (active_axes_id >= 0) && (fig_data.axes.size() > 1u) && (ax.node_id == active_axes_id);
+
+        if (ax.polar) {
+            PolarRenderer::drawPolarAxes(canvas, ax, *st, box, is_active, fig_bg);
+        } else if (!ax.is_3d) {
+            Cartesian2DRenderer::drawBackdropAndGrids(canvas, ax, *st, box, fig_bg);
+            MatrixContourRenderer::drawMatrixAndContourSeries(canvas, ax, *st, box);
+            StatisticalRenderer::drawStatisticalSeries(canvas, ax, *st, box);
+            Cartesian2DRenderer::drawSignalSeries(canvas, ax, *st, box, fig_bg);
+            MatrixContourRenderer::drawScatterAndQuiverSeries(canvas, ax, *st, box);
+            Cartesian2DRenderer::drawAxesBorderAndTitles(canvas, ax, *st, box, is_active, fig_bg);
+        } else {
+            Surface3DRenderer::drawAxes3D(canvas, ax, *st, box, is_active, fig_bg);
+        }
+
+        drawBasicColorbar(canvas, ax, box, fig_bg);
+        drawBasicLegend(canvas, ax, box, fig_bg);
+    }
+
+    for (keel::usize a = 0u; a < fig_data.annotations.size(); ++a) {
+        const WireAnnotationData& an = fig_data.annotations[a];
+        const keel::f32 ax0 = bounds.x + keel::as<keel::f32>(an.x1) * bounds.w;
+        const keel::f32 ay0 = bounds.y + bounds.h - keel::as<keel::f32>(an.y1) * bounds.h;
+        const keel::f32 ax1 = bounds.x + keel::as<keel::f32>(an.x2) * bounds.w;
+        const keel::f32 ay1 = bounds.y + bounds.h - keel::as<keel::f32>(an.y2) * bounds.h;
+        const guikit::Color ac = toGuiColor(an.color);
+        const guikit::Color fc = an.has_face_color ? toGuiColor(an.face_color, 235u) : guikit::Color(0u, 0u, 0u, 0u);
+
+        auto drawArrowHead = [&](guikit::Vec2 from, guikit::Vec2 to) {
+            const keel::f32 dx = to.x - from.x;
+            const keel::f32 dy = to.y - from.y;
+            const keel::f32 len = keel::sqrt(dx * dx + dy * dy);
+            if (len < 1.0f) return;
+            const keel::f32 ux = dx / len;
+            const keel::f32 uy = dy / len;
+            const keel::f32 hl = 8.5f;
+            const guikit::Vec2 p1{to.x - ux * hl - uy * 4.2f, to.y - uy * hl + ux * 4.2f};
+            const guikit::Vec2 p2{to.x - ux * hl + uy * 4.2f, to.y - uy * hl - ux * 4.2f};
+            canvas.DrawTriangle(to, p1, p2, ac, ac, 0.5f);
+        };
+
+        if (an.shape_type == "line" || an.shape_type == "arrow" ||
+            an.shape_type == "doublearrow" || an.shape_type == "textarrow") {
+            canvas.DrawLine({ax0, ay0}, {ax1, ay1}, ac, 1.3f);
+            if (an.shape_type == "arrow" || an.shape_type == "doublearrow" || an.shape_type == "textarrow") {
+                drawArrowHead({ax0, ay0}, {ax1, ay1});
+            }
+            if (an.shape_type == "doublearrow") {
+                drawArrowHead({ax1, ay1}, {ax0, ay0});
+            }
+            if (!an.text.empty()) {
+                canvas.DrawTextBox(
+                    an.text.as_ref(),
+                    guikit::Rect(ax0 - 80.0f, ay0 - 18.0f, 160.0f, 18.0f),
+                    keel::clamp(an.font_size, 9.0f, 20.0f),
+                    ac,
+                    0.5f,
+                    0.5f
+                );
+            }
+        } else if (an.shape_type == "ellipse") {
+            const keel::f32 cx = 0.5f * (ax0 + ax1);
+            const keel::f32 cy = 0.5f * (ay0 + ay1);
+            const keel::f32 rx = keel::max(4.0f, 0.5f * keel::abs(ax1 - ax0));
+            const keel::f32 ry = keel::max(4.0f, 0.5f * keel::abs(ay1 - ay0));
+            guikit::VectorPath ep;
+            ep.Reserve(50u, 48u);
+            for (keel::usize k = 0u; k < 48u; ++k) {
+                const keel::f32 ang = keel::as<keel::f32>(k) * (6.2831853f / 48.0f);
+                const guikit::Vec2 pt{cx + rx * keel::cos(ang), cy + ry * keel::sin(ang)};
+                if (k == 0u) ep.MoveTo(pt);
+                else ep.LineTo(pt);
+            }
+            ep.Close();
+            canvas.DrawPath(ep, guikit::PathPaint{
+                .fillColor = fc,
+                .strokeColor = ac,
+                .strokeWidthPx = 1.1f,
+                .renderFill = (fc.a > 0u),
+                .renderStroke = true
+            });
+        } else {
+            const guikit::Rect ar(
+                keel::min(ax0, ax1),
+                keel::min(ay0, ay1),
+                keel::max(8.0f, keel::abs(ax1 - ax0)),
+                keel::max(8.0f, keel::abs(ay1 - ay0))
+            );
+            canvas.DrawRoundRect(ar, 2.0f, fc, ac, 1.0f);
+            if (!an.text.empty()) {
+                canvas.DrawTextBox(
+                    an.text.as_ref(),
+                    guikit::Rect(ar.x + 6.0f, ar.y + 2.0f, keel::max(4.0f, ar.w - 12.0f), keel::max(4.0f, ar.h - 4.0f)),
+                    keel::clamp(an.font_size, 9.0f, 20.0f),
+                    ac,
+                    0.0f,
+                    0.5f
+                );
+            }
+        }
+    }
+}
+
 } // namespace
 
 void FigureView::openFigure(keel::i32 fig_node_id) noexcept {
@@ -364,14 +510,16 @@ void FigureView::requestViewRefresh(EngineSession& session, bool include_local_o
             self->m_queryPending = false;
             if (ok && resp.ok) {
                 const bool fig_switched = (self->m_targetFigId != resp.fig_node_id);
-                self->m_targetFigId = resp.fig_node_id;
-                self->m_syncedSceneGen = resp.scene_generation;
-                self->m_figData = keel::move(resp);
-                self->m_hasData = true;
-                if (fig_switched) {
-                    self->m_axesStates.clear();
+                if (fig_switched || resp.scene_generation >= self->m_syncedSceneGen) {
+                    self->m_targetFigId = resp.fig_node_id;
+                    self->m_syncedSceneGen = resp.scene_generation;
+                    self->m_figData = keel::move(resp);
+                    self->m_hasData = true;
+                    if (fig_switched) {
+                        self->m_axesStates.clear();
+                    }
+                    self->syncAxesStatesFromWire();
                 }
-                self->syncAxesStatesFromWire();
             } else if (!err.empty()) {
                 self->m_statusBanner = keel::String::from(err);
             }
@@ -411,16 +559,26 @@ void FigureView::commitAxesLimitsToEngine(EngineSession& session, AxesInteractiv
             ireq.y2_hi = st.y2_hi;
         }
     }
-    st.has_local_limits = false; // Engine now owns the updated limits (including any linkaxes peers!)
+    st.has_local_limits = true;
+    ++m_inFlightInteracts;
     keel::Arc<bool> alive = m_alive;
     FigureView* self = this;
     EngineSession* sess_ptr = &session;
-    (void)session.figureInteract(ireq, [alive, self, sess_ptr](keel::u32, FigureInteractResponse ir) {
+    const keel::u32 rid = session.figureInteract(ireq, [alive, self, sess_ptr](keel::u32, FigureInteractResponse ir) {
         if (!*alive) return;
-        if (ir.ok) {
+        if (self->m_inFlightInteracts > 0u) {
+            --self->m_inFlightInteracts;
+        }
+        if (ir.ok && self->m_inFlightInteracts == 0u && self->m_dragMode == DragMode::None && !self->m_wheelLodPending) {
+            for (keel::usize i = 0u; i < self->m_axesStates.size(); ++i) {
+                self->m_axesStates[i].has_local_limits = false;
+            }
             self->requestViewRefresh(*sess_ptr, false);
         }
     });
+    if (rid == 0u && m_inFlightInteracts > 0u) {
+        --m_inFlightInteracts;
+    }
 }
 
 void FigureView::commitAxesView3DToEngine(EngineSession& session, AxesInteractiveState& st) {
@@ -431,19 +589,30 @@ void FigureView::commitAxesView3DToEngine(EngineSession& session, AxesInteractiv
     ireq.axes_node_id = st.axes_node_id;
     ireq.view_az = st.view_az;
     ireq.view_el = st.view_el;
-    st.has_local_view = false;
+    st.has_local_view = true;
+    ++m_inFlightInteracts;
     keel::Arc<bool> alive = m_alive;
     FigureView* self = this;
     EngineSession* sess_ptr = &session;
-    (void)session.figureInteract(ireq, [alive, self, sess_ptr](keel::u32, FigureInteractResponse ir) {
+    const keel::u32 rid = session.figureInteract(ireq, [alive, self, sess_ptr](keel::u32, FigureInteractResponse ir) {
         if (!*alive) return;
-        if (ir.ok) {
+        if (self->m_inFlightInteracts > 0u) {
+            --self->m_inFlightInteracts;
+        }
+        if (ir.ok && self->m_inFlightInteracts == 0u && self->m_dragMode == DragMode::None) {
+            for (keel::usize i = 0u; i < self->m_axesStates.size(); ++i) {
+                self->m_axesStates[i].has_local_view = false;
+            }
             self->requestViewRefresh(*sess_ptr, false);
         }
     });
+    if (rid == 0u && m_inFlightInteracts > 0u) {
+        --m_inFlightInteracts;
+    }
 }
 
 void FigureView::restoreAxesAutoView(EngineSession& session, keel::i32 axes_node_id) {
+    m_wheelLodPending = false;
     for (keel::usize i = 0u; i < m_axesStates.size(); ++i) {
         if (m_axesStates[i].axes_node_id == axes_node_id) {
             m_axesStates[i].has_local_limits = false;
@@ -457,13 +626,26 @@ void FigureView::restoreAxesAutoView(EngineSession& session, keel::i32 axes_node
     ireq.kind = FigureInteractKind::ResetView;
     ireq.fig_node_id = m_targetFigId;
     ireq.axes_node_id = axes_node_id;
+    ++m_inFlightInteracts;
     keel::Arc<bool> alive = m_alive;
     FigureView* self = this;
     EngineSession* sess_ptr = &session;
-    (void)session.figureInteract(ireq, [alive, self, sess_ptr](keel::u32, FigureInteractResponse) {
+    const keel::u32 rid = session.figureInteract(ireq, [alive, self, sess_ptr](keel::u32, FigureInteractResponse) {
         if (!*alive) return;
-        self->requestViewRefresh(*sess_ptr, false);
+        if (self->m_inFlightInteracts > 0u) {
+            --self->m_inFlightInteracts;
+        }
+        if (self->m_inFlightInteracts == 0u) {
+            for (keel::usize i = 0u; i < self->m_axesStates.size(); ++i) {
+                self->m_axesStates[i].has_local_limits = false;
+                self->m_axesStates[i].has_local_view = false;
+            }
+            self->requestViewRefresh(*sess_ptr, false);
+        }
     });
+    if (rid == 0u && m_inFlightInteracts > 0u) {
+        --m_inFlightInteracts;
+    }
 }
 
 void FigureView::exportToFile(
@@ -565,7 +747,11 @@ void FigureView::render(
             m_targetFigId = (session.currentFigureId() > 0) ? session.currentFigureId() : figs[0u].node_id;
             m_syncedSceneGen = 0u;
         }
-        if (!m_hasData || m_syncedSceneGen != session.figureSceneGeneration()) {
+        if (!m_hasData ||
+            (m_inFlightInteracts == 0u &&
+             m_dragMode == DragMode::None &&
+             !m_wheelLodPending &&
+             m_syncedSceneGen != session.figureSceneGeneration())) {
             // Clear local overrides when script/console mutated the scene
             for (keel::usize i = 0u; i < m_axesStates.size(); ++i) {
                 m_axesStates[i].has_local_limits = false;
@@ -609,23 +795,19 @@ void FigureView::render(
     })) {
         // ── 1. Top Window / Modal Title Bar ─────────────────────────────────
         if (opts.show_title_bar) {
+            const bool same_as_brand = (fig_title == "Figure");
             if (auto hb = guikit::HeaderBar(ui, {
-                .title = fig_title,
+                .title = "Figure",
+                .icon = guikit::Icon::LineChart(),
                 .showWindowTitle = false,
-                .centerTitle = true,
+                .centerTitle = same_as_brand,
                 .showWindowControls = opts.bind_to_window,
                 .bindToWindow = opts.bind_to_window,
                 .allowDrag = opts.bind_to_window,
                 .allowDoubleClickMaximize = opts.bind_to_window,
-                .size = guikit::UiSize::Sm
+                .size = guikit::UiSize::Sm,
+                .centerText = same_as_brand ? guikit::UiText{} : guikit::UiText(fig_title)
             })) {
-                guikit::Heading(ui, {
-                    .label = "Figure",
-                    .icon = guikit::Icon::LineChart(),
-                    .level = guikit::HeadingLevel::H6,
-                    .width = guikit::SizeMode::Fit
-                });
-
                 hb.Spacer();
 
                 if (!opts.bind_to_window) {
@@ -820,6 +1002,11 @@ void FigureView::render(
         tcb.on_export = [this, &ui, &session](FigureExportFormat fmt) {
             triggerSaveExportDialog(ui, session, fmt);
         };
+        tcb.on_popout = [this, &opts]() {
+            if (opts.on_popout && m_targetFigId > 0) {
+                opts.on_popout(m_targetFigId);
+            }
+        };
 
         FigureToolbar::render(
             ui,
@@ -830,6 +1017,7 @@ void FigureView::render(
             can_back,
             can_fwd,
             opts.show_fig_switcher,
+            !opts.show_title_bar && opts.show_popout_button,
             tb_border,
             tcb
         );
@@ -912,10 +1100,6 @@ void FigureView::render(
                     self->m_layoutBoxes
                 );
 
-                const guikit::Color fig_bg = toGuiColor(self->m_figData.bg_color);
-                const keel::i32 bg_luma = (keel::as<keel::i32>(fig_bg.r) * 299 + keel::as<keel::i32>(fig_bg.g) * 587 + keel::as<keel::i32>(fig_bg.b) * 114) / 1000;
-                const guikit::Color super_fg = (bg_luma < 110) ? guikit::Color(230u, 236u, 245u, 255u) : guikit::Color(33u, 33u, 33u, 255u);
-
                 bool restored = false;
                 if (canvas.UsesCpuFramebuffer() &&
                     self->m_baseCache.valid &&
@@ -931,126 +1115,18 @@ void FigureView::render(
                 }
 
                 if (!restored) {
-                    canvas.DrawRect(bounds, fig_bg);
-
-                    if (!self->m_figData.super_title.empty() && self->m_superTitleRect.w > 4.0f) {
-                        canvas.DrawTextBoxStyled(
-                            self->m_figData.super_title.as_ref(),
-                            self->m_superTitleRect,
-                            keel::clamp(self->m_figData.super_title_font_size, 11.0f, 22.0f),
-                            super_fg,
-                            self->m_figData.super_title_bold ? guikit::FontStyle::Bold : guikit::FontStyle::Regular,
-                            0.5f,
-                            0.5f
-                        );
+                    for (keel::usize i = 0u; i < self->m_figData.axes.size(); ++i) {
+                        (void)self->findOrCreateAxesState(self->m_figData.axes[i]);
                     }
-
-                    for (keel::usize i = 0u; i < self->m_figData.axes.size() && i < self->m_layoutBoxes.size(); ++i) {
-                        const WireAxesData& ax = self->m_figData.axes[i];
-                        const ResolvedAxesBox& box = self->m_layoutBoxes[i];
-                        AxesInteractiveState* st = self->findOrCreateAxesState(ax);
-                        const bool is_active = (self->m_figData.axes.size() > 1u) && (ax.node_id == self->m_activeAxesId);
-
-                        if (ax.polar) {
-                            PolarRenderer::drawPolarAxes(canvas, ax, *st, box, is_active, fig_bg);
-                        } else if (!ax.is_3d) {
-                            Cartesian2DRenderer::drawBackdropAndGrids(canvas, ax, *st, box, fig_bg);
-                            MatrixContourRenderer::drawMatrixAndContourSeries(canvas, ax, *st, box);
-                            StatisticalRenderer::drawStatisticalSeries(canvas, ax, *st, box);
-                            Cartesian2DRenderer::drawSignalSeries(canvas, ax, *st, box, fig_bg);
-                            MatrixContourRenderer::drawScatterAndQuiverSeries(canvas, ax, *st, box);
-                            Cartesian2DRenderer::drawAxesBorderAndTitles(canvas, ax, *st, box, is_active, fig_bg);
-                        } else {
-                            Surface3DRenderer::drawAxes3D(canvas, ax, *st, box, is_active, fig_bg);
-                        }
-
-                        drawBasicColorbar(canvas, ax, box, fig_bg);
-                        drawBasicLegend(canvas, ax, box, fig_bg);
-                    }
-
-                    // Figure-level normalized annotations (`line`, `arrow`, `doublearrow`, `textarrow`, `ellipse`, `rectangle`, `textbox`)
-                    for (keel::usize a = 0u; a < self->m_figData.annotations.size(); ++a) {
-                        const WireAnnotationData& an = self->m_figData.annotations[a];
-                        const keel::f32 ax0 = bounds.x + keel::as<keel::f32>(an.x1) * bounds.w;
-                        const keel::f32 ay0 = bounds.y + bounds.h - keel::as<keel::f32>(an.y1) * bounds.h;
-                        const keel::f32 ax1 = bounds.x + keel::as<keel::f32>(an.x2) * bounds.w;
-                        const keel::f32 ay1 = bounds.y + bounds.h - keel::as<keel::f32>(an.y2) * bounds.h;
-                        const guikit::Color ac = toGuiColor(an.color);
-                        const guikit::Color fc = an.has_face_color ? toGuiColor(an.face_color, 235u) : guikit::Color(0u, 0u, 0u, 0u);
-
-                        auto drawArrowHead = [&](guikit::Vec2 from, guikit::Vec2 to) {
-                            const keel::f32 dx = to.x - from.x;
-                            const keel::f32 dy = to.y - from.y;
-                            const keel::f32 len = keel::sqrt(dx * dx + dy * dy);
-                            if (len < 1.0f) return;
-                            const keel::f32 ux = dx / len;
-                            const keel::f32 uy = dy / len;
-                            const keel::f32 hl = 8.5f;
-                            const guikit::Vec2 p1{to.x - ux * hl - uy * 4.2f, to.y - uy * hl + ux * 4.2f};
-                            const guikit::Vec2 p2{to.x - ux * hl + uy * 4.2f, to.y - uy * hl - ux * 4.2f};
-                            canvas.DrawTriangle(to, p1, p2, ac, ac, 0.5f);
-                        };
-
-                        if (an.shape_type == "line" || an.shape_type == "arrow" ||
-                            an.shape_type == "doublearrow" || an.shape_type == "textarrow") {
-                            canvas.DrawLine({ax0, ay0}, {ax1, ay1}, ac, 1.3f);
-                            if (an.shape_type == "arrow" || an.shape_type == "doublearrow" || an.shape_type == "textarrow") {
-                                drawArrowHead({ax0, ay0}, {ax1, ay1});
-                            }
-                            if (an.shape_type == "doublearrow") {
-                                drawArrowHead({ax1, ay1}, {ax0, ay0});
-                            }
-                            if (!an.text.empty()) {
-                                canvas.DrawTextBox(
-                                    an.text.as_ref(),
-                                    guikit::Rect(ax0 - 80.0f, ay0 - 18.0f, 160.0f, 18.0f),
-                                    keel::clamp(an.font_size, 9.0f, 20.0f),
-                                    ac,
-                                    0.5f,
-                                    0.5f
-                                );
-                            }
-                        } else if (an.shape_type == "ellipse") {
-                            const keel::f32 cx = 0.5f * (ax0 + ax1);
-                            const keel::f32 cy = 0.5f * (ay0 + ay1);
-                            const keel::f32 rx = keel::max(4.0f, 0.5f * keel::abs(ax1 - ax0));
-                            const keel::f32 ry = keel::max(4.0f, 0.5f * keel::abs(ay1 - ay0));
-                            guikit::VectorPath ep;
-                            ep.Reserve(50u, 48u);
-                            for (keel::usize k = 0u; k < 48u; ++k) {
-                                const keel::f32 ang = keel::as<keel::f32>(k) * (6.2831853f / 48.0f);
-                                const guikit::Vec2 pt{cx + rx * keel::cos(ang), cy + ry * keel::sin(ang)};
-                                if (k == 0u) ep.MoveTo(pt);
-                                else ep.LineTo(pt);
-                            }
-                            ep.Close();
-                            canvas.DrawPath(ep, guikit::PathPaint{
-                                .fillColor = fc,
-                                .strokeColor = ac,
-                                .strokeWidthPx = 1.1f,
-                                .renderFill = (fc.a > 0u),
-                                .renderStroke = true
-                            });
-                        } else {
-                            const guikit::Rect ar(
-                                keel::min(ax0, ax1),
-                                keel::min(ay0, ay1),
-                                keel::max(8.0f, keel::abs(ax1 - ax0)),
-                                keel::max(8.0f, keel::abs(ay1 - ay0))
-                            );
-                            canvas.DrawRoundRect(ar, 2.0f, fc, ac, 1.0f);
-                            if (!an.text.empty()) {
-                                canvas.DrawTextBox(
-                                    an.text.as_ref(),
-                                    guikit::Rect(ar.x + 6.0f, ar.y + 2.0f, keel::max(4.0f, ar.w - 12.0f), keel::max(4.0f, ar.h - 4.0f)),
-                                    keel::clamp(an.font_size, 9.0f, 20.0f),
-                                    ac,
-                                    0.0f,
-                                    0.5f
-                                );
-                            }
-                        }
-                    }
+                    drawBaseFigureScene(
+                        canvas,
+                        bounds,
+                        self->m_figData,
+                        self->m_axesStates.as_ref(),
+                        self->m_layoutBoxes.as_ref(),
+                        self->m_superTitleRect,
+                        self->m_activeAxesId
+                    );
 
                     if (canvas.UsesCpuFramebuffer()) {
                         if (canvas.CaptureRegion(bounds, self->m_baseCache.pixels, self->m_baseCache.width, self->m_baseCache.height)) {
@@ -1535,6 +1611,44 @@ void FigureView::render(
             }
         }
     }
+}
+
+void FigureView::renderPreview(
+    guikit::ICanvas& canvas,
+    guikit::Rect bounds,
+    const FigureViewResponse& fig_data
+) {
+    if (bounds.w < 4.0f || bounds.h < 4.0f) return;
+
+    keel::Array<AxesInteractiveState> states;
+    states.reserve(fig_data.axes.size());
+    for (keel::usize i = 0u; i < fig_data.axes.size(); ++i) {
+        AxesInteractiveState st;
+        st.axes_node_id = fig_data.axes[i].node_id;
+        st.syncFromWireIfIdle(fig_data.axes[i]);
+        states.push_back(keel::move(st));
+    }
+
+    guikit::Rect super_title_rect{};
+    keel::Array<ResolvedAxesBox> layout_boxes{};
+    AxesLayout::computeFigureLayout(
+        fig_data,
+        states.as_ref(),
+        bounds,
+        &canvas,
+        super_title_rect,
+        layout_boxes
+    );
+
+    drawBaseFigureScene(
+        canvas,
+        bounds,
+        fig_data,
+        states.as_ref(),
+        layout_boxes.as_ref(),
+        super_title_rect,
+        -1
+    );
 }
 
 } // namespace numkit::ide

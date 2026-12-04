@@ -5,7 +5,7 @@
 #include <guikit/display/tag.hpp>
 #include <guikit/display/text.hpp>
 #include <guikit/fields/select.hpp>
-#include <guikit/surfaces/header_bar.hpp>
+#include <guikit/surfaces/toolbar.hpp>
 
 namespace numkit::ide {
 
@@ -18,22 +18,17 @@ void FigureToolbar::render(
     bool can_back,
     bool can_forward,
     bool show_fig_switcher,
+    bool show_popout_button,
     guikit::Border border,
     const FigureToolbarCallbacks& cb
 ) {
-    const guikit::ThemePalette& pal = ui.GetTheme().palette;
     const auto figs = session.figures();
 
-    if (auto tb = guikit::HeaderBar(ui, {
-        .showWindowTitle = false,
-        .showWindowControls = false,
-        .bindToWindow = false,
-        .allowDrag = false,
-        .allowDoubleClickMaximize = false,
-        .height = 36.0f,
+    if (auto tb = guikit::Toolbar(ui, {
+        .style = guikit::ToolbarStyle::Header,
+        .overflow = guikit::ToolbarOverflow::Clip,
         .gap = 6.0f,
         .padding = guikit::Padding::Symmetric(10.0f, 0.0f),
-        .background = guikit::StateColor{pal.surface},
         .border = border,
         .size = guikit::UiSize::Sm
     })) {
@@ -248,6 +243,19 @@ void FigureToolbar::render(
             }
             if (exp_menu.Item("Export PostScript (.eps)...")) {
                 if (cb.on_export) cb.on_export(FigureExportFormat::Eps);
+            }
+        }
+
+        if (show_popout_button && active_fig_id > 0) {
+            if (guikit::Button(ui, {
+                .icon = guikit::Icon::ExternalLink(),
+                .square = true,
+                .tooltip = "Open Figure in separate window",
+                .disabled = !session.isConnected(),
+                .size = guikit::UiSize::Xs,
+                .style = guikit::ButtonStyle::Ghost
+            })) {
+                if (cb.on_popout) cb.on_popout();
             }
         }
 

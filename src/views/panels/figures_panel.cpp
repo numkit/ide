@@ -1,0 +1,613 @@
+#include <numkit/ide/views/panels/figures_panel.hpp>
+
+#include <guikit/actions/button.hpp>
+#include <guikit/display/canvas_widget.hpp>
+#include <guikit/display/tag.hpp>
+#include <guikit/display/text.hpp>
+#include <guikit/fields/select.hpp>
+#include <guikit/layout/column.hpp>
+#include <guikit/layout/row.hpp>
+#include <guikit/layout/scroll_area.hpp>
+#include <guikit/overlays/context_menu.hpp>
+#include <guikit/surfaces/box.hpp>
+#include <guikit/surfaces/card.hpp>
+#include <keel/math.h>
+#include <numkit/ide/views/widgets/figure/figure_view.hpp>
+
+namespace numkit::ide {
+
+namespace {
+
+[[nodiscard]] keel::f32 aspectRatioValue(FigurePreviewAspect aspect) noexcept {
+    switch (aspect) {
+        case FigurePreviewAspect::Standard4x3:
+            return 4.0f / 3.0f;
+        case FigurePreviewAspect::Wide16x10:
+            return 16.0f / 10.0f;
+        case FigurePreviewAspect::Square1x1:
+            return 1.0f;
+        case FigurePreviewAspect::Widescreen16x9:
+        default:
+            return 16.0f / 9.0f;
+    }
+}
+
+[[nodiscard]] keel::u64 mixPreviewHash(keel::u64 h, keel::u64 v) noexcept {
+    v ^= v >> 33u;
+    v *= 0xFF51AFD7ED558CCDULL;
+    v ^= v >> 33u;
+    return h ^ (v + 0x9E3779B97F4A7C15ULL + (h << 6u) + (h >> 2u));
+}
+
+} // namespace
+
+FiguresPanel::PreviewEntry* FiguresPanel::findOrCreateEntry(keel::i32 fig_node_id) {
+    for (keel::usize i = 0u; i < m_entries.size(); ++i) {
+        if (m_entries[i]->fig_node_id == fig_node_id) {
+            return m_entries[i].get();
+        }
+    }
+    auto entry = keel::make_unique<PreviewEntry>();
+    entry->fig_node_id = fig_node_id;
+    PreviewEntry* ptr = entry.get();
+    m_entries.push_back(keel::move(entry));
+    return ptr;
+}
+
+guikit::Rect FiguresPanel::cardRect(keel::i32 fig_node_id) const noexcept {
+    for (keel::usize i = 0u; i < m_entries.size(); ++i) {
+        if (m_entries[i]->fig_node_id == fig_node_id) {
+            return m_entries[i]->last_card_rect;
+        }
+    }
+    return {};
+}
+
+bool FiguresPanel::hasPreviewData(keel::i32 fig_node_id) const noexcept {
+    for (keel::usize i = 0u; i < m_entries.size(); ++i) {
+        if (m_entries[i]->fig_node_id == fig_node_id) {
+            return m_entries[i]->has_data;
+        }
+    }
+    return false;
+}
+
+void FiguresPanel::pruneClosedEntries(keel::ArrayRef<WireFigureSummary> figs) {
+    keel::usize idx = 0u;
+    while (idx < m_entries.size()) {
+        bool alive_fig = false;
+        for (keel::usize j = 0u; j < figs.size(); ++j) {
+            if (figs[j].node_id == m_entries[idx]->fig_node_id) {
+                alive_fig = true;
+                break;
+            }
+        }
+        if (!alive_fig) {
+            m_entries.swap_remove(idx);
+        } else {
+            ++idx;
+        }
+    }
+}
+
+void FiguresPanel::requestPreviewRefresh(
+    EngineSession& session,
+    PreviewEntry& entry,
+    keel::u64 fig_gen,
+    keel::u64 scene_gen
+) {
+    if (!session.isConnected() || entry.query_pending) {
+        return;
+    }
+
+    FigureViewRequest req;
+    req.fig_node_id = entry.fig_node_id;
+    req.viewport_w_px = 480u;
+    req.viewport_h_px = 300u;
+
+    entry.query_pending = true;
+    keel::Arc<bool> alive = m_alive;
+    FiguresPanel* self = this;
+    const keel::i32 target_id = entry.fig_node_id;
+
+    const keel::u32 rid = session.queryFigureView(
+        req,
+        [alive, self, target_id, fig_gen, scene_gen](
+            keel::u32,
+            bool ok,
+            FigureViewResponse resp,
+            keel::StringRef
+        ) {
+            if (!*alive) return;
+            for (keel::usize i = 0u; i < self->m_entries.size(); ++i) {
+                PreviewEntry& dst = *self->m_entries[i];
+                if (dst.fig_node_id == target_id) {
+                    dst.query_pending = false;
+                    dst.synced_fig_gen = fig_gen;
+                    dst.synced_scene_gen = scene_gen;
+                    if (ok && resp.ok) {
+                        dst.fig_data = keel::move(resp);
+                        dst.has_data = true;
+                        dst.pixel_cache.invalidate();
+                    }
+                    break;
+                }
+            }
+        }
+    );
+    if (rid == 0u) {
+        entry.query_pending = false;
+    }
+}
+
+void FiguresPanel::render(
+    guikit::Context& ui,
+    EngineSession& session,
+    const FiguresPanelCallbacks& cb
+) {
+    const guikit::ThemePalette& pal = ui.GetTheme().palette;
+    const keel::ArrayRef<WireFigureSummary> all_figs = session.figures();
+    const keel::u64 scene_gen = session.figureSceneGeneration();
+
+    pruneClosedEntries(all_figs);
+
+    if (m_selectedFigId > 0) {
+        bool sel_exists = false;
+        for (keel::usize i = 0u; i < all_figs.size(); ++i) {
+            if (all_figs[i].node_id == m_selectedFigId) {
+                sel_exists = true;
+                break;
+            }
+        }
+        if (!sel_exists) {
+            m_selectedFigId = -1;
+        }
+    }
+
+    if (auto root = guikit::Column(ui, {
+        .gap = 6.0f,
+        .padding = guikit::Padding::All(6.0f),
+        .width = guikit::SizeMode::Stretch,
+        .height = guikit::SizeMode::Stretch
+    })) {
+        // ── 1. Columns, Aspect Ratio & Figure Actions Bar ───────────────────
+        if (auto bar_row = guikit::Row(ui, {
+            .gap = 4.0f,
+            .align = guikit::Alignment::Center,
+            .width = guikit::SizeMode::Stretch
+        })) {
+            const keel::StringRef col_items[4] = {"Cols: 1", "Cols: 2", "Cols: 3", "Cols: 4"};
+            keel::usize col_idx = keel::as<keel::usize>(keel::clamp(m_columns, 1u, 4u) - 1u);
+            guikit::SelectOptions col_opts;
+            col_opts.tooltip = "Number of columns in Figures Preview";
+            col_opts.size = guikit::UiSize::Sm;
+            col_opts.width = 76.0f;
+            if (guikit::Select(ui, col_idx, keel::ArrayRef<keel::StringRef>(col_items, 4u), col_opts).changed) {
+                m_columns = keel::as<keel::u32>(col_idx + 1u);
+            }
+
+            const keel::StringRef aspect_items[4] = {"16:9", "4:3", "16:10", "1:1"};
+            keel::usize aspect_idx = keel::as<keel::usize>(keel::to_underlying(m_aspect));
+            guikit::SelectOptions aspect_opts;
+            aspect_opts.tooltip = "Aspect ratio for figure previews";
+            aspect_opts.size = guikit::UiSize::Sm;
+            aspect_opts.width = 66.0f;
+            if (guikit::Select(ui, aspect_idx, keel::ArrayRef<keel::StringRef>(aspect_items, 4u), aspect_opts).changed) {
+                m_aspect = keel::from_underlying<FigurePreviewAspect>(aspect_idx);
+            }
+
+            (void)guikit::Box(ui, {.width = guikit::SizeMode::Stretch});
+
+            if (guikit::Button(ui, {
+                .icon = guikit::Icon::Plus(),
+                .square = true,
+                .tooltip = "New figure",
+                .disabled = !session.isConnected(),
+                .size = guikit::UiSize::Sm,
+                .style = guikit::ButtonStyle::Ghost
+            })) {
+                (void)session.eval("figure;", true);
+                (void)session.requestFigureList();
+            }
+
+            if (guikit::Button(ui, {
+                .icon = guikit::Icon::Refresh(),
+                .square = true,
+                .tooltip = "Refresh figures",
+                .disabled = !session.isConnected(),
+                .size = guikit::UiSize::Sm,
+                .style = guikit::ButtonStyle::Ghost
+            })) {
+                (void)session.requestFigureList();
+                for (keel::usize i = 0u; i < m_entries.size(); ++i) {
+                    m_entries[i]->synced_scene_gen = 0u;
+                }
+            }
+
+            if (guikit::Button(ui, {
+                .icon = guikit::Icon::Trash(),
+                .square = true,
+                .tooltip = "Close all figures",
+                .disabled = !session.isConnected() || all_figs.empty(),
+                .size = guikit::UiSize::Sm,
+                .style = guikit::ButtonStyle::Ghost,
+                .variant = guikit::UiVariant::Danger
+            })) {
+                (void)session.eval("close all;", true);
+                (void)session.requestFigureList();
+            }
+        }
+
+        keel::i32 pending_open = -1;
+        keel::i32 pending_window = -1;
+        keel::i32 pending_clear = -1;
+        keel::i32 pending_close = -1;
+        bool any_card_right_clicked = false;
+
+        const keel::u32 cols = keel::clamp(m_columns, 1u, 4u);
+        const keel::f32 row_gap = 8.0f;
+        const keel::f32 avail_w = keel::max(120.0f, m_lastContentWidth - 8.0f);
+        const keel::f32 col_w = keel::max(
+            60.0f,
+            (avail_w - row_gap * keel::as<keel::f32>(cols - 1u)) / keel::as<keel::f32>(cols)
+        );
+        const keel::f32 canvas_w = keel::max(48.0f, col_w - 12.0f);
+        const keel::f32 canvas_h = keel::clamp(
+            keel::round(canvas_w / aspectRatioValue(m_aspect)),
+            56.0f,
+            480.0f
+        );
+
+        // ── 2. Scrollable Multi-Column Live Thumbnail Grid ──────────────────
+        if (auto scroll = guikit::ScrollArea(ui, {
+            .gap = row_gap,
+            .padding = guikit::Padding::All(2.0f),
+            .width = guikit::SizeMode::Stretch,
+            .height = guikit::SizeMode::Stretch,
+            .size = guikit::UiSize::Sm
+        })) {
+            if (all_figs.empty()) {
+                if (auto empty = guikit::Box(ui, {
+                    .direction = guikit::FlexDirection::Column,
+                    .gap = 6.0f,
+                    .padding = guikit::Padding::All(18.0f),
+                    .align = guikit::Alignment::Center,
+                    .justify = guikit::Justify::Center,
+                    .width = guikit::SizeMode::Stretch,
+                    .height = 140.0f
+                })) {
+                    guikit::Text(
+                        ui,
+                        "No figures. Run a script to create plots.",
+                        {.role = guikit::TextRole::BodySmall, .variant = guikit::UiVariant::Muted, .align = guikit::Align::Center}
+                    );
+                }
+            } else {
+                const guikit::Vec2 mouse_pos = ui.GetMousePos();
+
+                for (keel::usize row_start = 0u; row_start < all_figs.size(); row_start += cols) {
+                    ui.PushId(keel::as<keel::i32>(row_start));
+                    if (auto grid_row = guikit::Row(ui, {
+                        .gap = row_gap,
+                        .align = guikit::Alignment::Start,
+                        .width = guikit::SizeMode::Stretch
+                    })) {
+                        for (keel::u32 col = 0u; col < cols; ++col) {
+                            const keel::usize fi = row_start + col;
+                            if (fi >= all_figs.size()) {
+                                ui.PushId(keel::as<keel::i32>(col));
+                                (void)guikit::Box(ui, {
+                                    .width = guikit::SizeMode::Stretch,
+                                    .height = 1.0f
+                                });
+                                ui.PopId();
+                                continue;
+                            }
+
+                            const WireFigureSummary& f = all_figs[fi];
+                            ui.PushId(f.node_id);
+
+                            PreviewEntry* entry = findOrCreateEntry(f.node_id);
+                            if (!entry->has_data ||
+                                entry->synced_fig_gen != f.generation ||
+                                entry->synced_scene_gen != scene_gen) {
+                                requestPreviewRefresh(session, *entry, f.generation, scene_gen);
+                            }
+
+                            const bool is_gcf = (f.node_id == session.currentFigureId());
+                            const bool is_selected = (f.node_id == m_selectedFigId) || (m_selectedFigId <= 0 && is_gcf);
+                            const guikit::Border card_border = is_selected
+                                ? guikit::Border{.width = 1.5f, .color = pal.accent}
+                                : guikit::Border{.width = 1.0f, .color = pal.border};
+
+                            bool on_action_btn = false;
+
+                            if (auto card = guikit::Card(ui, {
+                                .gap = 4.0f,
+                                .padding = guikit::Padding::All(6.0f),
+                                .width = guikit::SizeMode::Stretch,
+                                .border = card_border,
+                                .surface = guikit::SurfaceRole::Flat
+                            })) {
+                                if (auto hdr = guikit::Row(ui, {
+                                    .gap = 4.0f,
+                                    .align = guikit::Alignment::Center,
+                                    .width = guikit::SizeMode::Stretch
+                                })) {
+                                    const keel::StringRef title_text = f.display_title.empty()
+                                        ? ui.Format("Figure {}", f.number)
+                                        : f.display_title.as_ref();
+                                    if (auto title_box = guikit::Box(ui, {
+                                        .width = guikit::SizeMode::Stretch,
+                                        .clipChildren = true
+                                    })) {
+                                        guikit::Text(ui, title_text, {
+                                            .role = guikit::TextRole::LabelMedium,
+                                            .variant = is_gcf ? guikit::UiVariant::Primary : guikit::UiVariant::Default
+                                        });
+                                    }
+
+                                    if (is_gcf && cols <= 2u) {
+                                        (void)guikit::Tag(ui, "gcf", {
+                                            .size = guikit::UiSize::Xs,
+                                            .variant = guikit::UiVariant::Primary
+                                        });
+                                    }
+
+                                    const guikit::Response cls_btn = guikit::Button(ui, {
+                                        .icon = guikit::Icon::Close(),
+                                        .square = true,
+                                        .tooltip = "Close figure",
+                                        .disabled = !session.isConnected(),
+                                        .size = guikit::UiSize::Xs,
+                                        .style = guikit::ButtonStyle::Ghost
+                                    });
+                                    on_action_btn = on_action_btn ||
+                                                    cls_btn.hovered ||
+                                                    cls_btn.clicked ||
+                                                    cls_btn.rect.Contains(mouse_pos);
+                                    if (cls_btn.clicked) {
+                                        pending_close = f.node_id;
+                                    }
+                                }
+
+                                // Thumbnail Canvas
+                                keel::u64 preview_hash = mixPreviewHash(0xCBF29CE484222325ULL, keel::as<keel::u64>(f.node_id));
+                                preview_hash = mixPreviewHash(preview_hash, entry->synced_fig_gen);
+                                preview_hash = mixPreviewHash(preview_hash, entry->synced_scene_gen);
+                                preview_hash = mixPreviewHash(preview_hash, entry->has_data ? 1ULL : 0ULL);
+                                preview_hash = mixPreviewHash(preview_hash, keel::as<keel::u64>(cols));
+                                preview_hash = mixPreviewHash(preview_hash, keel::as<keel::u64>(keel::to_underlying(m_aspect)));
+
+                                const guikit::Response cres = guikit::CanvasWidget(
+                                    ui,
+                                    {
+                                        .intrinsicSize = {canvas_w, canvas_h},
+                                        .focusable = false,
+                                        .clip = true,
+                                        .contentHash = preview_hash,
+                                        .alwaysDirty = false,
+                                        .size = guikit::UiSize::Sm,
+                                        .width = guikit::SizeMode::Stretch,
+                                        .height = canvas_h
+                                    },
+                                    [entry, preview_hash](
+                                        guikit::ICanvas& canvas,
+                                        guikit::Rect bounds,
+                                        const guikit::Response&,
+                                        const guikit::UiTheme& theme
+                                    ) {
+                                        if (!entry->has_data) {
+                                            canvas.DrawRoundRect(
+                                                bounds,
+                                                3.0f,
+                                                theme.palette.inputBackground,
+                                                theme.palette.borderSubtle,
+                                                1.0f
+                                            );
+                                            canvas.DrawTextBox(
+                                                "Loading...",
+                                                bounds,
+                                                11.0f,
+                                                theme.palette.textMuted,
+                                                0.5f,
+                                                0.5f
+                                            );
+                                            return;
+                                        }
+
+                                        bool restored = false;
+                                        if (canvas.UsesCpuFramebuffer() &&
+                                            entry->pixel_cache.valid &&
+                                            entry->pixel_cache.state_hash == preview_hash &&
+                                            entry->pixel_cache.rect.x == bounds.x &&
+                                            entry->pixel_cache.rect.y == bounds.y &&
+                                            entry->pixel_cache.rect.w == bounds.w &&
+                                            entry->pixel_cache.rect.h == bounds.h) {
+                                            const guikit::PixelRef px(
+                                                entry->pixel_cache.pixels.as_ref(),
+                                                entry->pixel_cache.width,
+                                                entry->pixel_cache.height
+                                            );
+                                            if (!px.Empty()) {
+                                                restored = canvas.RestoreRegion(bounds, px);
+                                            }
+                                        }
+
+                                        if (!restored) {
+                                            FigureView::renderPreview(canvas, bounds, entry->fig_data);
+                                            if (canvas.UsesCpuFramebuffer()) {
+                                                if (canvas.CaptureRegion(
+                                                    bounds,
+                                                    entry->pixel_cache.pixels,
+                                                    entry->pixel_cache.width,
+                                                    entry->pixel_cache.height
+                                                )) {
+                                                    entry->pixel_cache.rect = bounds;
+                                                    entry->pixel_cache.state_hash = preview_hash;
+                                                    entry->pixel_cache.valid = true;
+                                                }
+                                            }
+                                        }
+                                    }
+                                );
+
+                                const guikit::Rect card_rect = card.GetBounds();
+                                entry->last_card_rect = card_rect;
+                                const bool card_hovered = !on_action_btn &&
+                                                          !ui.GetOpenPopupId().IsValid() &&
+                                                          card_rect.w > 1.0f &&
+                                                          card_rect.Contains(mouse_pos);
+
+                                // Single click anywhere on the preview card (outside `[x]`) opens the Figure window
+                                if (!on_action_btn && (cres.clicked || (card_hovered && ui.IsMouseClicked()))) {
+                                    m_selectedFigId = f.node_id;
+                                    pending_open = f.node_id;
+                                }
+
+                                guikit::Response ctx_trigger{};
+                                ctx_trigger.rect = card_rect;
+                                ctx_trigger.rightClicked = cres.rightClicked || (card_hovered && ui.IsRightMouseClicked());
+                                if (ctx_trigger.rightClicked) {
+                                    m_selectedFigId = f.node_id;
+                                    any_card_right_clicked = true;
+                                }
+
+                                if (auto cmenu = guikit::ContextMenuOnRightClick(ui, ctx_trigger, {.size = guikit::UiSize::Sm})) {
+                                    if (cmenu.Item("Open Figure", {.icon = guikit::Icon::LineChart()})) {
+                                        pending_open = f.node_id;
+                                    }
+                                    if (cmenu.Item("Open in Separate Window", {
+                                        .icon = guikit::Icon::ExternalLink(),
+                                        .disabled = !session.isConnected() || !cb.on_open_window
+                                    })) {
+                                        pending_window = f.node_id;
+                                    }
+                                    cmenu.Separator();
+                                    if (cmenu.Item("Clear Figure (clf)", {.disabled = !session.isConnected()})) {
+                                        pending_clear = f.node_id;
+                                    }
+                                    if (cmenu.Item("Close Figure", {
+                                        .icon = guikit::Icon::Trash(),
+                                        .variant = guikit::UiVariant::Danger,
+                                        .disabled = !session.isConnected()
+                                    })) {
+                                        pending_close = f.node_id;
+                                    }
+                                }
+                            }
+
+                            ui.PopId();
+                        }
+                    }
+                    ui.PopId();
+                }
+            }
+
+            const guikit::Rect scroll_rect = scroll.GetBounds();
+            if (scroll_rect.w > 20.0f && keel::abs(scroll_rect.w - m_lastContentWidth) > 1.0f) {
+                m_lastContentWidth = scroll_rect.w;
+            }
+
+            // Panel-level right-click menu on empty space inside ScrollArea
+            guikit::Response bg_trigger{};
+            bg_trigger.rect = scroll_rect;
+            bg_trigger.rightClicked = !any_card_right_clicked &&
+                                      !ui.GetOpenPopupId().IsValid() &&
+                                      scroll_rect.w > 1.0f &&
+                                      scroll_rect.h > 1.0f &&
+                                      scroll_rect.Contains(ui.GetMousePos()) &&
+                                      ui.IsRightMouseClicked();
+            if (auto bg_menu = guikit::ContextMenuOnRightClick(ui, bg_trigger, {.size = guikit::UiSize::Sm})) {
+                if (auto cm_cols = bg_menu.SubMenu("Columns")) {
+                    keel::u32 cur_cols = m_columns;
+                    bool changed = false;
+                    changed = cm_cols.Radio("1 Column", cur_cols, 1u, {.keepOpen = true}).changed || changed;
+                    changed = cm_cols.Radio("2 Columns", cur_cols, 2u, {.keepOpen = true}).changed || changed;
+                    changed = cm_cols.Radio("3 Columns", cur_cols, 3u, {.keepOpen = true}).changed || changed;
+                    changed = cm_cols.Radio("4 Columns", cur_cols, 4u, {.keepOpen = true}).changed || changed;
+                    if (changed) {
+                        m_columns = cur_cols;
+                    }
+                }
+                if (auto cm_asp = bg_menu.SubMenu("Aspect Ratio")) {
+                    FigurePreviewAspect cur_asp = m_aspect;
+                    bool changed = false;
+                    changed = cm_asp.Radio("16:9", cur_asp, FigurePreviewAspect::Widescreen16x9, {.keepOpen = true}).changed || changed;
+                    changed = cm_asp.Radio("4:3", cur_asp, FigurePreviewAspect::Standard4x3, {.keepOpen = true}).changed || changed;
+                    changed = cm_asp.Radio("16:10", cur_asp, FigurePreviewAspect::Wide16x10, {.keepOpen = true}).changed || changed;
+                    changed = cm_asp.Radio("1:1", cur_asp, FigurePreviewAspect::Square1x1, {.keepOpen = true}).changed || changed;
+                    if (changed) {
+                        m_aspect = cur_asp;
+                    }
+                }
+                bg_menu.Separator();
+                if (bg_menu.Item("New Figure", {
+                    .icon = guikit::Icon::Plus(),
+                    .disabled = !session.isConnected()
+                })) {
+                    (void)session.eval("figure;", true);
+                    (void)session.requestFigureList();
+                }
+                if (bg_menu.Item("Refresh Figures", {
+                    .icon = guikit::Icon::Refresh(),
+                    .disabled = !session.isConnected()
+                })) {
+                    (void)session.requestFigureList();
+                    for (keel::usize i = 0u; i < m_entries.size(); ++i) {
+                        m_entries[i]->synced_scene_gen = 0u;
+                    }
+                }
+                bg_menu.Separator();
+                if (bg_menu.Item("Close All Figures", {
+                    .icon = guikit::Icon::Trash(),
+                    .variant = guikit::UiVariant::Danger,
+                    .disabled = !session.isConnected() || all_figs.empty()
+                })) {
+                    (void)session.eval("close all;", true);
+                    (void)session.requestFigureList();
+                }
+            }
+        }
+
+        if (pending_open > 0 && cb.on_open_figure) {
+            cb.on_open_figure(pending_open);
+        }
+        if (pending_window > 0 && cb.on_open_window) {
+            cb.on_open_window(pending_window);
+        }
+        if (pending_clear > 0) {
+            FigureInteractRequest ireq;
+            ireq.kind = FigureInteractKind::ClearFigure;
+            ireq.fig_node_id = pending_clear;
+            for (keel::usize i = 0u; i < m_entries.size(); ++i) {
+                if (m_entries[i]->fig_node_id == pending_clear) {
+                    m_entries[i]->synced_scene_gen = 0u;
+                    m_entries[i]->pixel_cache.invalidate();
+                    break;
+                }
+            }
+            EngineSession* sp = &session;
+            keel::Arc<bool> alive = m_alive;
+            (void)session.figureInteract(ireq, [alive, sp](keel::u32, FigureInteractResponse) {
+                if (*alive) {
+                    (void)sp->requestFigureList();
+                }
+            });
+        }
+        if (pending_close > 0) {
+            FigureInteractRequest ireq;
+            ireq.kind = FigureInteractKind::CloseFigure;
+            ireq.fig_node_id = pending_close;
+            EngineSession* sp = &session;
+            keel::Arc<bool> alive = m_alive;
+            (void)session.figureInteract(ireq, [alive, sp](keel::u32, FigureInteractResponse) {
+                if (*alive) {
+                    (void)sp->requestFigureList();
+                }
+            });
+        }
+    }
+}
+
+} // namespace numkit::ide

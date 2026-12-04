@@ -28,7 +28,10 @@ public:
     [[nodiscard]] CommandConsoleView& console() noexcept { return m_console; }
     [[nodiscard]] const CommandConsoleView& console() const noexcept { return m_console; }
     [[nodiscard]] guikit::Id consoleId() const noexcept { return m_console.widgetId(); }
+    [[nodiscard]] keel::f32 consoleScrollX() const noexcept { return m_console.scrollX(); }
     [[nodiscard]] keel::f32 consoleScrollY() const noexcept { return m_console.scrollY(); }
+    [[nodiscard]] keel::f32 consoleZoom() const noexcept { return m_console.zoom(); }
+    void setConsoleZoom(keel::f32 zoom_factor) noexcept { m_console.setZoom(zoom_factor); }
 
 private:
     void requestCompletion(EngineSession& session, keel::StringRef input, keel::usize cursor);

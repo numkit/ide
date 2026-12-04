@@ -13,6 +13,7 @@
 #include <guikit/surfaces/box.hpp>
 #include <guikit/surfaces/card.hpp>
 #include <guikit/surfaces/header_bar.hpp>
+#include <guikit/surfaces/toolbar.hpp>
 #include <keel/format.h>
 #include <numkit/ide/value_formatter.hpp>
 
@@ -173,25 +174,17 @@ void VariableInspectorView::render(
         // ── 1. Top Window Title Bar (identical in embedded modal & standalone CSD window) ─
         if (opts.show_title_bar) {
             if (auto hb = guikit::HeaderBar(ui, {
-                .title = target_title.empty() ? keel::StringRef("Inspector") : target_title.as_ref(),
-                .icon = target_title.empty() ? guikit::Icon::Flash() : guikit::Icon{},
+                .title = "Inspector",
+                .icon = guikit::Icon::Flash(),
                 .showWindowTitle = false,
-                .centerTitle = true,
+                .centerTitle = target_title.empty(),
                 .showWindowControls = opts.bind_to_window,
                 .bindToWindow = opts.bind_to_window,
                 .allowDrag = opts.bind_to_window,
                 .allowDoubleClickMaximize = opts.bind_to_window,
-                .size = guikit::UiSize::Sm
+                .size = guikit::UiSize::Sm,
+                .centerText = target_title.as_ref()
             })) {
-                if (!target_title.empty()) {
-                    guikit::Heading(ui, {
-                        .label = "Inspector",
-                        .icon = guikit::Icon::Flash(),
-                        .level = guikit::HeadingLevel::H6,
-                        .width = guikit::SizeMode::Fit
-                    });
-                }
-
                 hb.Spacer();
 
                 if (!opts.bind_to_window) {
@@ -264,16 +257,11 @@ void VariableInspectorView::render(
             ? guikit::Border{.width = 1.0f, .radius = 0.0f}
             : guikit::Border{.width = 1.0f};
 
-        if (auto tb = guikit::HeaderBar(ui, {
-            .showWindowTitle = false,
-            .showWindowControls = false,
-            .bindToWindow = false,
-            .allowDrag = false,
-            .allowDoubleClickMaximize = false,
-            .height = 36.0f,
+        if (auto tb = guikit::Toolbar(ui, {
+            .style = guikit::ToolbarStyle::Header,
+            .overflow = guikit::ToolbarOverflow::Clip,
             .gap = 8.0f,
             .padding = guikit::Padding::Symmetric(10.0f, 0.0f),
-            .background = guikit::StateColor{pal.surface},
             .border = tb_border,
             .size = guikit::UiSize::Sm
         })) {
@@ -331,6 +319,21 @@ void VariableInspectorView::render(
             }
 
             tb.Spacer();
+
+            if (!opts.show_title_bar && opts.show_popout_button && m_doc != nullptr) {
+                if (guikit::Button(ui, {
+                    .icon = guikit::Icon::ExternalLink(),
+                    .square = true,
+                    .tooltip = "Open in separate window",
+                    .disabled = !session.isConnected(),
+                    .size = guikit::UiSize::Sm,
+                    .style = guikit::ButtonStyle::Ghost
+                })) {
+                    if (opts.on_popout) {
+                        opts.on_popout();
+                    }
+                }
+            }
 
             if (!session.isConnected()) {
                 guikit::Tag(ui, "Engine disconnected", {

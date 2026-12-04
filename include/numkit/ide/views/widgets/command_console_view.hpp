@@ -18,9 +18,14 @@ struct CommandConsoleCallbacks {
     keel::Function<void()> on_input_edited{};
 };
 
-/// Unified MATLAB-style Command Window surface combining read-only transcript output and live `>>` / `K>>` editing.
+/// Unified MATLAB-style Command Window surface combining read-only transcript output, live `>>` / `K>>` editing,
+/// 2D scrolling, and interactive editor-grade zooming (`50%..300%`).
 class CommandConsoleView {
 public:
+    static constexpr keel::f32 kMinZoom = 0.5f;
+    static constexpr keel::f32 kMaxZoom = 3.0f;
+    static constexpr keel::f32 kZoomStep = 0.10f;
+
     void render(
         guikit::Context& ui,
         keel::StringRef transcript,
@@ -43,10 +48,16 @@ public:
     /// Requests keyboard focus back onto the console surface.
     void requestFocusNextFrame() noexcept { m_pendingFocus = true; }
 
+    /// Updates the console zoom factor (`[0.5, 3.0]`), anchoring scroll proportionally or keeping bottom-pinned state.
+    void setZoom(keel::f32 zoom_factor) noexcept;
+    [[nodiscard]] keel::f32 zoom() const noexcept { return m_zoom; }
+
     [[nodiscard]] keel::StringRef input() const noexcept { return m_input.as_ref(); }
     [[nodiscard]] keel::usize cursor() const noexcept { return m_cursor; }
     [[nodiscard]] guikit::Id widgetId() const noexcept { return m_widgetId; }
+    [[nodiscard]] keel::f32 scrollX() const noexcept { return m_scrollX; }
     [[nodiscard]] keel::f32 scrollY() const noexcept { return m_scrollY; }
+    [[nodiscard]] guikit::Rect zoomBadgeRect() const noexcept { return m_lastZoomBadgeRect; }
 
 private:
     struct LineSlice {
@@ -60,6 +71,9 @@ private:
     };
 
     void rebuildHistoryLines(keel::StringRef transcript);
+    [[nodiscard]] keel::f32 computeMaxHistoryWidth(guikit::ICanvas* canvas, keel::f32 font_size);
+    void applyZoom(keel::f32 target_zoom, keel::f32 current_max_scroll_y) noexcept;
+
     [[nodiscard]] keel::usize totalLineCount(bool show_prompt) const noexcept;
     [[nodiscard]] keel::StringRef promptPrefix(bool debug_paused) const noexcept;
     [[nodiscard]] keel::String lineTextCopy(keel::usize line_idx, bool show_prompt, bool debug_paused) const;
@@ -84,7 +98,11 @@ private:
 
     keel::String m_cachedTranscript{};
     keel::Array<LineSlice> m_historyLines{};
+    keel::usize m_widestHistoryIndices[8]{};
+    keel::usize m_widestHistoryCount = 0u;
     keel::u64 m_lastTranscriptRev = 0u;
+    keel::u64 m_cachedHistWidthKey = 0u;
+    keel::f32 m_cachedMaxHistWidth = 0.0f;
 
     keel::String m_input{};
     keel::usize m_cursor = 0u;
@@ -100,11 +118,20 @@ private:
     keel::f64 m_lastClickSec = -10.0;
     guikit::Vec2 m_lastClickPos{-1000.0f, -1000.0f};
 
+    keel::f32 m_zoom = 1.0f;
+    guikit::Rect m_lastZoomBadgeRect{};
+    bool m_zoomBadgeHovered = false;
+    bool m_zoomBadgePressed = false;
+
     guikit::Id m_widgetId{guikit::Id::Null()};
     guikit::Rect m_lastBounds{};
+    keel::f32 m_scrollX = 0.0f;
     keel::f32 m_scrollY = 0.0f;
+    keel::f32 m_lastMaxScrollY = 0.0f;
+    guikit::ScrollbarState m_hscroll{};
     guikit::ScrollbarState m_vscroll{};
     bool m_pendingScrollToBottom = false;
+    bool m_pendingEnsureCaretX = false;
     bool m_pendingFocus = false;
     bool m_wasShowingPrompt = false;
     keel::u64 m_editRevision = 0u;

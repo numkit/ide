@@ -1,6 +1,5 @@
 #include <numkit/ide/views/chrome/title_bar.hpp>
 
-#include <guikit/display/heading.hpp>
 #include <guikit/surfaces/header_bar.hpp>
 
 namespace numkit::ide {
@@ -30,20 +29,13 @@ void TitleBar::render(
         : keel::StringRef{};
 
     if (auto hb = guikit::HeaderBar(ui, {
-        .title = center_file.empty() ? window_title : center_file,
-        .icon = center_file.empty() ? guikit::Icon::Flash() : guikit::Icon{},
-        .centerTitle = true,
-        .size = guikit::UiSize::Sm
+        .title = window_title,
+        .icon = guikit::Icon::Flash(),
+        .centerTitle = center_file.empty(),
+        .size = guikit::UiSize::Sm,
+        .centerText = center_file
     })) {
-        if (!center_file.empty()) {
-            guikit::Heading(ui, {
-                .label = window_title,
-                .icon = guikit::Icon::Flash(),
-                .level = guikit::HeadingLevel::H6,
-                .width = guikit::SizeMode::Fit
-            });
-        }
-        hb.Spacer();
+        (void)hb;
     }
 }
 

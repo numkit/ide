@@ -2,6 +2,7 @@
 
 #include <guikit/context.hpp>
 #include <guikit/core/main_window.hpp>
+#include <guikit/style/tokens.hpp>
 #include <keel/core.h>
 #include <keel/function.h>
 #include <keel/string.h>
@@ -11,14 +12,22 @@
 
 namespace numkit::ide {
 
+/// Display host window type for Variable Inspector and Figure windows inside `IdeApp`.
+enum class IdeSurfaceMode : keel::u8 {
+    ModalDialog = 0u,
+    SeparateWindow = 1u,
+};
+
 /// Visibility and appearance toggles bound to the `View` menu inside `IdeToolbar`.
 struct IdeViewToggles {
     bool* show_files = nullptr;
     bool* show_workspace = nullptr;
+    bool* show_figures = nullptr;
     bool* show_command = nullptr;
-    bool* dark_theme = nullptr;
-    bool* inspect_in_separate_window = nullptr;
-    bool* figures_in_separate_window = nullptr;
+    bool* auto_open_figures = nullptr;
+    IdeSurfaceMode* inspect_mode = nullptr;
+    IdeSurfaceMode* figure_mode = nullptr;
+    guikit::ThemePreset theme_preset = guikit::ThemePreset::Dark;
 };
 
 /// Engine and debugger behavior toggles bound to the `Engine` menu inside `IdeToolbar`.
@@ -43,6 +52,10 @@ struct IdeToolbarCallbacks {
     keel::Function<void(keel::StringRef current_dir)> on_open_virtual_folder_picker{};
     keel::Function<void(keel::StringRef new_dir)> on_cwd_changed{};
     keel::Function<void()> on_open_figures{};
+    keel::Function<void(bool enabled)> on_select_auto_open_figures{};
+    keel::Function<void(IdeSurfaceMode mode)> on_select_inspect_mode{};
+    keel::Function<void(IdeSurfaceMode mode)> on_select_figure_mode{};
+    keel::Function<void(guikit::ThemePreset preset)> on_select_theme{};
 };
 
 /// Unified top IDE toolbar composing compact `File / Engine / View` menus, `RunControlsBar`, and `WorkingDirBar`.

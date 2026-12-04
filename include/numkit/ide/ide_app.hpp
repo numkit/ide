@@ -15,6 +15,7 @@
 #include <numkit/ide/views/panels/command_panel.hpp>
 #include <numkit/ide/views/panels/current_folder_panel.hpp>
 #include <numkit/ide/views/panels/figure_panel.hpp>
+#include <numkit/ide/views/panels/figures_panel.hpp>
 #include <numkit/ide/views/panels/inspector_panel.hpp>
 #include <numkit/ide/views/panels/script_editor_panel.hpp>
 #include <numkit/ide/views/panels/workspace_panel.hpp>
@@ -54,6 +55,7 @@ public:
     [[nodiscard]] const IdeToolbar& toolbar() const noexcept { return m_toolbar; }
     [[nodiscard]] CurrentFolderPanel& folderPanel() noexcept { return m_folder; }
     [[nodiscard]] WorkspacePanel& workspacePanel() noexcept { return m_workspace; }
+    [[nodiscard]] FiguresPanel& figuresPanel() noexcept { return m_figuresPanel; }
     [[nodiscard]] ScriptEditorPanel& editorPanel() noexcept { return m_editor; }
     [[nodiscard]] InspectorPanel& inspectorPanel() noexcept { return m_inspector; }
     [[nodiscard]] FigurePanel& figurePanel() noexcept { return m_figure; }
@@ -64,20 +66,40 @@ public:
     [[nodiscard]] bool autoOpenPausedFile() const noexcept { return m_autoOpenPausedFile; }
     void setAutoOpenPausedFile(bool enabled) noexcept { m_autoOpenPausedFile = enabled; }
 
-    [[nodiscard]] bool inspectInSeparateWindow() const noexcept { return m_inspectInSeparateWindow; }
-    void setInspectInSeparateWindow(bool enabled) noexcept { m_inspectInSeparateWindow = enabled; }
+    [[nodiscard]] bool autoOpenFigures() const noexcept { return m_autoOpenFigures; }
+    void setAutoOpenFigures(bool enabled) noexcept { m_autoOpenFigures = enabled; }
 
-    [[nodiscard]] bool figuresInSeparateWindow() const noexcept { return m_figuresInSeparateWindow; }
-    void setFiguresInSeparateWindow(bool enabled) noexcept { m_figuresInSeparateWindow = enabled; }
+    [[nodiscard]] IdeSurfaceMode inspectMode() const noexcept { return m_inspectMode; }
+    void setInspectMode(IdeSurfaceMode mode) noexcept { m_inspectMode = mode; }
 
-    /// Opens `var_name` using the user's preferred inspector mode (modal vs separate `numkit_inspector` process).
+    [[nodiscard]] IdeSurfaceMode figureMode() const noexcept { return m_figureMode; }
+    void setFigureMode(IdeSurfaceMode mode) noexcept { m_figureMode = mode; }
+
+    [[nodiscard]] bool inspectInSeparateWindow() const noexcept {
+        return m_inspectMode == IdeSurfaceMode::SeparateWindow;
+    }
+    void setInspectInSeparateWindow(bool enabled) noexcept {
+        setInspectMode(enabled ? IdeSurfaceMode::SeparateWindow : IdeSurfaceMode::ModalDialog);
+    }
+
+    [[nodiscard]] bool figuresInSeparateWindow() const noexcept {
+        return m_figureMode == IdeSurfaceMode::SeparateWindow;
+    }
+    void setFiguresInSeparateWindow(bool enabled) noexcept {
+        setFigureMode(enabled ? IdeSurfaceMode::SeparateWindow : IdeSurfaceMode::ModalDialog);
+    }
+
+    [[nodiscard]] guikit::ThemePreset themePreset() const noexcept { return m_themePreset; }
+    void setThemePreset(guikit::ThemePreset preset) noexcept;
+
+    /// Opens `var_name` using the user's active `Inspect Mode` (`ModalDialog` or `SeparateWindow`).
     void inspectVariable(keel::StringRef var_name, keel::ArrayRef<InspectStep> path = {});
 
     /// Launches a standalone `numkit_inspector` window attached directly to the live `numkit` IPC hub.
     /// Falls back to the in-IDE modal if the standalone binary cannot be located.
     bool openInspectorWindow(keel::StringRef var_name, keel::ArrayRef<InspectStep> path = {});
 
-    /// Opens `fig_id` (`-1` = active `gcf`) using the user's preferred figure mode (modal vs `numkit_figure` process).
+    /// Opens `fig_id` (`-1` = active `gcf`) using the user's active `Figure Mode` window type (`ModalDialog` or `SeparateWindow`).
     void openFigure(keel::i32 fig_id = -1);
 
     /// Launches a standalone `numkit_figure` window attached directly to the live `numkit` IPC hub.
@@ -85,6 +107,8 @@ public:
     bool openFigureWindow(keel::i32 fig_id = -1);
 
 private:
+    void dockDocumentTabId(keel::StringRef id, bool activate);
+    void applyPendingTheme(guikit::Context& ui, guikit::MainWindow* window);
     void spawnInspectorWithEndpoint(
         keel::StringRef inspector_exe,
         keel::StringRef endpoint,
@@ -112,10 +136,14 @@ private:
     keel::Array<keel::String> m_trackedDocIds{};
     bool m_showFiles = true;
     bool m_showWorkspace = true;
+    bool m_showFigures = true;
     bool m_showCommand = true;
-    bool m_darkTheme = true;
-    bool m_inspectInSeparateWindow = false;
-    bool m_figuresInSeparateWindow = false;
+    bool m_autoOpenFigures = false;
+    IdeSurfaceMode m_inspectMode = IdeSurfaceMode::ModalDialog;
+    IdeSurfaceMode m_figureMode = IdeSurfaceMode::ModalDialog;
+    guikit::ThemePreset m_themePreset = guikit::ThemePreset::Dark;
+    bool m_themeInitialized = false;
+    bool m_pendingThemeApply = false;
     bool m_autoOpenPausedFile = true;
     keel::u64 m_lastAutoOpenedDebugRev = 0u;
     keel::u64 m_lastFigureListRev = 0u;
@@ -128,6 +156,7 @@ private:
 
     CurrentFolderPanel m_folder{};
     WorkspacePanel m_workspace{};
+    FiguresPanel m_figuresPanel{};
     ScriptEditorPanel m_editor{};
     InspectorPanel m_inspector{};
     FigurePanel m_figure{};

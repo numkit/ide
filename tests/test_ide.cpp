@@ -798,6 +798,58 @@ int main() {
                    app.commandPanel().consoleScrollY() > 0.0f;
         }));
 
+        // Command Window Zoom (`Ctrl + Wheel`, `Ctrl + =/-`, 2D horizontal auto-scroll, floating `%` reset badge)
+        CHECK(keel::abs(app.commandPanel().consoleZoom() - 1.0f) < 1e-4f);
+        CHECK(app.commandPanel().console().zoomBadgeRect().w <= 0.0f);
+        {
+            const keel::f32 scroll_before_zoom = app.commandPanel().consoleScrollY();
+            drv.GetContext().OnMouseMove(console_rect.Center());
+            drv.StepFrame();
+            drv.GetContext().SetKeyModifiers({.ctrl = true});
+            drv.GetContext().OnMouseWheel(0.0f, 1.0f);
+            drv.StepFrame();
+            drv.GetContext().OnMouseWheel(0.0f, 1.0f);
+            drv.StepFrame();
+            drv.GetContext().SetKeyModifiers({});
+            drv.Settle(2u);
+            CHECK(keel::abs(app.commandPanel().consoleZoom() - 1.20f) < 1e-3f);
+            CHECK(app.commandPanel().consoleScrollY() > scroll_before_zoom);
+            CHECK(drv.Exists("120%"));
+            CHECK(app.commandPanel().console().zoomBadgeRect().w > 10.0f);
+
+            // Keyboard `Ctrl + =` zooms to 130%, `Ctrl + -` zooms back to 120%
+            drv.GetContext().OnKeyDown(guikit::Key::Equal, {.ctrl = true});
+            drv.GetContext().OnKeyUp(guikit::Key::Equal, {});
+            drv.Settle(2u);
+            CHECK(keel::abs(app.commandPanel().consoleZoom() - 1.30f) < 1e-3f);
+            CHECK(drv.Exists("130%"));
+
+            drv.GetContext().OnKeyDown(guikit::Key::Minus, {.ctrl = true});
+            drv.GetContext().OnKeyUp(guikit::Key::Minus, {});
+            drv.Settle(2u);
+            CHECK(keel::abs(app.commandPanel().consoleZoom() - 1.20f) < 1e-3f);
+
+            // At 250% zoom, typing a long prompt expression auto-scrolls horizontally (`scrollX > 0`)
+            app.commandPanel().setConsoleZoom(2.50f);
+            drv.Settle(2u);
+            CHECK(drv.Exists("250%"));
+            drv.TypeText("long_zoomed_expression = 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 10 + 11 + 12 + 13 + 14;");
+            drv.Settle(2u);
+            CHECK(app.commandPanel().consoleScrollX() > 0.0f);
+            drv.PressKey(guikit::Key::Escape);
+            drv.Settle(2u);
+            CHECK(keel::abs(app.commandPanel().consoleScrollX()) < 1e-3f);
+
+            // Clicking the floating `250%` badge resets Command Window zoom cleanly back to 100%
+            const guikit::Rect badge_r = app.commandPanel().console().zoomBadgeRect();
+            CHECK(badge_r.w > 10.0f);
+            drv.Click(badge_r.Center());
+            drv.Settle(2u);
+            CHECK(keel::abs(app.commandPanel().consoleZoom() - 1.0f) < 1e-4f);
+            CHECK(app.commandPanel().console().zoomBadgeRect().w <= 0.0f);
+            CHECK(!drv.Exists("250%"));
+        }
+
         app.session().stop();
         (void)keel::fs_remove_all(tmp_dir.as_ref());
     } else {
@@ -905,14 +957,102 @@ int main() {
         drv.Settle(2u);
 
         CHECK(drv.Click("View"));
-        CHECK(drv.Exists("Inspect in Separate Window"));
-        CHECK(!app.inspectInSeparateWindow());
-        CHECK(drv.Click("Inspect in Separate Window"));
-        CHECK(app.inspectInSeparateWindow());
-        CHECK(drv.Click("Inspect in Separate Window"));
-        CHECK(!app.inspectInSeparateWindow());
-        drv.PressKey(guikit::Key::Escape);
+        CHECK(!drv.Exists("Inspect in Separate Window"));
+        CHECK(!drv.Exists("Figures in Separate Window"));
+        CHECK(!drv.Exists("Dark Theme"));
+        CHECK(drv.Exists("Figures Preview"));
+        CHECK(drv.Exists("Inspect Mode"));
+        CHECK(drv.Exists("Figure Mode"));
+        CHECK(drv.Exists("Theme"));
+
+        // Inspect Mode nested submenu (Modal Dialog / Separate Window)
+        CHECK(drv.MoveTo("Inspect Mode"));
+        drv.GetContext().AdvanceTime(0.30);
         drv.Settle(2u);
+        CHECK(drv.Exists("Modal Dialog"));
+        CHECK(drv.Exists("Separate Window"));
+        CHECK(!drv.Exists("Docked Tab"));
+        CHECK(app.inspectMode() == IdeSurfaceMode::ModalDialog);
+        CHECK(drv.Click("Separate Window"));
+        CHECK(app.inspectMode() == IdeSurfaceMode::SeparateWindow);
+        CHECK(app.inspectInSeparateWindow());
+        CHECK(drv.Click("Modal Dialog"));
+        CHECK(app.inspectMode() == IdeSurfaceMode::ModalDialog);
+        CHECK(!app.inspectInSeparateWindow());
+
+        // Figure Mode nested submenu (Don't Open Window / Open Window + Modal Dialog / Separate Window)
+        CHECK(drv.MoveTo("Figure Mode"));
+        drv.GetContext().AdvanceTime(0.30);
+        drv.Settle(2u);
+        CHECK(drv.Exists("Don't Open Window"));
+        CHECK(drv.Exists("Open Window"));
+        CHECK(drv.Exists("Modal Dialog"));
+        CHECK(drv.Exists("Separate Window"));
+        CHECK(!drv.Exists("Docked Tab"));
+        CHECK(!app.autoOpenFigures());
+        CHECK(app.figureMode() == IdeSurfaceMode::ModalDialog);
+        CHECK(drv.Click("Open Window"));
+        CHECK(app.autoOpenFigures());
+        CHECK(drv.Click("Don't Open Window"));
+        CHECK(!app.autoOpenFigures());
+        CHECK(drv.Click("Separate Window"));
+        CHECK(app.figureMode() == IdeSurfaceMode::SeparateWindow);
+        CHECK(drv.Click("Modal Dialog"));
+        CHECK(app.figureMode() == IdeSurfaceMode::ModalDialog);
+
+        // Theme nested submenu (all 13 GuiKit presets)
+        CHECK(drv.MoveTo("Theme"));
+        drv.GetContext().AdvanceTime(0.30);
+        drv.Settle(2u);
+        CHECK(drv.Exists("Nord"));
+        CHECK(drv.Exists("Dracula"));
+        CHECK(drv.Exists("Catppuccin Mocha"));
+        CHECK(drv.Exists("Classic 98"));
+        CHECK(drv.Exists("Pulse"));
+        CHECK(drv.Click("Dracula"));
+        drv.Settle(2u);
+        CHECK(app.themePreset() == guikit::ThemePreset::Dracula);
+        CHECK(drv.GetContext().GetTheme().preset == guikit::ThemePreset::Dracula);
+
+        // Classic 98 theme: navy TitleBar uses white ink ("NumKit IDE"), silver IdeToolbar uses dark ink ("File", "Engine")
+        CHECK(drv.Click("Classic 98"));
+        drv.Settle(2u);
+        CHECK(app.themePreset() == guikit::ThemePreset::Classic98);
+        CHECK(drv.GetContext().GetTheme().preset == guikit::ThemePreset::Classic98);
+        {
+            guikit::Color brand_col{128, 128, 128, 0};
+            guikit::Color file_col{128, 128, 128, 0};
+            guikit::Color engine_col{128, 128, 128, 0};
+            for (const guikit::FoundText& ft : drv.RenderedTexts()) {
+                if (ft.Text() == "NumKit IDE") brand_col = ft.color;
+                else if (ft.Text() == "File") file_col = ft.color;
+                else if (ft.Text() == "Engine") engine_col = ft.color;
+            }
+            CHECK(brand_col.a > 0u && brand_col.r >= 240u && brand_col.g >= 240u && brand_col.b >= 240u);
+            CHECK(file_col.a > 0u && file_col.r <= 32u && file_col.g <= 32u && file_col.b <= 32u);
+            CHECK(engine_col.a > 0u && engine_col.r <= 32u && engine_col.g <= 32u && engine_col.b <= 32u);
+        }
+
+        if (!drv.Exists("Dark")) {
+            if (!drv.Exists("Theme")) {
+                CHECK(drv.Click("View"));
+            }
+            CHECK(drv.MoveTo("Theme"));
+            drv.GetContext().AdvanceTime(0.30);
+            drv.Settle(2u);
+        }
+        CHECK(drv.Click("Dark"));
+        drv.Settle(2u);
+        CHECK(app.themePreset() == guikit::ThemePreset::Dark);
+        CHECK(drv.GetContext().GetTheme().preset == guikit::ThemePreset::Dark);
+        if (drv.GetContext().GetOpenPopupId().IsValid()) {
+            drv.GetContext().OnKeyDown(guikit::Key::Escape);
+            drv.Settle(2u);
+        }
+        if (drv.GetContext().GetOpenPopupId().IsValid()) {
+            drv.GetContext().OnKeyDown(guikit::Key::Escape);
+            drv.Settle(2u);
+        }
 
         // Active document filename is centered horizontally inside the HeaderBar (1360 / 2 = 680 dp; DrawTextBox starts at cx = 680 - textW/2)
         const ScriptDocument* active_doc = app.editorPanel().activeDocument();
@@ -1023,7 +1163,11 @@ int main() {
         CHECK(app.session().isConnected());
         drv.Settle(2u);
 
-        // 9a. Evaluating a 1,000,000-point signal with a 1-sample needle spike auto-opens FigurePanel
+        // 9a. Default Figure Mode ("Don't Open Window" + "Modal Dialog"):
+        // Evaluating a 1,000,000-point signal populates Figures Preview without popping up a modal;
+        // single-clicking the preview card opens the interactive FigurePanel modal!
+        CHECK(!app.autoOpenFigures());
+        CHECK(app.figureMode() == IdeSurfaceMode::ModalDialog);
         (void)app.session().eval(
             "close all;\n"
             "N_big = 1000000;\n"
@@ -1035,8 +1179,21 @@ int main() {
             "grid on; title('Big Signal Title'); xlabel('Time (s)'); ylabel('Amp'); legend('show');\n"
         );
         CHECK(pumpUntil(drv, app, [&]() {
-            return !app.session().isBusy() &&
-                   app.figurePanel().isOpen() &&
+            if (app.session().isBusy() || app.session().figures().size() != 1u) {
+                return false;
+            }
+            const keel::i32 fid = app.session().figures()[0u].node_id;
+            return app.figuresPanel().hasPreviewData(fid) &&
+                   app.figuresPanel().cardRect(fid).w > 40.0f &&
+                   drv.ContainsText("Figure 1:");
+        }, 8000ULL));
+        CHECK(!app.figurePanel().isOpen());
+
+        // Single click on the preview card inside `Figures Preview` opens the modal FigurePanel
+        const keel::i32 first_fid = app.session().figures()[0u].node_id;
+        drv.Click(app.figuresPanel().cardRect(first_fid).Center());
+        CHECK(pumpUntil(drv, app, [&]() {
+            return app.figurePanel().isOpen() &&
                    app.figurePanel().view().hasFigure() &&
                    !app.figurePanel().view().figureData().axes.empty() &&
                    !app.figurePanel().view().layoutBoxes().empty();
@@ -1218,16 +1375,66 @@ int main() {
             }));
         }
 
-        // Close FigurePanel modal and reopen via toolbar "Figure" button
+        // Verify Figures Preview cached live thumbnail preview, multi-column layout, aspect ratio, and auto-open toggle
+        CHECK(pumpUntil(drv, app, [&]() {
+            return app.figuresPanel().cachedPreviewCount() >= 1u;
+        }));
+
+        // Close FigurePanel modal and verify multi-column grid in Figures Preview
         app.figurePanel().close();
         drv.Settle(2u);
         CHECK(!app.figurePanel().isOpen());
-        CHECK(drv.Exists("Figure"));
-        CHECK(drv.Click("Figure"));
+        CHECK(drv.Exists("Cols: 1"));
+        CHECK(drv.Exists("16:9"));
+
+        app.figuresPanel().setColumns(2u);
+        app.figuresPanel().setAspectRatio(FigurePreviewAspect::Standard4x3);
+        (void)app.session().eval("figure('Name', 'Second Signal'); plot(1:20, (1:20).^2);\n");
+        CHECK(pumpUntil(drv, app, [&]() {
+            if (app.session().isBusy() || app.session().figures().size() != 2u) {
+                return false;
+            }
+            const keel::i32 f0 = app.session().figures()[0u].node_id;
+            const keel::i32 f1 = app.session().figures()[1u].node_id;
+            return app.figuresPanel().hasPreviewData(f0) &&
+                   app.figuresPanel().hasPreviewData(f1) &&
+                   app.figuresPanel().cardRect(f0).w > 30.0f &&
+                   app.figuresPanel().cardRect(f1).w > 30.0f;
+        }));
         drv.Settle(2u);
-        CHECK(app.figurePanel().isOpen());
-        app.figurePanel().close();
-        drv.Settle(1u);
+        CHECK(!app.figurePanel().isOpen());
+        CHECK(drv.Exists("Cols: 2"));
+        CHECK(drv.Exists("4:3"));
+        {
+            const keel::i32 f0 = app.session().figures()[0u].node_id;
+            const keel::i32 f1 = app.session().figures()[1u].node_id;
+            const guikit::Rect r1 = app.figuresPanel().cardRect(f0);
+            const guikit::Rect r2 = app.figuresPanel().cardRect(f1);
+            CHECK(r1.w > 30.0f && r2.w > 30.0f);
+            CHECK(r2.x > r1.x);
+            CHECK(keel::abs(r2.y - r1.y) < 4.0f);
+            CHECK(keel::abs(r1.w - r2.w) < 2.0f);
+        }
+
+        // Enabling "Open Window" auto-opens FigurePanel modal when a new figure is plotted
+        app.setAutoOpenFigures(true);
+        (void)app.session().eval("figure('Name', 'Auto Modal'); plot(1:10);\n");
+        CHECK(pumpUntil(drv, app, [&]() {
+            return !app.session().isBusy() &&
+                   app.session().figures().size() == 3u &&
+                   app.figurePanel().isOpen() &&
+                   drv.ContainsText("Figure 3: Auto Modal");
+        }));
+
+        // Closing all figures closes FigurePanel modal and clears preview cache
+        (void)app.session().eval("close all;", true);
+        (void)app.session().requestFigureList();
+        CHECK(pumpUntil(drv, app, [&]() {
+            return app.session().figures().empty() &&
+                   !app.figurePanel().isOpen() &&
+                   app.figuresPanel().cachedPreviewCount() == 0u;
+        }));
+
         app.session().stop();
     }
 

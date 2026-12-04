@@ -129,6 +129,7 @@ set(NUMKIT_IDE_CORE_SOURCES
     src/views/widgets/figure/figure_view.cpp
     src/views/panels/current_folder_panel.cpp
     src/views/panels/workspace_panel.cpp
+    src/views/panels/figures_panel.cpp
     src/views/panels/script_editor_panel.cpp
     src/views/panels/inspector_panel.cpp
     src/views/panels/figure_panel.cpp

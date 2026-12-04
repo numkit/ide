@@ -23,10 +23,10 @@ void IdeApp::resetLayout() {
     m_layout.Clear();
     m_showFiles = true;
     m_showWorkspace = true;
+    m_showFigures = true;
     m_showCommand = true;
 
     const auto docs = m_editor.documents();
-
     if (!docs.empty()) {
         const keel::StringRef primary_doc = docs[0u]->dock_id.as_ref();
         (void)m_layout.DockPanelInGroup(primary_doc, "scripts", guikit::DockSide::Center, {}, 0.5f);
@@ -34,15 +34,19 @@ void IdeApp::resetLayout() {
         for (keel::usize i = 1u; i < docs.size(); ++i) {
             (void)m_layout.DockPanelInGroup(docs[i]->dock_id.as_ref(), "scripts");
         }
-        (void)m_layout.DockPanelToRoot("files", guikit::DockSide::Left, 0.22f);
-        (void)m_layout.DockPanel("workspace", guikit::DockSide::Bottom, "files", 0.50f);
-        if (const ScriptDocument* active = m_editor.activeDocument()) {
-            (void)m_layout.SetActivePanel(active->dock_id.as_ref());
-        }
     } else {
         (void)m_layout.DockPanel("command", guikit::DockSide::Center, {}, 0.5f);
-        (void)m_layout.DockPanelToRoot("files", guikit::DockSide::Left, 0.22f);
-        (void)m_layout.DockPanel("workspace", guikit::DockSide::Bottom, "files", 0.50f);
+    }
+
+    // Dock Figures Preview on the right first, then Files + Workspace on the outer left.
+    (void)m_layout.DockPanelToRoot("figures", guikit::DockSide::Right, 0.20f);
+    (void)m_layout.DockPanelToRoot("files", guikit::DockSide::Left, 0.22f);
+    (void)m_layout.DockPanel("workspace", guikit::DockSide::Bottom, "files", 0.50f);
+
+    if (const ScriptDocument* active = m_editor.activeDocument()) {
+        (void)m_layout.SetActivePanel(active->dock_id.as_ref());
+    } else if (!docs.empty()) {
+        (void)m_layout.SetActivePanel(docs[0u]->dock_id.as_ref());
     }
 
     (void)m_editor.consumeActivationRequest();
@@ -50,6 +54,48 @@ void IdeApp::resetLayout() {
     m_trackedDocIds.clear();
     for (keel::usize i = 0u; i < docs.size(); ++i) {
         m_trackedDocIds.push_back(docs[i]->dock_id.clone());
+    }
+}
+
+void IdeApp::dockDocumentTabId(keel::StringRef id, bool activate) {
+    if (!m_layout.HasPanel(id)) {
+        if (m_layout.HasDockedPanel("command")) {
+            (void)m_layout.DockPanelInGroup(id, "scripts", guikit::DockSide::Top, "command", 0.70f);
+        } else {
+            (void)m_layout.DockPanelInGroup(id, "scripts", guikit::DockSide::Center, {}, 0.70f);
+        }
+    }
+    m_layout.SetPanelGroup(id, "scripts");
+    if (activate) {
+        (void)m_layout.SetActivePanel(id);
+    }
+}
+
+void IdeApp::setThemePreset(guikit::ThemePreset preset) noexcept {
+    m_themePreset = preset;
+    m_themeInitialized = true;
+    m_pendingThemeApply = true;
+}
+
+void IdeApp::applyPendingTheme(guikit::Context& ui, guikit::MainWindow* window) {
+    if (!m_themeInitialized && !m_pendingThemeApply) {
+        m_themePreset = (window != nullptr)
+            ? window->GetShellThemePreset()
+            : ui.GetTheme().preset;
+        m_themeInitialized = true;
+    }
+
+    if (m_pendingThemeApply) {
+        m_pendingThemeApply = false;
+        if (window != nullptr) {
+            window->SetShellThemePreset(m_themePreset);
+        } else {
+            guikit::UiTheme th = guikit::UiTheme::FromPreset(m_themePreset);
+            th.SetShellStyle(ui.GetTheme().shellStyle);
+            ui.SetTheme(th);
+            ui.SetClearColor(th.palette.background);
+            ui.InvalidateAll();
+        }
     }
 }
 
@@ -112,9 +158,8 @@ void IdeApp::spawnInspectorWithEndpoint(
         owned_args.push_back(keel::String::from("--path"));
         owned_args.push_back(encoded_path.clone());
     }
-    if (!m_darkTheme) {
-        owned_args.push_back(keel::String::from("--light"));
-    }
+    owned_args.push_back(keel::String::from("--theme"));
+    owned_args.push_back(keel::format("{}", keel::to_underlying(m_themePreset)));
 
     keel::Array<keel::StringRef> argv;
     argv.reserve(owned_args.size());
@@ -176,10 +221,14 @@ bool IdeApp::openInspectorWindow(keel::StringRef var_name, keel::ArrayRef<Inspec
 }
 
 void IdeApp::inspectVariable(keel::StringRef var_name, keel::ArrayRef<InspectStep> path) {
-    if (m_inspectInSeparateWindow) {
-        (void)openInspectorWindow(var_name, path);
-    } else {
-        m_inspector.openVariable(var_name, path);
+    switch (m_inspectMode) {
+        case IdeSurfaceMode::SeparateWindow:
+            (void)openInspectorWindow(var_name, path);
+            break;
+        case IdeSurfaceMode::ModalDialog:
+        default:
+            m_inspector.openVariable(var_name, path);
+            break;
     }
 }
 
@@ -196,9 +245,8 @@ void IdeApp::spawnFigureWithEndpoint(
         owned_args.push_back(keel::String::from("--fig"));
         owned_args.push_back(keel::format("{}", fig_id));
     }
-    if (!m_darkTheme) {
-        owned_args.push_back(keel::String::from("--light"));
-    }
+    owned_args.push_back(keel::String::from("--theme"));
+    owned_args.push_back(keel::format("{}", keel::to_underlying(m_themePreset)));
 
     keel::Array<keel::StringRef> argv;
     argv.reserve(owned_args.size());
@@ -257,10 +305,14 @@ bool IdeApp::openFigureWindow(keel::i32 fig_id) {
 
 void IdeApp::openFigure(keel::i32 fig_id) {
     const keel::i32 resolved_id = (fig_id >= 0) ? fig_id : m_session.currentFigureId();
-    if (m_figuresInSeparateWindow) {
-        (void)openFigureWindow(resolved_id);
-    } else {
-        m_figure.openFigure(resolved_id);
+    switch (m_figureMode) {
+        case IdeSurfaceMode::SeparateWindow:
+            (void)openFigureWindow(resolved_id);
+            break;
+        case IdeSurfaceMode::ModalDialog:
+        default:
+            m_figure.openFigure(resolved_id);
+            break;
     }
 }
 
@@ -280,15 +332,20 @@ void IdeApp::autoOpenNewFigures() {
         return;
     }
 
-    if (m_figuresInSeparateWindow) {
-        // In separate-window mode, spawn a new window only when figure count increases
-        // or no standalone figure processes are currently alive.
-        if (figs.size() > prev_count || m_figureChildren.empty()) {
-            (void)openFigureWindow(m_session.currentFigureId());
-        }
-    } else {
-        // In modal mode, automatically open or sync to active figure whenever plotting occurs.
-        m_figure.openFigure(m_session.currentFigureId());
+    if (!m_autoOpenFigures) {
+        return;
+    }
+
+    switch (m_figureMode) {
+        case IdeSurfaceMode::SeparateWindow:
+            if (figs.size() > prev_count || m_figureChildren.empty()) {
+                (void)openFigureWindow(m_session.currentFigureId());
+            }
+            break;
+        case IdeSurfaceMode::ModalDialog:
+        default:
+            m_figure.openFigure(m_session.currentFigureId());
+            break;
     }
 }
 
@@ -311,14 +368,7 @@ void IdeApp::syncDocumentTabsToLayout() {
 
     // 2. Dock newly created/opened script documents into the active `"scripts"` group
     for (keel::usize i = 0u; i < docs.size(); ++i) {
-        const keel::StringRef id = docs[i]->dock_id.as_ref();
-        if (!m_layout.HasPanel(id)) {
-            if (m_layout.HasDockedPanel("command")) {
-                (void)m_layout.DockPanelInGroup(id, "scripts", guikit::DockSide::Top, "command", 0.70f);
-            } else {
-                (void)m_layout.DockPanelInGroup(id, "scripts", guikit::DockSide::Right, {}, 0.70f);
-            }
-        }
+        dockDocumentTabId(docs[i]->dock_id.as_ref(), false);
     }
     if (m_editor.consumeActivationRequest()) {
         if (const ScriptDocument* active = m_editor.activeDocument()) {
@@ -372,6 +422,7 @@ void IdeApp::render(
     guikit::MainWindow* window,
     keel::StringRef backend_summary
 ) {
+    applyPendingTheme(ui, window);
     m_session.poll();
     reapFinishedInspectors();
     autoOpenPausedDebugFile();
@@ -409,10 +460,12 @@ void IdeApp::render(
             IdeViewToggles{
                 .show_files = &m_showFiles,
                 .show_workspace = &m_showWorkspace,
+                .show_figures = &m_showFigures,
                 .show_command = &m_showCommand,
-                .dark_theme = &m_darkTheme,
-                .inspect_in_separate_window = &m_inspectInSeparateWindow,
-                .figures_in_separate_window = &m_figuresInSeparateWindow
+                .auto_open_figures = &m_autoOpenFigures,
+                .inspect_mode = &m_inspectMode,
+                .figure_mode = &m_figureMode,
+                .theme_preset = m_themePreset
             },
             IdeToolbarCallbacks{
                 .on_new_script = [this]() {
@@ -466,6 +519,19 @@ void IdeApp::render(
                 },
                 .on_open_figures = [this]() {
                     openFigure(m_session.currentFigureId());
+                },
+                .on_select_auto_open_figures = [this](bool enabled) {
+                    setAutoOpenFigures(enabled);
+                },
+                .on_select_inspect_mode = [this](IdeSurfaceMode mode) {
+                    setInspectMode(mode);
+                },
+                .on_select_figure_mode = [this](IdeSurfaceMode mode) {
+                    setFigureMode(mode);
+                },
+                .on_select_theme = [this, &ui, window](guikit::ThemePreset preset) {
+                    setThemePreset(preset);
+                    applyPendingTheme(ui, window);
                 }
             }
         );
@@ -525,6 +591,21 @@ void IdeApp::render(
                         (void)openInspectorWindow(var_name);
                     }
                 );
+            }
+
+            if (auto p_figs = dock.Panel("figures", m_showFigures, {
+                .title = "Figures Preview",
+                .dragFlags = guikit::DockDragFlags::ToolPane,
+                .closable = true
+            })) {
+                m_figuresPanel.render(ui, m_session, FiguresPanelCallbacks{
+                    .on_open_figure = [this](keel::i32 fid) {
+                        openFigure(fid);
+                    },
+                    .on_open_window = [this](keel::i32 fid) {
+                        (void)openFigureWindow(fid);
+                    }
+                });
             }
 
             // First-class script document tabs directly in DockArea (strictly isolated to `"scripts"` group)

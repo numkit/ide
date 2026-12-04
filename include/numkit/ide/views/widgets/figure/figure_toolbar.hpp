@@ -26,6 +26,7 @@ struct FigureToolbarCallbacks {
     keel::Function<void(keel::StringRef cmap_name)> on_select_colormap{};
     keel::Function<void()> on_clear_figure{};
     keel::Function<void(FigureExportFormat fmt)> on_export{};
+    keel::Function<void()> on_popout{};
 };
 
 /// Scientific MATLAB-style Figure toolbar: Figure switcher, Pan/Zoom/Cursor/Orbit tools, Grid/Legend/Colorbar/Colormap controls, and Export.
@@ -40,6 +41,7 @@ public:
         bool can_back,
         bool can_forward,
         bool show_fig_switcher,
+        bool show_popout_button,
         guikit::Border border,
         const FigureToolbarCallbacks& cb
     );

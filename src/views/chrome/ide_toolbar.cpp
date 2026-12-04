@@ -1,8 +1,8 @@
 #include <numkit/ide/views/chrome/ide_toolbar.hpp>
 
 #include <guikit/actions/button.hpp>
-#include <guikit/surfaces/header_bar.hpp>
 #include <guikit/surfaces/menu_bar.hpp>
+#include <guikit/surfaces/toolbar.hpp>
 
 namespace numkit::ide {
 
@@ -16,14 +16,9 @@ void IdeToolbar::render(
     const IdeViewToggles& view_toggles,
     const IdeToolbarCallbacks& cb
 ) {
-    if (auto tb = guikit::HeaderBar(ui, {
-        .showWindowTitle = false,
-        .showWindowControls = false,
-        .bindToWindow = false,
-        .allowDrag = false,
-        .allowDoubleClickMaximize = false,
-        .height = 36.0f,
-        .background = guikit::StateColor{ui.GetTheme().palette.surface},
+    if (auto tb = guikit::Toolbar(ui, {
+        .style = guikit::ToolbarStyle::Header,
+        .overflow = guikit::ToolbarOverflow::Clip,
         .size = guikit::UiSize::Sm
     })) {
         if (auto mb = guikit::MenuBar(ui, {
@@ -182,6 +177,9 @@ void IdeToolbar::render(
                 if (view_toggles.show_workspace != nullptr) {
                     view.Checkbox("Workspace", *view_toggles.show_workspace, {.keepOpen = true});
                 }
+                if (view_toggles.show_figures != nullptr) {
+                    view.Checkbox("Figures Preview", *view_toggles.show_figures, {.keepOpen = true});
+                }
                 if (view_toggles.show_command != nullptr) {
                     view.Checkbox("Command Window", *view_toggles.show_command, {.keepOpen = true});
                 }
@@ -194,11 +192,50 @@ void IdeToolbar::render(
                         cb.on_open_figures();
                     }
                 }
-                if (view_toggles.inspect_in_separate_window != nullptr) {
-                    view.Checkbox("Inspect in Separate Window", *view_toggles.inspect_in_separate_window, {.keepOpen = true});
+                if (view_toggles.inspect_mode != nullptr) {
+                    if (auto im = view.SubMenu("Inspect Mode")) {
+                        IdeSurfaceMode cur = *view_toggles.inspect_mode;
+                        bool changed = false;
+                        changed = im.Radio("Modal Dialog", cur, IdeSurfaceMode::ModalDialog, {.keepOpen = true}).changed || changed;
+                        changed = im.Radio("Separate Window", cur, IdeSurfaceMode::SeparateWindow, {.keepOpen = true}).changed || changed;
+                        if (changed) {
+                            *view_toggles.inspect_mode = cur;
+                            if (cb.on_select_inspect_mode) {
+                                cb.on_select_inspect_mode(cur);
+                            }
+                        }
+                    }
                 }
-                if (view_toggles.figures_in_separate_window != nullptr) {
-                    view.Checkbox("Figures in Separate Window", *view_toggles.figures_in_separate_window, {.keepOpen = true});
+                if (view_toggles.figure_mode != nullptr || view_toggles.auto_open_figures != nullptr) {
+                    if (auto fm = view.SubMenu("Figure Mode")) {
+                        if (view_toggles.auto_open_figures != nullptr) {
+                            bool auto_open = *view_toggles.auto_open_figures;
+                            bool open_changed = false;
+                            open_changed = fm.Radio("Don't Open Window", auto_open, false, {.keepOpen = true}).changed || open_changed;
+                            open_changed = fm.Radio("Open Window", auto_open, true, {.keepOpen = true}).changed || open_changed;
+                            if (open_changed) {
+                                *view_toggles.auto_open_figures = auto_open;
+                                if (cb.on_select_auto_open_figures) {
+                                    cb.on_select_auto_open_figures(auto_open);
+                                }
+                            }
+                        }
+                        if (view_toggles.auto_open_figures != nullptr && view_toggles.figure_mode != nullptr) {
+                            fm.Separator();
+                        }
+                        if (view_toggles.figure_mode != nullptr) {
+                            IdeSurfaceMode cur = *view_toggles.figure_mode;
+                            bool mode_changed = false;
+                            mode_changed = fm.Radio("Modal Dialog", cur, IdeSurfaceMode::ModalDialog, {.keepOpen = true}).changed || mode_changed;
+                            mode_changed = fm.Radio("Separate Window", cur, IdeSurfaceMode::SeparateWindow, {.keepOpen = true}).changed || mode_changed;
+                            if (mode_changed) {
+                                *view_toggles.figure_mode = cur;
+                                if (cb.on_select_figure_mode) {
+                                    cb.on_select_figure_mode(cur);
+                                }
+                            }
+                        }
+                    }
                 }
                 view.Separator();
                 if (view.Item("Reset Layout")) {
@@ -207,9 +244,17 @@ void IdeToolbar::render(
                     }
                 }
                 view.Separator();
-                if (view_toggles.dark_theme != nullptr) {
-                    if (view.Checkbox("Dark Theme", *view_toggles.dark_theme, {.keepOpen = true})) {
-                        ui.SetThemeMode(*view_toggles.dark_theme ? guikit::ThemeMode::Dark : guikit::ThemeMode::Light);
+                if (auto tm = view.SubMenu("Theme")) {
+                    guikit::ThemePreset cur_theme = view_toggles.theme_preset;
+                    for (keel::usize i = 0u; i < guikit::kThemePresetCount; ++i) {
+                        ui.PushId(keel::as<keel::i32>(i));
+                        const guikit::ThemePreset preset = keel::from_underlying<guikit::ThemePreset>(i);
+                        if (tm.Radio(guikit::ThemePresetName(preset), cur_theme, preset, {.keepOpen = true}).changed) {
+                            if (cb.on_select_theme) {
+                                cb.on_select_theme(cur_theme);
+                            }
+                        }
+                        ui.PopId();
                     }
                 }
                 if (window != nullptr && window->SupportsCustomTitleBar() && window->SupportsServerTitleBar()) {

@@ -80,6 +80,13 @@ public:
         keel::u32 height_px = 980u
     );
 
+    /// Renders a static vector preview of `fig_data` into `bounds` (used by `FiguresPanel` thumbnails).
+    static void renderPreview(
+        guikit::ICanvas& canvas,
+        guikit::Rect bounds,
+        const FigureViewResponse& fig_data
+    );
+
 private:
     enum class DragMode : keel::u8 {
         None = 0u,
@@ -108,6 +115,7 @@ private:
     bool m_queryPending = false;
     bool m_queuedRefresh = false;
     bool m_queuedIncludeOverrides = false;
+    keel::u32 m_inFlightInteracts = 0u;
     keel::u64 m_syncedSceneGen = 0u;
     keel::u32 m_lastQueryViewportW = 960u;
     keel::u32 m_lastQueryViewportH = 640u;
