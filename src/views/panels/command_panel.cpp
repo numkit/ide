@@ -66,7 +66,7 @@ void CommandPanel::render(guikit::Context& ui, EngineSession& session) {
     });
 
     if (m_lastResponse.submitted) {
-        (void)session.eval(m_lastResponse.submittedCommand, false);
+        (void)session.eval(m_lastResponse.submittedCommand, false, {}, {}, /*echo_command=*/false);
     }
     if (m_lastResponse.completionRequested) {
         requestCompletion(session, m_lastResponse.completionInput, m_lastResponse.completionCursor);

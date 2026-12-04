@@ -1667,6 +1667,35 @@ int main() {
             (void)keel::fs_remove_all(tmp_root.as_ref());
         }
 
+        // Empty `Enter` in Command Window commits a new `>> ` line without busy IPC eval,
+        // and interactive command submission echoes once (no duplicate echo).
+        {
+            const guikit::Rect cw_rect = drv.GetBounds(app.commandPanel().consoleId());
+            CHECK(cw_rect.w > 20.0f && cw_rect.h > 20.0f);
+            drv.Click({cw_rect.x + 36.0f, cw_rect.y + 24.0f});
+            const keel::usize lines_before = app.session().consoleBuffer().LineCount();
+            const keel::usize hist_before = app.session().consoleBuffer().History().size();
+            drv.PressKey(guikit::Key::Enter);
+            drv.Settle(2u);
+            CHECK(!app.session().isBusy());
+            CHECK(app.session().consoleBuffer().LineCount() == lines_before + 1u);
+            CHECK(app.session().consoleBuffer().History().size() == hist_before);
+
+            const keel::u64 gen_before = app.session().workspaceGeneration();
+            drv.TypeText("z_echo_once = 77;");
+            drv.PressKey(guikit::Key::Enter);
+            CHECK(pumpUntil(drv, app, [&]() {
+                return !app.session().isBusy() && app.session().workspaceGeneration() > gen_before;
+            }));
+            keel::usize echo_hits = 0u;
+            for (keel::usize li = 0u; li < app.session().consoleBuffer().LineCount(); ++li) {
+                if (app.session().consoleBuffer().Line(li).text.as_ref() == "z_echo_once = 77;") {
+                    ++echo_hits;
+                }
+            }
+            CHECK(echo_hits == 1u);
+        }
+
         app.session().stop();
     }
 

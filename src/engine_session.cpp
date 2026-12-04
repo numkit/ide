@@ -282,7 +282,8 @@ keel::u32 EngineSession::eval(
     keel::StringRef code,
     bool silent,
     keel::StringRef script_dir,
-    keel::StringRef script_file
+    keel::StringRef script_file,
+    bool echo_command
 ) {
     if (!m_connected) {
         return 0u;
@@ -307,13 +308,15 @@ keel::u32 EngineSession::eval(
         m_busy = true;
         m_activeEvalReqId = id;
         m_pendingEvalScriptFile = keel::String::from(script_file);
-        const bool paused = isDebugPaused();
-        const keel::StringRef prompt_pfx = paused ? "K>> " : ">> ";
-        const guikit::UiVariant prompt_var = paused ? guikit::UiVariant::Warning : guikit::UiVariant::Primary;
-        if (!script_file.empty()) {
-            m_console.AppendCommand(prompt_pfx, keel::format("run '{}'", script_file).as_ref(), prompt_var);
-        } else {
-            m_console.AppendCommand(prompt_pfx, code, prompt_var);
+        if (echo_command) {
+            const bool paused = isDebugPaused();
+            const keel::StringRef prompt_pfx = paused ? "K>> " : ">> ";
+            const guikit::UiVariant prompt_var = paused ? guikit::UiVariant::Warning : guikit::UiVariant::Primary;
+            if (!script_file.empty()) {
+                m_console.AppendCommand(prompt_pfx, keel::format("run '{}'", script_file).as_ref(), prompt_var);
+            } else {
+                m_console.AppendCommand(prompt_pfx, code, prompt_var);
+            }
         }
     }
     return id;

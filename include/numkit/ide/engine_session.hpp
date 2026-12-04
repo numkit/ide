@@ -64,7 +64,8 @@ public:
         keel::StringRef code,
         bool silent = false,
         keel::StringRef script_dir = {},
-        keel::StringRef script_file = {}
+        keel::StringRef script_file = {},
+        bool echo_command = true
     );
     void cancelEval();
     keel::u32 refreshWorkspace();
