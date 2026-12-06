@@ -1,8 +1,8 @@
 #pragma once
 
 #include <guikit/context.hpp>
-#include <guikit/core/main_window.hpp>
-#include <guikit/style/tokens.hpp>
+#include <guikit/app/main_window.hpp>
+#include <guikit/style/palette.hpp>
 #include <keel/core.h>
 #include <keel/function.h>
 #include <keel/string.h>

@@ -42,23 +42,23 @@ struct WsColDef {
     WorkspacePanel::SortKey sort_key;
     keel::StringRef title;
     keel::f32 width;
-    guikit::Align align;
+    guikit::Alignment align;
 };
 
 inline constexpr WsColDef kColDefs[kColCount] = {
-    {WsColId::Value,  WorkspacePanel::SortKey::Value,  "Value",  96.0f, guikit::Align::Start},
-    {WsColId::Size,   WorkspacePanel::SortKey::Size,   "Size",   68.0f, guikit::Align::Start},
-    {WsColId::Bytes,  WorkspacePanel::SortKey::Bytes,  "Bytes",  68.0f, guikit::Align::End},
-    {WsColId::Class,  WorkspacePanel::SortKey::Type,   "Class",  68.0f, guikit::Align::Start},
-    {WsColId::Min,    WorkspacePanel::SortKey::Min,    "Min",    68.0f, guikit::Align::End},
-    {WsColId::Max,    WorkspacePanel::SortKey::Max,    "Max",    68.0f, guikit::Align::End},
-    {WsColId::Range,  WorkspacePanel::SortKey::Range,  "Range",  68.0f, guikit::Align::End},
-    {WsColId::Mean,   WorkspacePanel::SortKey::Mean,   "Mean",   68.0f, guikit::Align::End},
-    {WsColId::Median, WorkspacePanel::SortKey::Median, "Median", 68.0f, guikit::Align::End},
-    {WsColId::Mode,   WorkspacePanel::SortKey::Mode,   "Mode",   68.0f, guikit::Align::End},
-    {WsColId::Var,    WorkspacePanel::SortKey::Var,    "Var",    68.0f, guikit::Align::End},
-    {WsColId::Std,    WorkspacePanel::SortKey::Std,    "Std",    68.0f, guikit::Align::End},
-    {WsColId::Count,  WorkspacePanel::SortKey::Count,  "N",      58.0f, guikit::Align::End},
+    {WsColId::Value,  WorkspacePanel::SortKey::Value,  "Value",  96.0f, guikit::Alignment::Start},
+    {WsColId::Size,   WorkspacePanel::SortKey::Size,   "Size",   68.0f, guikit::Alignment::Start},
+    {WsColId::Bytes,  WorkspacePanel::SortKey::Bytes,  "Bytes",  68.0f, guikit::Alignment::End},
+    {WsColId::Class,  WorkspacePanel::SortKey::Type,   "Class",  68.0f, guikit::Alignment::Start},
+    {WsColId::Min,    WorkspacePanel::SortKey::Min,    "Min",    68.0f, guikit::Alignment::End},
+    {WsColId::Max,    WorkspacePanel::SortKey::Max,    "Max",    68.0f, guikit::Alignment::End},
+    {WsColId::Range,  WorkspacePanel::SortKey::Range,  "Range",  68.0f, guikit::Alignment::End},
+    {WsColId::Mean,   WorkspacePanel::SortKey::Mean,   "Mean",   68.0f, guikit::Alignment::End},
+    {WsColId::Median, WorkspacePanel::SortKey::Median, "Median", 68.0f, guikit::Alignment::End},
+    {WsColId::Mode,   WorkspacePanel::SortKey::Mode,   "Mode",   68.0f, guikit::Alignment::End},
+    {WsColId::Var,    WorkspacePanel::SortKey::Var,    "Var",    68.0f, guikit::Alignment::End},
+    {WsColId::Std,    WorkspacePanel::SortKey::Std,    "Std",    68.0f, guikit::Alignment::End},
+    {WsColId::Count,  WorkspacePanel::SortKey::Count,  "N",      58.0f, guikit::Alignment::End},
 };
 
 [[nodiscard]] bool containsCaseInsensitive(keel::StringRef hay, keel::StringRef needle) noexcept {

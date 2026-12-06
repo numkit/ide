@@ -1,7 +1,7 @@
 #pragma once
 
 #include <guikit/context.hpp>
-#include <guikit/core/main_window.hpp>
+#include <guikit/app/main_window.hpp>
 #include <guikit/surfaces/dock_area.hpp>
 #include <keel/array.h>
 #include <keel/core.h>

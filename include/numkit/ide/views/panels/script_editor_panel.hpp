@@ -1,8 +1,8 @@
 #pragma once
 
 #include <guikit/context.hpp>
-#include <guikit/core/main_window.hpp>
-#include <guikit/core/text_document.hpp>
+#include <guikit/app/main_window.hpp>
+#include <guikit/text/text_document.hpp>
 #include <guikit/fields/text_area.hpp>
 #include <keel/array.h>
 #include <keel/core.h>

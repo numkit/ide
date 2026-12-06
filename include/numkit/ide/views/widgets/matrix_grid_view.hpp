@@ -1,7 +1,7 @@
 #pragma once
 
 #include <guikit/context.hpp>
-#include <guikit/core/scrollbar.hpp>
+#include <guikit/engine/scrollbar.hpp>
 #include <keel/array.h>
 #include <keel/core.h>
 #include <keel/function.h>

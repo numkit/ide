@@ -1,7 +1,7 @@
 #pragma once
 
 #include <guikit/backend/i_canvas.hpp>
-#include <guikit/core/types.hpp>
+#include <guikit/core/geometry.hpp>
 #include <keel/array.h>
 #include <numkit/ide/ide_protocol.hpp>
 #include <numkit/ide/views/widgets/figure/figure_types.hpp>

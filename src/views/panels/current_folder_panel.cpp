@@ -542,7 +542,7 @@ void CurrentFolderPanel::render(
                 .title = "Size",
                 .width = 68.0f,
                 .minWidth = 50.0f,
-                .align = guikit::Align::End,
+                .align = guikit::Alignment::End,
                 .sortable = true
             };
             col_keys[col_count++] = FolderSortKey::Size;

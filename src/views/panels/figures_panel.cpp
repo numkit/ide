@@ -280,7 +280,7 @@ void FiguresPanel::render(
                     guikit::Text(
                         ui,
                         {"No figures. Run a script to create plots.", guikit::TextWrap::Word()},
-                        {.role = guikit::TextRole::LabelMedium, .variant = guikit::UiVariant::Muted, .align = guikit::Align::Center}
+                        {.role = guikit::TextRole::LabelMedium, .variant = guikit::UiVariant::Muted, .align = guikit::Alignment::Center}
                     );
                 }
             } else {

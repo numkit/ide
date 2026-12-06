@@ -177,7 +177,7 @@ void FolderPickerDialog::render(guikit::Context& ui, SelectCallback on_selected)
                         const guikit::Response btn = guikit::Button(ui, {
                             .text = name.as_ref(),
                             .icon = guikit::Icon::Folder(),
-                            .align = guikit::Align::Start,
+                            .align = guikit::Alignment::Start,
                             .active = selected,
                             .size = guikit::UiSize::Sm,
                             .width = guikit::SizeMode::Stretch,

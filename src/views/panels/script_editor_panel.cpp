@@ -565,7 +565,7 @@ void ScriptEditorPanel::renderDocument(
         doc.cursor_line = ed_res.cursorLine;
 
         if (ed_res.focused) {
-            if (ui.ConsumeShortcut(guikit::Key::S, true, true)) {
+            if (ui.ConsumeShortcut(guikit::KeyChord::Primary(guikit::Key::S, true))) {
                 for (keel::usize i = 0u; i < m_docs.size(); ++i) {
                     if (m_docs[i].get() == &doc) {
                         if (saveDocumentAs(i, window) && on_saved) {
@@ -574,7 +574,7 @@ void ScriptEditorPanel::renderDocument(
                         break;
                     }
                 }
-            } else if (ui.ConsumeShortcut(guikit::Key::S, true)) {
+            } else if (ui.ConsumeShortcut(guikit::KeyChord::Primary(guikit::Key::S))) {
                 for (keel::usize i = 0u; i < m_docs.size(); ++i) {
                     if (m_docs[i].get() == &doc) {
                         if (saveDocument(i, window) && on_saved) {
@@ -583,7 +583,7 @@ void ScriptEditorPanel::renderDocument(
                         break;
                     }
                 }
-            } else if (ui.ConsumeShortcut(guikit::Key::Enter, true) &&
+            } else if (ui.ConsumeShortcut(guikit::KeyChord::Primary(guikit::Key::Enter)) &&
                        session.isConnected() && !session.isBusy() && !paused) {
                 runActiveSection(session);
             }

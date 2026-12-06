@@ -39,38 +39,13 @@ set(GUIKIT_NATIVE_INSTALL OFF CACHE BOOL "" FORCE)
 
 # ── 1. Keel Foundation & IPC (zero engine dependencies) ─────────────────────
 foreach(_dep_spec IN ITEMS
-    "keel|keel::keel|../../keelcpp/keel|https://github.com/keelcpp/keel.git|main"
-    "keel_compress|keel::compress|../../keelcpp/compress|https://github.com/keelcpp/compress.git|main"
-    "keel_imagefile|keel::imagefile|../../keelcpp/imagefile|https://github.com/keelcpp/imagefile.git|main"
-    "keel_font|keel::font|../../keelcpp/font|https://github.com/keelcpp/font.git|main"
-    "keel_ipc|keel::ipc|../../keelcpp/ipc|https://github.com/keelcpp/ipc.git|main"
+    "keel|keel::keel|../../../keelcpp/keel|../../keelcpp/keel|https://github.com/keelcpp/keel.git|2a47a391be8a449d9d0e3ddfe495a0fdfd7be37b"
+    "keel_compress|keel::compress|../../../keelcpp/compress|../../keelcpp/compress|https://github.com/keelcpp/compress.git|420ebbcaae0931f8e248cc7a7bcaf524f12a54c5"
+    "keel_imagefile|keel::imagefile|../../../keelcpp/imagefile|../../keelcpp/imagefile|https://github.com/keelcpp/imagefile.git|7c9d02c5b098a6e21dc2d05d49abcf243e82fe4c"
+    "keel_font|keel::font|../../../keelcpp/font|../../keelcpp/font|https://github.com/keelcpp/font.git|c8e2bc910b363167c5dfe53efdba0306f10baa79"
+    "keel_ipc|keel::ipc|../../../keelcpp/ipc|../../keelcpp/ipc|https://github.com/keelcpp/ipc.git|5488da3ec130bb8753355dd6e98a0d7bc5fbae7f"
 )
     string(REPLACE "|" ";" _parts "${_dep_spec}")
-    list(GET _parts 0 _name)
-    list(GET _parts 1 _target)
-    list(GET _parts 2 _local_rel)
-    list(GET _parts 3 _git_url)
-    list(GET _parts 4 _git_tag)
-
-    if(NOT TARGET "${_target}")
-        get_filename_component(_local_abs "${CMAKE_CURRENT_SOURCE_DIR}/${_local_rel}" ABSOLUTE)
-        if(EXISTS "${_local_abs}/CMakeLists.txt")
-            message(STATUS "numkit/ide: using local ${_name} from ${_local_abs}")
-            add_subdirectory("${_local_abs}" "${CMAKE_CURRENT_BINARY_DIR}/_deps/${_name}" EXCLUDE_FROM_ALL)
-        else()
-            FetchContent_Declare(${_name} GIT_REPOSITORY "${_git_url}" GIT_TAG "${_git_tag}")
-            FetchContent_MakeAvailable(${_name})
-        endif()
-    endif()
-endforeach()
-
-# ── 2. GuiKit Core, Text & Native Backends (text must precede native!) ──────
-foreach(_gk_spec IN ITEMS
-    "guikit|guikit::core|../../guikit/bundle/guikit|../../guikit/guikit|https://github.com/guikit/guikit.git|main"
-    "guikit_text|guikit::text|../../guikit/bundle/text|../../guikit/text|https://github.com/guikit/text.git|main"
-    "guikit_native|guikit::native|../../guikit/bundle/native|../../guikit/native|https://github.com/guikit/native.git|main"
-)
-    string(REPLACE "|" ";" _parts "${_gk_spec}")
     list(GET _parts 0 _name)
     list(GET _parts 1 _target)
     list(GET _parts 2 _bundle_rel)
@@ -82,6 +57,41 @@ foreach(_gk_spec IN ITEMS
         get_filename_component(_bundle_abs "${CMAKE_CURRENT_SOURCE_DIR}/${_bundle_rel}" ABSOLUTE)
         get_filename_component(_plain_abs "${CMAKE_CURRENT_SOURCE_DIR}/${_plain_rel}" ABSOLUTE)
         if(EXISTS "${_bundle_abs}/CMakeLists.txt")
+            message(STATUS "numkit/ide: using local ${_name} from ${_bundle_abs}")
+            add_subdirectory("${_bundle_abs}" "${CMAKE_CURRENT_BINARY_DIR}/_deps/${_name}" EXCLUDE_FROM_ALL)
+        elseif(EXISTS "${_plain_abs}/CMakeLists.txt")
+            message(STATUS "numkit/ide: using local ${_name} from ${_plain_abs}")
+            add_subdirectory("${_plain_abs}" "${CMAKE_CURRENT_BINARY_DIR}/_deps/${_name}" EXCLUDE_FROM_ALL)
+        else()
+            FetchContent_Declare(${_name} GIT_REPOSITORY "${_git_url}" GIT_TAG "${_git_tag}")
+            FetchContent_MakeAvailable(${_name})
+        endif()
+    endif()
+endforeach()
+
+# ── 2. GuiKit Core, Text & Native Backends (text must precede native!) ──────
+foreach(_gk_spec IN ITEMS
+    "guikit|guikit::core|../../../guikit/bundle/guikit|../../guikit/bundle/guikit|../../guikit/guikit|https://github.com/guikit/guikit.git|069ed485da294502510acc72c92cdcdd866ad808"
+    "guikit_text|guikit::text|../../../guikit/bundle/text|../../guikit/bundle/text|../../guikit/text|https://github.com/guikit/text.git|dfd0125a4f822e1bbb4990a087738996db8e0358"
+    "guikit_native|guikit::native|../../../guikit/bundle/native|../../guikit/bundle/native|../../guikit/native|https://github.com/guikit/native.git|5e58d70d5b760f37f7aaf9cbc032d21421669f5c"
+)
+    string(REPLACE "|" ";" _parts "${_gk_spec}")
+    list(GET _parts 0 _name)
+    list(GET _parts 1 _target)
+    list(GET _parts 2 _super_rel)
+    list(GET _parts 3 _bundle_rel)
+    list(GET _parts 4 _plain_rel)
+    list(GET _parts 5 _git_url)
+    list(GET _parts 6 _git_tag)
+
+    if(NOT TARGET "${_target}")
+        get_filename_component(_super_abs "${CMAKE_CURRENT_SOURCE_DIR}/${_super_rel}" ABSOLUTE)
+        get_filename_component(_bundle_abs "${CMAKE_CURRENT_SOURCE_DIR}/${_bundle_rel}" ABSOLUTE)
+        get_filename_component(_plain_abs "${CMAKE_CURRENT_SOURCE_DIR}/${_plain_rel}" ABSOLUTE)
+        if(EXISTS "${_super_abs}/CMakeLists.txt")
+            message(STATUS "numkit/ide: using local ${_name} from ${_super_abs}")
+            add_subdirectory("${_super_abs}" "${CMAKE_CURRENT_BINARY_DIR}/_deps/${_name}" EXCLUDE_FROM_ALL)
+        elseif(EXISTS "${_bundle_abs}/CMakeLists.txt")
             message(STATUS "numkit/ide: using local ${_name} from ${_bundle_abs}")
             add_subdirectory("${_bundle_abs}" "${CMAKE_CURRENT_BINARY_DIR}/_deps/${_name}" EXCLUDE_FROM_ALL)
         elseif(EXISTS "${_plain_abs}/CMakeLists.txt")

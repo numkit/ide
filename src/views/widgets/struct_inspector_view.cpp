@@ -104,11 +104,11 @@ void StructInspectorView::renderStructScalar(
         {.title = "Field", .width = 160.0f, .minWidth = 80.0f},
         {.title = "Value", .width = 0.0f, .flex = 1.6f, .minWidth = 100.0f},
         {.title = "Size", .width = 92.0f, .minWidth = 64.0f},
-        {.title = "Bytes", .width = 82.0f, .minWidth = 56.0f, .align = guikit::Align::End},
+        {.title = "Bytes", .width = 82.0f, .minWidth = 56.0f, .align = guikit::Alignment::End},
         {.title = "Class", .width = 96.0f, .minWidth = 64.0f},
-        {.title = "Min", .width = 84.0f, .minWidth = 56.0f, .align = guikit::Align::End},
-        {.title = "Max", .width = 84.0f, .minWidth = 56.0f, .align = guikit::Align::End},
-        {.title = "Mean", .width = 84.0f, .minWidth = 56.0f, .align = guikit::Align::End},
+        {.title = "Min", .width = 84.0f, .minWidth = 56.0f, .align = guikit::Alignment::End},
+        {.title = "Max", .width = 84.0f, .minWidth = 56.0f, .align = guikit::Alignment::End},
+        {.title = "Mean", .width = 84.0f, .minWidth = 56.0f, .align = guikit::Alignment::End},
     };
 
     guikit::TableOptions topts;
@@ -315,7 +315,7 @@ void StructInspectorView::renderCellArray(
         {.title = "Index", .width = 88.0f, .minWidth = 60.0f},
         {.title = "Value", .width = 0.0f, .flex = 1.6f, .minWidth = 100.0f},
         {.title = "Size", .width = 92.0f, .minWidth = 64.0f},
-        {.title = "Bytes", .width = 82.0f, .minWidth = 56.0f, .align = guikit::Align::End},
+        {.title = "Bytes", .width = 82.0f, .minWidth = 56.0f, .align = guikit::Alignment::End},
         {.title = "Class", .width = 96.0f, .minWidth = 64.0f},
     };
     guikit::TableOptions topts;

@@ -17,7 +17,9 @@
 #include <guikit/layout/split_view.hpp>
 #include <guikit/overlays/context_menu.hpp>
 #include <guikit/overlays/popover.hpp>
-#include <guikit/style/tokens.hpp>
+#include <guikit/style/metrics.hpp>
+#include <guikit/style/palette.hpp>
+#include <guikit/style/state_color.hpp>
 #include <guikit/surfaces/box.hpp>
 #include <keel/arena.h>
 #include <keel/bits.h>
@@ -1964,7 +1966,7 @@ void MatrixGridView::render(
                     } else if (!effective_read_only && st.has_selection) {
                         beginInlineEdit(st, page_val, cur_r, cur_c);
                     }
-                } else if (ui.ConsumeShortcut(guikit::Key::C, true)) {
+                } else if (ui.ConsumeShortcut(guikit::KeyChord::Primary(guikit::Key::C))) {
                     copyMatrixOrSelection(ui, st, page_val, total_rows, total_cols, "\t", false);
                 }
             }

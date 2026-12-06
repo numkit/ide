@@ -1,7 +1,8 @@
 #pragma once
 
 #include <guikit/context.hpp>
-#include <guikit/core/types.hpp>
+#include <guikit/core/geometry.hpp>
+#include <guikit/core/id.hpp>
 #include <keel/array.h>
 #include <keel/core.h>
 #include <keel/function.h>

@@ -1076,7 +1076,7 @@ int main() {
         CHECK(drv.Click("Modal Dialog"));
         CHECK(app.figureMode() == IdeSurfaceMode::ModalDialog);
 
-        // Theme nested submenu (all 13 GuiKit presets)
+        // Theme nested submenu (all 14 GuiKit presets)
         CHECK(drv.MoveTo("Theme"));
         drv.GetContext().AdvanceTime(0.30);
         drv.Settle(2u);
@@ -1084,7 +1084,8 @@ int main() {
         CHECK(drv.Exists("Dracula"));
         CHECK(drv.Exists("Catppuccin Mocha"));
         CHECK(drv.Exists("Classic 98"));
-        CHECK(drv.Exists("Pulse"));
+        CHECK(drv.Exists("Commander"));
+        CHECK(drv.Exists("Pulse Dark"));
         CHECK(drv.Click("Dracula"));
         drv.Settle(2u);
         CHECK(app.themePreset() == guikit::ThemePreset::Dracula);
@@ -1109,10 +1110,10 @@ int main() {
             CHECK(engine_col.a > 0u && engine_col.r <= 32u && engine_col.g <= 32u && engine_col.b <= 32u);
         }
 
-        // Submenu stays open across Classic 98 (HeaderBar -6dp) and Pulse (HeaderBar +6dp) without needing re-open
-        CHECK(drv.Exists("Pulse"));
+        // Submenu stays open across Classic 98 (HeaderBar -6dp) and Pulse Dark (HeaderBar +6dp) without needing re-open
+        CHECK(drv.Exists("Pulse Dark"));
         CHECK(drv.Exists("Dark"));
-        CHECK(drv.Click("Pulse"));
+        CHECK(drv.Click("Pulse Dark"));
         drv.Settle(2u);
         CHECK(app.themePreset() == guikit::ThemePreset::Pulse);
         CHECK(drv.GetContext().GetTheme().preset == guikit::ThemePreset::Pulse);

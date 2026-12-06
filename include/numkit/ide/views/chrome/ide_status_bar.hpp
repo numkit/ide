@@ -1,7 +1,7 @@
 #pragma once
 
 #include <guikit/context.hpp>
-#include <guikit/core/main_window.hpp>
+#include <guikit/app/main_window.hpp>
 #include <keel/core.h>
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>

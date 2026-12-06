@@ -1,7 +1,8 @@
 #pragma once
 
 #include <guikit/backend/i_canvas.hpp>
-#include <guikit/core/types.hpp>
+#include <guikit/core/geometry.hpp>
+#include <guikit/graphics/color.hpp>
 #include <keel/core.h>
 #include <keel/string.h>
 #include <numkit/ide/ide_protocol.hpp>
