@@ -318,8 +318,8 @@ void FiguresPanel::render(
                             const bool is_gcf = (f.node_id == session.currentFigureId());
                             const bool is_selected = (f.node_id == m_selectedFigId) || (m_selectedFigId <= 0 && is_gcf);
                             const guikit::Border card_border = is_selected
-                                ? guikit::Border{.width = 1.5f, .color = pal.accent}
-                                : guikit::Border{.width = 1.0f, .color = pal.border};
+                                ? guikit::Border{.width = 1.5f, .color = guikit::StateColor{pal.accent}}
+                                : guikit::Border{.width = 1.0f, .color = guikit::StateColor{pal.border}};
 
                             bool on_action_btn = false;
 
