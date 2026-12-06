@@ -104,12 +104,12 @@ foreach(_gk_spec IN ITEMS
     endif()
 endforeach()
 
-# ── 3. Pure Engine-Free Binary Protocol Header (ide_protocol.hpp only) ─────
-get_filename_component(_LOCAL_NUMKIT_INC "${CMAKE_CURRENT_SOURCE_DIR}/../numkit/include" ABSOLUTE)
-if(EXISTS "${_LOCAL_NUMKIT_INC}/numkit/ide/ide_protocol.hpp")
-    set(NUMKIT_PROTOCOL_INCLUDE_DIR "${_LOCAL_NUMKIT_INC}" CACHE PATH "Directory containing numkit/ide/ide_protocol.hpp")
+# ── 3. Pure Engine-Free Binary Protocol Header (ide_protocol.hpp) ─────────
+get_filename_component(_LOCAL_IDE_INC "${CMAKE_CURRENT_SOURCE_DIR}/include" ABSOLUTE)
+if(EXISTS "${_LOCAL_IDE_INC}/numkit/ide/ide_protocol.hpp")
+    set(NUMKIT_PROTOCOL_INCLUDE_DIR "${_LOCAL_IDE_INC}" CACHE PATH "Directory containing numkit/ide/ide_protocol.hpp" FORCE)
 else()
-    message(FATAL_ERROR "numkit/ide/ide_protocol.hpp not found under ${_LOCAL_NUMKIT_INC}")
+    message(FATAL_ERROR "numkit/ide/ide_protocol.hpp not found under ${_LOCAL_IDE_INC}")
 endif()
 
 # ── 4. Library: numkit_ide_core ─────────────────────────────────────────────
