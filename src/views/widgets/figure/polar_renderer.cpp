@@ -9,8 +9,6 @@ namespace numkit::ide {
 
 namespace {
 
-constexpr keel::f64 kPi = 3.14159265358979323846;
-
 [[nodiscard]] bool isDarkBg(guikit::Color c) noexcept {
     const keel::i32 luma = (keel::as<keel::i32>(c.r) * 299 +
                             keel::as<keel::i32>(c.g) * 587 +
@@ -22,11 +20,11 @@ constexpr keel::f64 kPi = 3.14159265358979323846;
 [[nodiscard]] keel::f64 polarThetaToScreenRad(const WireAxesData& ax, keel::f64 theta_rad) noexcept {
     keel::f64 zero_screen = 0.0; // 'right' (East)
     if (ax.theta_zero_loc == "top") {
-        zero_screen = -0.5 * kPi;
+        zero_screen = -0.5 * keel::kPi;
     } else if (ax.theta_zero_loc == "left") {
-        zero_screen = kPi;
+        zero_screen = keel::kPi;
     } else if (ax.theta_zero_loc == "bottom") {
-        zero_screen = 0.5 * kPi;
+        zero_screen = 0.5 * keel::kPi;
     }
     return ax.theta_clockwise ? (zero_screen + theta_rad) : (zero_screen - theta_rad);
 }
@@ -99,14 +97,14 @@ bool PolarRenderer::screenToPolar(
 
     const keel::f64 scr_ang = keel::atan2(dy, dx);
     keel::f64 zero_screen = 0.0;
-    if (ax.theta_zero_loc == "top") zero_screen = -0.5 * kPi;
-    else if (ax.theta_zero_loc == "left") zero_screen = kPi;
-    else if (ax.theta_zero_loc == "bottom") zero_screen = 0.5 * kPi;
+    if (ax.theta_zero_loc == "top") zero_screen = -0.5 * keel::kPi;
+    else if (ax.theta_zero_loc == "left") zero_screen = keel::kPi;
+    else if (ax.theta_zero_loc == "bottom") zero_screen = 0.5 * keel::kPi;
 
     keel::f64 theta_rad = ax.theta_clockwise ? (scr_ang - zero_screen) : (zero_screen - scr_ang);
-    while (theta_rad < 0.0) theta_rad += 2.0 * kPi;
-    while (theta_rad >= 2.0 * kPi) theta_rad -= 2.0 * kPi;
-    out_theta_deg = theta_rad * (180.0 / kPi);
+    while (theta_rad < 0.0) theta_rad += 2.0 * keel::kPi;
+    while (theta_rad >= 2.0 * keel::kPi) theta_rad -= 2.0 * keel::kPi;
+    out_theta_deg = keel::rad_to_deg(theta_rad);
     out_r = state.r_lo + (dist / keel::as<keel::f64>(rad_px)) * keel::max(1e-12, state.r_hi - state.r_lo);
     return true;
 }
@@ -157,7 +155,7 @@ void PolarRenderer::drawPolarAxes(
 
     if (ax.x_grid) {
         for (keel::usize i = 0u; i < pticks.theta_deg.size(); ++i) {
-            const guikit::Vec2 rim_pt = polarToScreen(ax, pticks.theta_deg[i] * (kPi / 180.0), state.r_hi, state.r_lo, state.r_hi, center, rad_px);
+            const guikit::Vec2 rim_pt = polarToScreen(ax, keel::deg_to_rad(pticks.theta_deg[i]), state.r_hi, state.r_lo, state.r_hi, center, rad_px);
             canvas.DrawLine(center, rim_pt, grid_col, 0.85f);
         }
     }
@@ -287,7 +285,7 @@ void PolarRenderer::drawPolarAxes(
 
     for (keel::usize i = 0u; i < pticks.theta_deg.size(); ++i) {
         const keel::f64 deg = pticks.theta_deg[i];
-        const guikit::Vec2 lp = polarToScreen(ax, deg * (kPi / 180.0), state.r_hi, state.r_lo, state.r_hi, center, rad_px + 13.0f);
+        const guikit::Vec2 lp = polarToScreen(ax, keel::deg_to_rad(deg), state.r_hi, state.r_lo, state.r_hi, center, rad_px + 13.0f);
         const keel::StringRef lbl = (i < pticks.theta_labels.size())
             ? pticks.theta_labels[i].as_ref()
             : keel::StringRef{};
@@ -296,7 +294,7 @@ void PolarRenderer::drawPolarAxes(
         }
     }
 
-    const keel::f64 r_lbl_rad = ax.r_axis_deg * (kPi / 180.0);
+    const keel::f64 r_lbl_rad = keel::deg_to_rad(ax.r_axis_deg);
     for (keel::usize i = 0u; i < pticks.r_values.size() && i < pticks.r_labels.size(); ++i) {
         const keel::f64 rv = pticks.r_values[i];
         if (rv <= state.r_lo + r_span * 0.04) continue;

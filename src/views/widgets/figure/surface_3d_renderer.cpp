@@ -10,8 +10,6 @@ namespace numkit::ide {
 
 namespace {
 
-constexpr keel::f64 kPi = 3.14159265358979323846;
-
 struct Vec3 {
     keel::f64 x = 0.0;
     keel::f64 y = 0.0;
@@ -106,8 +104,8 @@ struct Camera3D {
         cam.box_half = {0.5, 0.5, 0.42};
     }
 
-    const keel::f64 az = st.view_az * (kPi / 180.0);
-    const keel::f64 el = st.view_el * (kPi / 180.0);
+    const keel::f64 az = keel::deg_to_rad(st.view_az);
+    const keel::f64 el = keel::deg_to_rad(st.view_el);
     const keel::f64 ca = keel::cos(az), sa = keel::sin(az);
     const keel::f64 ce = keel::cos(el), se = keel::sin(el);
 

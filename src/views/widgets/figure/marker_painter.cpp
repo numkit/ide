@@ -211,10 +211,9 @@ void MarkerPainter::drawMarker(
     case 'h': {
         const keel::usize n_pts = (m == 'p') ? 10u : 12u;
         guikit::VectorPath p;
-        constexpr keel::f32 kPi = 3.14159265f;
         for (keel::usize k = 0u; k < n_pts; ++k) {
             const keel::f32 rad = ((k % 2u) == 0u) ? (r * 1.15f) : (r * 0.5f);
-            const keel::f32 ang = -0.5f * kPi + (2.0f * kPi * keel::as<keel::f32>(k)) / keel::as<keel::f32>(n_pts);
+            const keel::f32 ang = -0.5f * keel::kPiF + (2.0f * keel::kPiF * keel::as<keel::f32>(k)) / keel::as<keel::f32>(n_pts);
             const guikit::Vec2 pt(c.x + rad * keel::cos(ang), c.y + rad * keel::sin(ang));
             if (k == 0u) p.MoveTo(pt);
             else p.LineTo(pt);
