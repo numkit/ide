@@ -10,6 +10,7 @@
 #include <guikit/surfaces/card.hpp>
 #include <guikit/surfaces/header_bar.hpp>
 #include <keel/format.h>
+#include <keel/hash.h>
 #include <keel/math.h>
 #include <numkit/ide/views/widgets/figure/axes_layout.hpp>
 #include <numkit/ide/views/widgets/figure/cartesian_2d_renderer.hpp>
@@ -24,22 +25,6 @@
 namespace numkit::ide {
 
 namespace {
-
-[[nodiscard]] keel::u64 mixU64(keel::u64 h, keel::u64 v) noexcept {
-    v ^= v >> 33u;
-    v *= 0xFF51AFD7ED558CCDULL;
-    v ^= v >> 33u;
-    return h ^ (v + 0x9E3779B97F4A7C15ULL + (h << 6u) + (h >> 2u));
-}
-
-[[nodiscard]] keel::u64 hashF64Bits(keel::f64 d) noexcept {
-    union {
-        keel::f64 f;
-        keel::u64 u;
-    } conv{};
-    conv.f = d;
-    return conv.u;
-}
 
 void drawBasicLegend(
     guikit::ICanvas& canvas,
@@ -1046,31 +1031,20 @@ void FigureView::render(
         }
 
         // Compute base-layer hash & total visual hash (including live overlays)
-        keel::u64 base_hash = mixU64(0xCBF29CE484222325ULL, m_syncedSceneGen);
-        base_hash = mixU64(base_hash, keel::as<keel::u64>(m_targetFigId));
-        base_hash = mixU64(base_hash, keel::as<keel::u64>(m_activeAxesId));
+        keel::Hasher hasher;
+        hasher.add(m_syncedSceneGen, m_targetFigId, m_activeAxesId);
         for (keel::usize i = 0u; i < m_axesStates.size(); ++i) {
             const AxesInteractiveState& s = m_axesStates[i];
-            base_hash = mixU64(base_hash, hashF64Bits(s.x_lo));
-            base_hash = mixU64(base_hash, hashF64Bits(s.x_hi));
-            base_hash = mixU64(base_hash, hashF64Bits(s.y_lo));
-            base_hash = mixU64(base_hash, hashF64Bits(s.y_hi));
-            base_hash = mixU64(base_hash, hashF64Bits(s.y2_lo));
-            base_hash = mixU64(base_hash, hashF64Bits(s.y2_hi));
-            base_hash = mixU64(base_hash, hashF64Bits(s.r_lo));
-            base_hash = mixU64(base_hash, hashF64Bits(s.r_hi));
-            base_hash = mixU64(base_hash, hashF64Bits(s.view_az));
-            base_hash = mixU64(base_hash, hashF64Bits(s.view_el));
+            hasher.add(s.x_lo, s.x_hi, s.y_lo, s.y_hi, s.y2_lo, s.y2_hi,
+                       s.r_lo, s.r_hi, s.view_az, s.view_el);
         }
+        const keel::u64 base_hash = keel::hash_u64(hasher.finish());
 
-        keel::u64 total_hash = base_hash;
-        total_hash = mixU64(total_hash, keel::as<keel::u64>(m_dragMode));
-        total_hash = mixU64(total_hash, hashF64Bits(keel::as<keel::f64>(m_dragCurMouse.x)));
-        total_hash = mixU64(total_hash, hashF64Bits(keel::as<keel::f64>(m_dragCurMouse.y)));
-        total_hash = mixU64(total_hash, keel::as<keel::u64>(m_pinnedTips.size()));
+        hasher.add(m_dragMode, m_dragCurMouse.x, m_dragCurMouse.y, m_pinnedTips.size());
         if (m_hasHoverTip) {
-            total_hash = mixU64(total_hash, m_hoverTip.point_index + 1ULL);
+            hasher.add(m_hoverTip.point_index + 1ULL);
         }
+        const keel::u64 total_hash = keel::hash_u64(hasher.finish());
 
         FigureView* self = this;
         const guikit::Response cres = guikit::CanvasWidget(

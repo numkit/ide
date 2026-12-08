@@ -12,6 +12,7 @@
 #include <guikit/overlays/context_menu.hpp>
 #include <guikit/surfaces/box.hpp>
 #include <guikit/surfaces/card.hpp>
+#include <keel/hash.h>
 #include <keel/math.h>
 #include <numkit/ide/views/widgets/figure/figure_view.hpp>
 
@@ -31,13 +32,6 @@ namespace {
         default:
             return 16.0f / 9.0f;
     }
-}
-
-[[nodiscard]] keel::u64 mixPreviewHash(keel::u64 h, keel::u64 v) noexcept {
-    v ^= v >> 33u;
-    v *= 0xFF51AFD7ED558CCDULL;
-    v ^= v >> 33u;
-    return h ^ (v + 0x9E3779B97F4A7C15ULL + (h << 6u) + (h >> 2u));
 }
 
 } // namespace
@@ -373,12 +367,9 @@ void FiguresPanel::render(
                                 }
 
                                 // Thumbnail Canvas
-                                keel::u64 preview_hash = mixPreviewHash(0xCBF29CE484222325ULL, keel::as<keel::u64>(f.node_id));
-                                preview_hash = mixPreviewHash(preview_hash, entry->synced_fig_gen);
-                                preview_hash = mixPreviewHash(preview_hash, entry->synced_scene_gen);
-                                preview_hash = mixPreviewHash(preview_hash, entry->has_data ? 1ULL : 0ULL);
-                                preview_hash = mixPreviewHash(preview_hash, keel::as<keel::u64>(cols));
-                                preview_hash = mixPreviewHash(preview_hash, keel::as<keel::u64>(keel::to_underlying(m_aspect)));
+                                const keel::u64 preview_hash = keel::hash_u64(keel::hash_args(
+                                    f.node_id, entry->synced_fig_gen, entry->synced_scene_gen,
+                                    entry->has_data, cols, m_aspect));
 
                                 const guikit::Response cres = guikit::CanvasWidget(
                                     ui,
