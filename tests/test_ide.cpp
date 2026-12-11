@@ -1757,11 +1757,78 @@ int main() {
             }
         }
 
+        // Script Editor Find / Replace overlay: Ctrl+V paste, Replace All, and Ctrl+S save via FocusWithin
+        {
+            auto sr_dir_res = keel::fs_create_temp_dir("nk_ide_find_paste_");
+            CHECK(sr_dir_res.is_ok());
+            if (sr_dir_res.is_ok()) {
+                const keel::String sr_dir = sr_dir_res.value().clone();
+                const keel::String script_p = keel::path_join(sr_dir.as_ref(), "find_paste_demo.m");
+                const keel::StringRef orig_code =
+                    "nk_sig_val = 10;\n"
+                    "nk_out_val = nk_sig_val + 20;\n";
+                CHECK(keel::fs_write_text(script_p.as_ref(), orig_code).is_ok());
+
+                CHECK(app.editorPanel().openFile(script_p.as_ref()));
+                drv.Settle(3u);
+
+                const auto code_line_r = drv.FindContainingText("nk_sig_val");
+                CHECK(code_line_r.has_value());
+                if (code_line_r.has_value()) {
+                    drv.Click(code_line_r->Center());
+                    drv.Settle(2u);
+
+                    // Open Find (Ctrl+F) and paste "nk_sig_val" via Ctrl+V without mutating script
+                    drv.PressKey(guikit::Key::F, {.ctrl = true});
+                    drv.Settle(2u);
+                    drv.GetContext().SetClipboardText("nk_sig_val");
+                    drv.PressKey(guikit::Key::V, {.ctrl = true});
+                    drv.Settle(2u);
+                    CHECK(drv.Exists("1/2") || drv.Exists("2/2"));
+                    const ScriptDocument* active_doc = app.editorPanel().activeDocument();
+                    CHECK(active_doc != nullptr);
+                    if (active_doc != nullptr) {
+                        CHECK(active_doc->text_doc.ToString().as_ref() == orig_code);
+                    }
+
+                    // Open Replace (Ctrl+H -> focuses Replace since Find is non-empty), paste "nk_gain", Replace All
+                    drv.PressKey(guikit::Key::H, {.ctrl = true});
+                    drv.Settle(2u);
+                    drv.GetContext().SetClipboardText("nk_gain");
+                    drv.PressKey(guikit::Key::V, {.ctrl = true});
+                    drv.Settle(2u);
+                    drv.PressKey(guikit::Key::Enter, {.ctrl = true, .alt = true});
+                    drv.Settle(2u);
+
+                    // While focus is STILL inside Replace InputField, Ctrl+S saves script via composite FocusWithin!
+                    drv.PressKey(guikit::Key::S, {.ctrl = true});
+                    drv.Settle(2u);
+                    if (active_doc != nullptr) {
+                        CHECK(!active_doc->isDirty());
+                    }
+                    const auto disk_res = keel::fs_read_text(script_p.as_ref());
+                    CHECK(disk_res.is_ok());
+                    if (disk_res.is_ok()) {
+                        CHECK(disk_res.value().as_ref() ==
+                              "nk_gain = 10;\n"
+                              "nk_out_val = nk_gain + 20;\n");
+                    }
+
+                    // Escape closes Find/Replace overlay and restores direct focus to editor
+                    drv.PressKey(guikit::Key::Escape);
+                    drv.Settle(2u);
+                    CHECK(!drv.Exists("Aa"));
+                }
+
+                (void)keel::fs_remove_all(sr_dir.as_ref());
+            }
+        }
+
         app.session().stop();
     }
 
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 9 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 10 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);
