@@ -1824,11 +1824,35 @@ int main() {
             }
         }
 
+        // Command Window (Console) Find AnchoredOverlay: Ctrl+F -> Ctrl+V paste searches transcript without polluting REPL prompt
+        {
+            const guikit::Rect cw_rect = drv.GetBounds(app.commandPanel().consoleId());
+            CHECK(cw_rect.w > 20.0f && cw_rect.h > 20.0f);
+            drv.Click({cw_rect.x + 36.0f, cw_rect.y + 24.0f});
+            drv.Settle(2u);
+
+            app.session().consoleBuffer().ClearInput();
+            drv.TypeText("draft_cmd = 99");
+            CHECK(app.session().consoleBuffer().Input() == "draft_cmd = 99");
+
+            drv.PressKey(guikit::Key::F, {.ctrl = true});
+            drv.Settle(2u);
+            drv.GetContext().SetClipboardText("z_echo_once");
+            drv.PressKey(guikit::Key::V, {.ctrl = true});
+            drv.Settle(2u);
+            CHECK(app.session().consoleBuffer().Input() == "draft_cmd = 99");
+            CHECK(drv.ContainsText("/"));
+
+            drv.PressKey(guikit::Key::Escape);
+            drv.Settle(2u);
+            app.session().consoleBuffer().ClearInput();
+        }
+
         app.session().stop();
     }
 
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 10 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 11 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);
