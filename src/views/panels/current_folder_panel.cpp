@@ -1,6 +1,7 @@
 #include <numkit/ide/views/panels/current_folder_panel.hpp>
 
 #include <guikit/actions/button.hpp>
+#include <guikit/backend/system_dialogs.hpp>
 #include <guikit/display/heading.hpp>
 #include <guikit/display/tag.hpp>
 #include <guikit/display/text.hpp>
@@ -15,7 +16,6 @@
 #include <keel/arena.h>
 #include <keel/format.h>
 #include <keel/fs.h>
-#include <keel/process.h>
 
 namespace numkit::ide {
 
@@ -236,41 +236,6 @@ namespace {
         case 3u: return "Medium (100 KB - 10 MB)";
         default: return "Large (> 10 MB)";
     }
-}
-
-void openInSystemFileManager(keel::StringRef path, bool select_item) {
-    if (path.empty()) {
-        return;
-    }
-#if defined(_WIN32)
-    keel::String win_path = keel::String::from(path);
-    for (keel::usize i = 0u; i < win_path.size(); ++i) {
-        if (win_path[i] == '/') {
-            win_path[i] = '\\';
-        }
-    }
-    if (select_item) {
-        const keel::String sel_arg = keel::format("/select,{}", win_path);
-        const keel::StringRef argv[2] = {"explorer.exe", sel_arg.as_ref()};
-        (void)keel::ChildProcess::spawn(keel::ArrayRef<keel::StringRef>(argv, 2u));
-    } else {
-        const keel::StringRef argv[2] = {"explorer.exe", win_path.as_ref()};
-        (void)keel::ChildProcess::spawn(keel::ArrayRef<keel::StringRef>(argv, 2u));
-    }
-#elif defined(__APPLE__)
-    if (select_item) {
-        const keel::StringRef argv[3] = {"open", "-R", path};
-        (void)keel::ChildProcess::spawn(keel::ArrayRef<keel::StringRef>(argv, 3u));
-    } else {
-        const keel::StringRef argv[2] = {"open", path};
-        (void)keel::ChildProcess::spawn(keel::ArrayRef<keel::StringRef>(argv, 2u));
-    }
-#else
-    const keel::StringRef dir_target = select_item ? keel::path_dirname(path) : path;
-    const keel::StringRef eff_target = dir_target.empty() ? path : dir_target;
-    const keel::StringRef argv[2] = {"xdg-open", eff_target};
-    (void)keel::ChildProcess::spawn(keel::ArrayRef<keel::StringRef>(argv, 2u));
-#endif
 }
 
 void collectEntries(keel::StringRef dir_path, keel::Array<keel::Arc<CachedDirNode>>& out) {
@@ -638,7 +603,10 @@ void CurrentFolderPanel::render(
                         action.kind = PendingAction::Kind::SetCwd;
                         action.path = keel::String::from(parent_dir);
                     }
-                    if (up_menu.Item("Open Parent in Explorer", {.icon = guikit::Icon::ExternalLink()})) {
+                    if (up_menu.Item("Open Parent in Explorer", {
+                        .icon = guikit::Icon::ExternalLink(),
+                        .disabled = !guikit::SupportsFileManagerReveal(ui)
+                    })) {
                         action.kind = PendingAction::Kind::OpenExplorerDir;
                         action.path = keel::String::from(parent_dir);
                     }
@@ -687,7 +655,10 @@ void CurrentFolderPanel::render(
                             action.kind = PendingAction::Kind::SetCwd;
                             action.path = node.full_path.clone();
                         }
-                        if (menu.Item("Open in Explorer", {.icon = guikit::Icon::ExternalLink()})) {
+                        if (menu.Item("Open in Explorer", {
+                            .icon = guikit::Icon::ExternalLink(),
+                            .disabled = !guikit::SupportsFileManagerReveal(ui)
+                        })) {
                             action.kind = PendingAction::Kind::OpenExplorerDir;
                             action.path = node.full_path.clone();
                         }
@@ -765,7 +736,10 @@ void CurrentFolderPanel::render(
                                 action.path = node.full_path.clone();
                             }
                         }
-                        if (menu.Item("Reveal in Explorer", {.icon = guikit::Icon::ExternalLink()})) {
+                        if (menu.Item("Reveal in Explorer", {
+                            .icon = guikit::Icon::ExternalLink(),
+                            .disabled = !guikit::SupportsFileManagerReveal(ui)
+                        })) {
                             action.kind = PendingAction::Kind::RevealExplorerItem;
                             action.path = node.full_path.clone();
                         }
@@ -899,7 +873,7 @@ void CurrentFolderPanel::render(
         if (auto bg_menu = guikit::ContextMenuOnRightClick(ui, body_res, {.size = guikit::UiSize::Sm})) {
             if (bg_menu.Item("Open Current Folder in Explorer", {
                 .icon = guikit::Icon::ExternalLink(),
-                .disabled = m_rootPath.empty()
+                .disabled = m_rootPath.empty() || !guikit::SupportsFileManagerReveal(ui)
             })) {
                 action.kind = PendingAction::Kind::OpenExplorerDir;
                 action.path = m_rootPath.clone();
@@ -1151,10 +1125,10 @@ void CurrentFolderPanel::render(
             break;
         }
         case PendingAction::Kind::OpenExplorerDir:
-            openInSystemFileManager(action.path.as_ref(), false);
+            (void)guikit::RevealInFileManager(ui, action.path.as_ref(), false);
             break;
         case PendingAction::Kind::RevealExplorerItem:
-            openInSystemFileManager(action.path.as_ref(), true);
+            (void)guikit::RevealInFileManager(ui, action.path.as_ref(), true);
             break;
         case PendingAction::Kind::CopyPath:
             ui.SetClipboardText(action.path.as_ref());

@@ -102,6 +102,9 @@ public:
     /// Opens `fig_id` (`-1` = active `gcf`) using the user's active `Figure Mode` window type (`ModalDialog` or `SeparateWindow`).
     void openFigure(keel::i32 fig_id = -1);
 
+    /// Opens or focuses `file` in a dedicated editor tab and jumps to 1-based `(line, col)`.
+    bool openScriptLocation(keel::StringRef file, keel::u32 line = 0u, keel::u32 col = 1u);
+
     /// Launches a standalone `numkit_figure` window attached directly to the live `numkit` IPC hub.
     /// Falls back to the in-IDE modal if the standalone binary cannot be located.
     bool openFigureWindow(keel::i32 fig_id = -1);

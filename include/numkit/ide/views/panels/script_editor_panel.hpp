@@ -31,10 +31,13 @@ struct ScriptDocument {
     keel::String file_path{};
     keel::String title{};
     guikit::TextDocument text_doc{};
+    guikit::CodeEditorController controller{};
 
     keel::u64 saved_revision = 0u;
     keel::u64 last_edit_revision = 0u;
     keel::u64 syntax_checked_revision = 0u;
+    keel::u64 seen_script_error_seq = 0u;
+    keel::u64 script_error_doc_revision = 0u;
     bool syntax_check_pending = false;
     keel::f64 last_edit_sec = 0.0;
     keel::usize cursor_line = 1u;
@@ -59,6 +62,15 @@ public:
 
     /// Opens an existing `.m` / text file (or focuses it if already open). Returns true on success.
     bool openFile(keel::StringRef path);
+
+    /// Opens or activates `file_or_title` in its editor tab, moves the caret to 1-based `(line, col)`, unfolds any containing block, scrolls it into view, and requests editor focus.
+    bool openLocation(
+        keel::StringRef file_or_title,
+        keel::usize line_1based = 0u,
+        keel::usize col_1based = 1u,
+        const EngineSession* session = nullptr,
+        bool request_focus = true
+    );
 
     /// Closes the tab at `idx`.
     void closeDocument(keel::usize idx) noexcept;

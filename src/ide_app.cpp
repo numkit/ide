@@ -1,6 +1,7 @@
 #include <numkit/ide/ide_app.hpp>
 
 #include <guikit/layout/column.hpp>
+#include <guikit/overlays/toast.hpp>
 #include <keel/format.h>
 #include <keel/fs.h>
 #include <keel/optional.h>
@@ -383,6 +384,19 @@ void IdeApp::syncDocumentTabsToLayout() {
     }
 }
 
+bool IdeApp::openScriptLocation(keel::StringRef file, keel::u32 line, keel::u32 col) {
+    if (!m_editor.openLocation(file, line, col, &m_session, /*request_focus=*/true)) {
+        return false;
+    }
+    if (const ScriptDocument* active = m_editor.activeDocument()) {
+        if (m_layout.HasExpandedPanel() && !m_layout.IsPanelExpanded(active->dock_id.as_ref())) {
+            (void)m_layout.RestoreExpanded();
+        }
+    }
+    syncDocumentTabsToLayout();
+    return true;
+}
+
 void IdeApp::autoOpenPausedDebugFile() {
     const keel::u64 rev = m_session.debugRevision();
     if (rev == m_lastAutoOpenedDebugRev) {
@@ -399,20 +413,12 @@ void IdeApp::autoOpenPausedDebugFile() {
         return;
     }
 
-    if (keel::fs_is_file(paused_file.as_ref())) {
-        (void)m_editor.openFile(paused_file.as_ref());
-        return;
-    }
-
-    const auto docs = m_editor.documents();
-    for (keel::usize i = 0u; i < docs.size(); ++i) {
-        const keel::StringRef doc_id = docs[i]->file_path.empty()
-            ? docs[i]->title.as_ref()
-            : docs[i]->file_path.as_ref();
-        if (doc_id == paused_file.as_ref()) {
-            m_editor.setActiveIndex(keel::as<keel::i32>(i));
-            (void)m_layout.SetActivePanel(docs[i]->dock_id.as_ref());
-            break;
+    const keel::usize paused_line = ScriptEditorPanel::resolvePausedLine(m_session);
+    if (m_editor.openLocation(paused_file.as_ref(), paused_line, 1u, &m_session, /*request_focus=*/false)) {
+        if (const ScriptDocument* active = m_editor.activeDocument()) {
+            if (m_layout.HasExpandedPanel() && !m_layout.IsPanelExpanded(active->dock_id.as_ref())) {
+                (void)m_layout.RestoreExpanded();
+            }
         }
     }
 }
@@ -641,7 +647,26 @@ void IdeApp::render(
                 .dragFlags = guikit::DockDragFlags::ToolPane,
                 .closable = true
             })) {
-                m_command.render(ui, m_session);
+                m_command.render(
+                    ui,
+                    m_session,
+                    [this, &ui](keel::StringRef file, keel::u32 line, keel::u32 col) {
+                        if (openScriptLocation(file, line, col)) {
+                            ui.RequestRepaint(2);
+                        } else {
+                            const keel::String err_msg = !m_editor.lastError().empty()
+                                ? keel::String::from(m_editor.lastError())
+                                : keel::format("Failed to open '{}'", file);
+                            (void)guikit::ShowToast(ui, {
+                                .title = "Cannot Open Script",
+                                .message = err_msg.as_ref(),
+                                .variant = guikit::UiVariant::Danger,
+                                .duration = 4.0f
+                            });
+                            ui.RequestRepaint(2);
+                        }
+                    }
+                );
             }
         }
 

@@ -39,7 +39,7 @@ set(GUIKIT_NATIVE_INSTALL OFF CACHE BOOL "" FORCE)
 
 # ── 1. Keel Foundation & IPC (zero engine dependencies) ─────────────────────
 foreach(_dep_spec IN ITEMS
-    "keel|keel::keel|../../../keelcpp/keel|../../keelcpp/keel|https://github.com/keelcpp/keel.git|b2a0535ab512ae6d363905aad000e6f4dc52f352"
+    "keel|keel::keel|../../../keelcpp/keel|../../keelcpp/keel|https://github.com/keelcpp/keel.git|404a83762a7b39094de3ccbbeec3bfd06478cb85"
     "keel_compress|keel::compress|../../../keelcpp/compress|../../keelcpp/compress|https://github.com/keelcpp/compress.git|420ebbcaae0931f8e248cc7a7bcaf524f12a54c5"
     "keel_imagefile|keel::imagefile|../../../keelcpp/imagefile|../../keelcpp/imagefile|https://github.com/keelcpp/imagefile.git|7c9d02c5b098a6e21dc2d05d49abcf243e82fe4c"
     "keel_font|keel::font|../../../keelcpp/font|../../keelcpp/font|https://github.com/keelcpp/font.git|c8e2bc910b363167c5dfe53efdba0306f10baa79"
@@ -71,9 +71,9 @@ endforeach()
 
 # ── 2. GuiKit Core, Text & Native Backends (text must precede native!) ──────
 foreach(_gk_spec IN ITEMS
-    "guikit|guikit::core|../../../guikit/bundle/guikit|../../guikit/bundle/guikit|../../guikit/guikit|https://github.com/guikit/guikit.git|7b734d6579f125d22fe4505793920b82c5d3fd0c"
+    "guikit|guikit::core|../../../guikit/bundle/guikit|../../guikit/bundle/guikit|../../guikit/guikit|https://github.com/guikit/guikit.git|5c596e8bc3d08ce19e91df0310e484993f217987"
     "guikit_text|guikit::text|../../../guikit/bundle/text|../../guikit/bundle/text|../../guikit/text|https://github.com/guikit/text.git|6f677d724d438e7807802a5a9f5b5803b4ddedcb"
-    "guikit_native|guikit::native|../../../guikit/bundle/native|../../guikit/bundle/native|../../guikit/native|https://github.com/guikit/native.git|01e0ffa15b597b3f4e305bed5e1564b535bcd33a"
+    "guikit_native|guikit::native|../../../guikit/bundle/native|../../guikit/bundle/native|../../guikit/native|https://github.com/guikit/native.git|baecb0202531ac53af1b4d3858784018886c28bf"
 )
     string(REPLACE "|" ";" _parts "${_gk_spec}")
     list(GET _parts 0 _name)
@@ -166,6 +166,7 @@ guikit_enforce_guidelines(numkit_ide_core
     SCOPE ALL
     BAN_RAW_INTS ALL
     BAN_RAW_FLOATS ALL
+    BAN_PLATFORM_MACROS ALL
     ALLOW_STDEXCEPT OFF
     ALLOW_STDEXCEPT_IN_HEADERS OFF
     WARNINGS ON
@@ -196,6 +197,7 @@ if(NUMKIT_IDE_BUILD_APP)
         SCOPE ALL
         BAN_RAW_INTS ALL
         BAN_RAW_FLOATS ALL
+        BAN_PLATFORM_MACROS ALL
         ALLOW_STDEXCEPT OFF
         ALLOW_STDEXCEPT_IN_HEADERS OFF
         WARNINGS ON
@@ -222,6 +224,7 @@ if(NUMKIT_IDE_BUILD_APP)
         SCOPE ALL
         BAN_RAW_INTS ALL
         BAN_RAW_FLOATS ALL
+        BAN_PLATFORM_MACROS ALL
         ALLOW_STDEXCEPT OFF
         ALLOW_STDEXCEPT_IN_HEADERS OFF
         WARNINGS ON
@@ -248,6 +251,7 @@ if(NUMKIT_IDE_BUILD_APP)
         SCOPE ALL
         BAN_RAW_INTS ALL
         BAN_RAW_FLOATS ALL
+        BAN_PLATFORM_MACROS ALL
         ALLOW_STDEXCEPT OFF
         ALLOW_STDEXCEPT_IN_HEADERS OFF
         WARNINGS ON
@@ -276,6 +280,7 @@ if(NUMKIT_IDE_BUILD_TESTS)
         SCOPE ALL
         BAN_RAW_INTS ALL
         BAN_RAW_FLOATS ALL
+        BAN_PLATFORM_MACROS ALL
         ALLOW_STDEXCEPT OFF
         ALLOW_STDEXCEPT_IN_HEADERS OFF
         WARNINGS ON

@@ -1,3 +1,5 @@
+#include <guikit/backend/system_dialogs.hpp>
+#include <guikit/overlays/toast.hpp>
 #include <guikit/testing/test_driver.hpp>
 #include <keel/core.h>
 #include <keel/fs.h>
@@ -1740,10 +1742,14 @@ int main() {
 
                 bool saw_callee_header = false;
                 bool saw_caller_stack = false;
+                bool header_has_structured_loc = false;
                 for (keel::usize li = 0u; li < app.session().consoleBuffer().LineCount(); ++li) {
-                    const keel::StringRef ln = app.session().consoleBuffer().Line(li).text.as_ref();
+                    const guikit::ConsoleLine& cln = app.session().consoleBuffer().Line(li);
+                    const keel::StringRef ln = cln.text.as_ref();
                     if (ln.find("Error: e2e_callee_fn.m (line 4") != keel::kInvalidIndex) {
                         saw_callee_header = true;
+                        header_has_structured_loc =
+                            !cln.locations.empty() && cln.locations[0u].line == 4u && !cln.locations[0u].file.empty();
                     }
                     if (ln.find("in <script> (") != keel::kInvalidIndex &&
                         ln.find("e2e_caller_main.m:2)") != keel::kInvalidIndex) {
@@ -1752,6 +1758,114 @@ int main() {
                 }
                 CHECK(saw_callee_header);
                 CHECK(saw_caller_stack);
+                CHECK(header_has_structured_loc);
+
+                // Evaluating a quick REPL inspection expression (`1 + 1`) succeeds (`lastEvalResponse().ok == true`)
+                // WITHOUT wiping `lastScriptErrorResponse()` so opening `e2e_callee_fn.m` still highlights the runtime error!
+                (void)app.session().eval("1 + 1");
+                CHECK(pumpUntil(drv, app, [&]() {
+                    return !app.session().isBusy() && app.session().lastEvalResponse().ok;
+                }));
+                CHECK(!app.session().lastScriptErrorResponse().ok);
+
+                // Clicking the abbreviated header `Error: e2e_callee_fn.m (line 4, ...)` in Command Window
+                // un-expands a maximized Command Window, opens `e2e_callee_fn.m` in its own dedicated tab, and jumps to line 4!
+                const keel::usize docs_before_click = app.editorPanel().documentCount();
+                (void)app.dockLayout().ExpandPanel("command");
+                drv.Settle(2u);
+                CHECK(app.dockLayout().IsPanelExpanded("command"));
+
+                guikit::Rect err_hdr_rect{};
+                for (const guikit::FoundText& ft : drv.RenderedTexts()) {
+                    if (ft.Text().find("Error: e2e_callee_fn.m (line 4") != keel::StringRef::npos) {
+                        err_hdr_rect = ft.bounds;
+                        break;
+                    }
+                }
+                CHECK(err_hdr_rect.w > 20.0f);
+                if (err_hdr_rect.w > 20.0f) {
+                    // Probe inside `"e2e_callee_fn.m (line 4..."` right after `"Error: "`
+                    const guikit::Vec2 callee_click_pt{
+                        err_hdr_rect.x + 96.0f,
+                        err_hdr_rect.Center().y
+                    };
+                    drv.Click(callee_click_pt);
+                    drv.Settle(3u);
+
+                    CHECK(!app.dockLayout().HasExpandedPanel());
+                    CHECK(app.editorPanel().documentCount() == docs_before_click + 1u);
+                    ScriptDocument* opened_callee = app.editorPanel().activeDocument();
+                    CHECK(opened_callee != nullptr);
+                    if (opened_callee != nullptr) {
+                        CHECK(opened_callee->title.as_ref() == "e2e_callee_fn.m");
+                        CHECK(opened_callee->cursor_line == 4u);
+                        CHECK(app.dockLayout().IsPanelActive(opened_callee->dock_id.as_ref()));
+                        // Runtime error diagnostic badge (`"1 error(s)"`) survived the earlier REPL `1 + 1` command!
+                        CHECK(drv.Exists("1 error(s)"));
+
+                        // Editing `e2e_callee_fn.m` immediately dismisses the stale runtime error marker!
+                        opened_callee->text_doc.SetText(
+                            "function out = e2e_callee_fn(v)\n"
+                            "a = v + 1;\n"
+                            "b = a + 2;\n"
+                            "out = b;\n"
+                            "end\n"
+                        );
+                        drv.Settle(2u);
+                        CHECK(!drv.Exists("1 error(s)"));
+                    }
+                }
+
+                // Clicking caller stack frame `in <script> (.../e2e_caller_main.m:2)` activates existing tab at line 2 WITHOUT duplicating tabs!
+                app.session().consoleBuffer().ScrollToBottom();
+                drv.Settle(2u);
+                const keel::usize docs_with_callee = app.editorPanel().documentCount();
+                guikit::Rect caller_frame_rect{};
+                for (const guikit::FoundText& ft : drv.RenderedTexts()) {
+                    if (ft.Text().find("e2e_caller_main.m:2)") != keel::StringRef::npos) {
+                        caller_frame_rect = ft.bounds;
+                        break;
+                    }
+                }
+                CHECK(caller_frame_rect.w > 20.0f);
+                if (caller_frame_rect.w > 20.0f) {
+                    const guikit::Vec2 caller_click_pt{
+                        caller_frame_rect.Right() - 24.0f,
+                        caller_frame_rect.Center().y
+                    };
+                    drv.Click(caller_click_pt);
+                    drv.Settle(3u);
+
+                    CHECK(app.editorPanel().documentCount() == docs_with_callee);
+                    const ScriptDocument* active_caller = app.editorPanel().activeDocument();
+                    CHECK(active_caller != nullptr);
+                    if (active_caller != nullptr) {
+                        CHECK(active_caller->title.as_ref() == "e2e_caller_main.m");
+                        CHECK(active_caller->cursor_line == 2u);
+                        CHECK(app.dockLayout().IsPanelActive(active_caller->dock_id.as_ref()));
+                    }
+                }
+
+                // Clicking a console link to a deleted/missing file displays a `Cannot Open Script` Danger Toast!
+                guikit::ClearToasts(drv.GetContext());
+                app.session().consoleBuffer().AppendError("  in ghost_fn (C:/nonexistent_nk_dir_xyz/ghost_missing_file.m:12)");
+                app.session().consoleBuffer().ScrollToBottom();
+                drv.Settle(2u);
+                guikit::Rect ghost_rect{};
+                for (const guikit::FoundText& ft : drv.RenderedTexts()) {
+                    if (ft.Text().find("ghost_missing_file.m:12)") != keel::StringRef::npos) {
+                        ghost_rect = ft.bounds;
+                        break;
+                    }
+                }
+                CHECK(ghost_rect.w > 20.0f);
+                if (ghost_rect.w > 20.0f) {
+                    drv.Click({ghost_rect.Right() - 24.0f, ghost_rect.Center().y});
+                    drv.Settle(2u);
+                    CHECK(guikit::GetActiveToastCount(drv.GetContext()) >= 1u);
+                    CHECK(drv.Exists("Cannot Open Script"));
+                }
+                guikit::ClearToasts(drv.GetContext());
 
                 (void)keel::fs_remove_all(err_dir.as_ref());
             }
@@ -1846,6 +1960,48 @@ int main() {
             drv.PressKey(guikit::Key::Escape);
             drv.Settle(2u);
             app.session().consoleBuffer().ClearInput();
+        }
+
+        // Platform-pure file-manager reveal service + kernel-backed fs_same_file tab deduplication
+        {
+            CHECK(!guikit::SupportsFileManagerReveal(drv.GetContext()));
+            CHECK(!guikit::RevealInFileManager(drv.GetContext(), "probe.m", true));
+
+            keel::String revealed_path;
+            bool revealed_select = false;
+            guikit::WindowHostService host_svc{};
+            host_svc.supportsFileManagerReveal = []() { return true; };
+            host_svc.revealInFileManager = [&](keel::StringRef p, bool sel) {
+                revealed_path = keel::String::from(p);
+                revealed_select = sel;
+                return !p.empty();
+            };
+            drv.GetContext().SetWindowHostService(keel::move(host_svc));
+            CHECK(guikit::SupportsFileManagerReveal(drv.GetContext()));
+            CHECK(guikit::RevealInFileManager(drv.GetContext(), "C:/workspace/demo.m", true));
+            CHECK(revealed_path.as_ref() == "C:/workspace/demo.m");
+            CHECK(revealed_select);
+            CHECK(guikit::RevealInFileManager(drv.GetContext(), "C:/workspace", false));
+            CHECK(revealed_path.as_ref() == "C:/workspace");
+            CHECK(!revealed_select);
+
+            auto tmp_res = keel::fs_create_temp_dir("nk_ide_dedup_");
+            CHECK(tmp_res.is_ok());
+            if (tmp_res.is_ok()) {
+                const keel::String dedup_dir = tmp_res.value().clone();
+                const keel::StringRef dedup_dir_name = keel::path_basename(dedup_dir.as_ref());
+                const keel::String canon_file = keel::path_join(dedup_dir.as_ref(), "dedup_probe.m");
+                CHECK(keel::fs_write_text(canon_file.as_ref(), "x = 1;\ny = 2;\n").is_ok());
+
+                CHECK(app.openScriptLocation(canon_file.as_ref(), 1u, 1u));
+                const keel::usize count_after_open = app.editorPanel().documentCount();
+                const keel::String alt_rel = keel::format("{}/../{}/dedup_probe.m", dedup_dir.as_ref(), dedup_dir_name);
+                CHECK(keel::fs_same_file(canon_file.as_ref(), alt_rel.as_ref()));
+                CHECK(app.openScriptLocation(alt_rel.as_ref(), 2u, 1u));
+                CHECK(app.editorPanel().documentCount() == count_after_open);
+
+                (void)keel::fs_remove_all(dedup_dir.as_ref());
+            }
         }
 
         app.session().stop();

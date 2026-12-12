@@ -107,6 +107,9 @@ public:
     [[nodiscard]] const DebugStateResponse& debugState() const noexcept { return m_debugState; }
     [[nodiscard]] const EvalResponse& lastEvalResponse() const noexcept { return m_lastEvalResp; }
     [[nodiscard]] keel::StringRef lastEvalScriptFile() const noexcept { return m_lastEvalScriptFile.as_ref(); }
+    [[nodiscard]] const EvalResponse& lastScriptErrorResponse() const noexcept { return m_lastScriptErrorResp; }
+    [[nodiscard]] keel::StringRef lastScriptErrorFile() const noexcept { return m_lastScriptErrorFile.as_ref(); }
+    [[nodiscard]] keel::u64 scriptErrorSeq() const noexcept { return m_scriptErrorSeq; }
     [[nodiscard]] keel::ArrayRef<WorkspaceVarEntry> workspace() const noexcept { return m_workspace; }
     [[nodiscard]] keel::ArrayRef<WireFigureSummary> figures() const noexcept { return m_figures; }
     [[nodiscard]] keel::i32 currentFigureId() const noexcept { return m_currentFigureId; }
@@ -181,6 +184,7 @@ private:
     keel::u64 m_cwdRev = 0u;
     keel::u64 m_debugRev = 0u;
     keel::u64 m_evalErrorRev = 0u;
+    keel::u64 m_scriptErrorSeq = 0u;
     keel::u64 m_figureSceneGen = 0u;
     keel::u64 m_figureListRev = 0u;
     keel::i32 m_currentFigureId = -1;
@@ -193,6 +197,8 @@ private:
     keel::String m_pendingEvalScriptFile{};
     keel::String m_lastEvalScriptFile{};
     EvalResponse m_lastEvalResp{};
+    keel::String m_lastScriptErrorFile{};
+    EvalResponse m_lastScriptErrorResp{};
     DebugStateResponse m_debugState{};
     keel::Array<WorkspaceVarEntry> m_workspace{};
     keel::Array<WireFigureSummary> m_figures{};

@@ -3,6 +3,7 @@
 #include <guikit/context.hpp>
 #include <guikit/views/console.hpp>
 #include <keel/core.h>
+#include <keel/function_ref.h>
 #include <keel/optional.h>
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
@@ -23,7 +24,13 @@ public:
     CommandPanel(const CommandPanel&) = delete;
     CommandPanel& operator=(const CommandPanel&) = delete;
 
-    void render(guikit::Context& ui, EngineSession& session);
+    using LocationClickCallback = keel::FunctionRef<void(keel::StringRef file, keel::u32 line, keel::u32 col)>;
+
+    void render(
+        guikit::Context& ui,
+        EngineSession& session,
+        LocationClickCallback on_location_click = {}
+    );
 
     [[nodiscard]] guikit::Id consoleId() const noexcept { return m_lastResponse.id; }
     [[nodiscard]] keel::f32 consoleScrollX() const noexcept { return m_lastResponse.scrollX; }

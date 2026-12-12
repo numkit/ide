@@ -5,31 +5,19 @@
 #include <guikit/layout/row.hpp>
 #include <keel/format.h>
 #include <keel/fs.h>
-#include <keel/utf8.h>
 
 namespace numkit::ide {
 
 namespace {
 
-[[nodiscard]] bool sameScriptPath(keel::StringRef a, keel::StringRef b) {
+[[nodiscard]] bool sameScriptPath(keel::StringRef a, keel::StringRef b) noexcept {
     if (a.empty() || b.empty()) {
         return false;
     }
-    const keel::String na = keel::path_normalize(a);
-    const keel::String nb = keel::path_normalize(b);
-    if (na.size() != nb.size()) {
-        return false;
+    if (keel::path_normalize_buf(a).as_ref() == keel::path_normalize_buf(b).as_ref()) {
+        return true;
     }
-#if defined(_WIN32)
-    for (keel::usize i = 0u; i < na.size(); ++i) {
-        if (keel::to_ascii_lower(na[i]) != keel::to_ascii_lower(nb[i])) {
-            return false;
-        }
-    }
-    return true;
-#else
-    return na == nb;
-#endif
+    return keel::fs_same_file(a, b);
 }
 
 [[nodiscard]] bool isSectionHeaderLine(const guikit::TextDocument& doc, keel::usize line_idx) {
@@ -66,9 +54,16 @@ void ScriptEditorPanel::newUntitled(keel::StringRef initial_code) {
 }
 
 bool ScriptEditorPanel::openFile(keel::StringRef path) {
-    const keel::String norm = keel::path_normalize(path);
+    if (path.empty()) {
+        return false;
+    }
+    auto real_res = keel::fs_realpath(path);
+    const keel::String norm = real_res.is_ok()
+        ? keel::move(real_res.value())
+        : keel::path_normalize(path);
     for (keel::usize i = 0u; i < m_docs.size(); ++i) {
-        if (m_docs[i]->file_path == norm) {
+        if (!m_docs[i]->file_path.empty() &&
+            sameScriptPath(m_docs[i]->file_path.as_ref(), norm.as_ref())) {
             m_activeTab = keel::as<keel::i32>(i);
             m_activationPending = true;
             return true;
@@ -93,6 +88,111 @@ bool ScriptEditorPanel::openFile(keel::StringRef path) {
     m_activeTab = keel::as<keel::i32>(m_docs.size() - 1u);
     m_activationPending = true;
     m_ioError.clear();
+    return true;
+}
+
+bool ScriptEditorPanel::openLocation(
+    keel::StringRef file_or_title,
+    keel::usize line_1based,
+    keel::usize col_1based,
+    const EngineSession* session,
+    bool request_focus
+) {
+    if (file_or_title.empty()) {
+        return false;
+    }
+
+    bool activated = false;
+
+    // 1. Direct match against an already-open document's canonical file path
+    for (keel::usize i = 0u; i < m_docs.size(); ++i) {
+        if (!m_docs[i]->file_path.empty() &&
+            sameScriptPath(m_docs[i]->file_path.as_ref(), file_or_title)) {
+            m_activeTab = keel::as<keel::i32>(i);
+            m_activationPending = true;
+            activated = true;
+            break;
+        }
+    }
+
+    // 2. Match unsaved / untitled open buffer by title when `file_or_title` is a bare name
+    const bool has_dir_sep =
+        (file_or_title.find('/') != keel::StringRef::npos) ||
+        (file_or_title.find('\\') != keel::StringRef::npos);
+    if (!activated && !has_dir_sep) {
+        for (keel::usize i = 0u; i < m_docs.size(); ++i) {
+            if (m_docs[i]->file_path.empty() &&
+                m_docs[i]->title.as_ref() == file_or_title) {
+                m_activeTab = keel::as<keel::i32>(i);
+                m_activationPending = true;
+                activated = true;
+                break;
+            }
+        }
+    }
+
+    // 3. Resolve path on disk (direct, relative to last evaluated script dir, or relative to session CWD)
+    if (!activated) {
+        keel::String resolved;
+        const keel::String norm = keel::path_normalize(file_or_title);
+        if (keel::fs_is_file(norm.as_ref())) {
+            resolved = norm.clone();
+        } else if (session != nullptr) {
+            const keel::StringRef base_script = !session->lastScriptErrorFile().empty()
+                ? session->lastScriptErrorFile()
+                : session->lastEvalScriptFile();
+            if (!base_script.empty()) {
+                const keel::StringRef script_dir = keel::path_dirname(base_script);
+                if (!script_dir.empty()) {
+                    keel::String cand = keel::path_normalize(keel::path_join(script_dir, file_or_title));
+                    if (keel::fs_is_file(cand.as_ref())) {
+                        resolved = keel::move(cand);
+                    }
+                }
+            }
+            if (resolved.empty() && !session->cwd().empty()) {
+                keel::String cand = keel::path_normalize(keel::path_join(session->cwd(), file_or_title));
+                if (keel::fs_is_file(cand.as_ref())) {
+                    resolved = keel::move(cand);
+                }
+            }
+        }
+
+        if (!resolved.empty()) {
+            activated = openFile(resolved.as_ref());
+        } else if (!has_dir_sep) {
+            // Fallback: bare basename matching an already-open saved tab
+            for (keel::usize i = 0u; i < m_docs.size(); ++i) {
+                const keel::StringRef doc_base = !m_docs[i]->file_path.empty()
+                    ? keel::path_basename(m_docs[i]->file_path.as_ref())
+                    : m_docs[i]->title.as_ref();
+                if (sameScriptPath(doc_base, file_or_title)) {
+                    m_activeTab = keel::as<keel::i32>(i);
+                    m_activationPending = true;
+                    activated = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    if (!activated) {
+        if (m_ioError.empty()) {
+            m_ioError = keel::format("Failed to open '{}'", file_or_title);
+        }
+        return false;
+    }
+
+    m_ioError.clear();
+
+    if (ScriptDocument* doc = activeDocument()) {
+        if (line_1based > 0u) {
+            doc->controller.NavigateTo(line_1based, col_1based > 0u ? col_1based : 1u);
+        }
+        if (request_focus) {
+            doc->controller.RequestFocus();
+        }
+    }
     return true;
 }
 
@@ -376,29 +476,7 @@ void ScriptEditorPanel::renderDocument(
     })) {
         const bool paused = session.isDebugPaused();
 
-        // ── 1. Compact Diagnostics / I/O Error Banner (only when non-empty) ─
-        if (!doc.diagnostics.empty() || !m_ioError.empty()) {
-            if (auto err_row = guikit::Row(ui, {
-                .gap = 6.0f,
-                .padding = guikit::Padding::Symmetric(4.0f, 2.0f),
-                .align = guikit::Alignment::Center
-            })) {
-                if (!doc.diagnostics.empty()) {
-                    guikit::Tag(ui, ui.Format("{} error(s)", doc.diagnostics.size()), {
-                        .size = guikit::UiSize::Sm,
-                        .variant = guikit::UiVariant::Danger
-                    });
-                }
-                if (!m_ioError.empty()) {
-                    guikit::Tag(ui, m_ioError.as_ref(), {
-                        .size = guikit::UiSize::Sm,
-                        .variant = guikit::UiVariant::Danger
-                    });
-                }
-            }
-        }
-
-        // ── 3. Debounced Syntax Check Scheduling ────────────────────────────
+        // ── 1. Debounced Syntax Check Scheduling ────────────────────────────
         const keel::u64 cur_rev = doc.text_doc.Revision();
         const keel::f64 now_sec = ui.GetCurrentTimeSec();
         if (cur_rev != doc.last_edit_revision) {
@@ -466,50 +544,81 @@ void ScriptEditorPanel::renderDocument(
                 .message = m_diagMsgOwners.back().as_ref(),
                 .code = "runtime"
             });
-        } else if (!session.lastEvalResponse().ok &&
-                   !session.lastEvalResponse().cancelled) {
-            const EvalResponse& er = session.lastEvalResponse();
-            keel::usize matched_line = 0u;
-            keel::u32 matched_col = 0u;
-            bool matched_innermost = false;
+        } else if (session.scriptErrorSeq() > 0u &&
+                   !session.lastScriptErrorResponse().ok &&
+                   !session.lastScriptErrorResponse().cancelled) {
+            const keel::u64 err_seq = session.scriptErrorSeq();
+            if (doc.seen_script_error_seq != err_seq) {
+                doc.seen_script_error_seq = err_seq;
+                doc.script_error_doc_revision = cur_rev;
+            }
+            // Automatically dismiss stale runtime error marker as soon as the user edits this document
+            if (cur_rev == doc.script_error_doc_revision) {
+                const EvalResponse& er = session.lastScriptErrorResponse();
+                keel::usize matched_line = 0u;
+                keel::u32 matched_col = 0u;
+                bool matched_innermost = false;
 
-            for (keel::usize si = 0u; si < er.error_stack.size(); ++si) {
-                const WireStackFrame& fr = er.error_stack[si];
-                if (fr.line > 0u && sameScriptPath(fr.file.as_ref(), doc_id)) {
-                    matched_line = keel::as<keel::usize>(fr.line);
-                    matched_col = (si == 0u && fr.col > 0u) ? (fr.col - 1u) : 0u;
-                    matched_innermost = (si == 0u);
-                    break;
+                for (keel::usize si = 0u; si < er.error_stack.size(); ++si) {
+                    const WireStackFrame& fr = er.error_stack[si];
+                    if (fr.line > 0u && sameScriptPath(fr.file.as_ref(), doc_id)) {
+                        matched_line = keel::as<keel::usize>(fr.line);
+                        matched_col = (si == 0u && fr.col > 0u) ? (fr.col - 1u) : 0u;
+                        matched_innermost = (si == 0u);
+                        break;
+                    }
+                }
+
+                if (matched_line == 0u && er.error_line > 0) {
+                    const keel::StringRef fallback_file = !er.error_file.empty()
+                        ? er.error_file.as_ref()
+                        : session.lastScriptErrorFile();
+                    if (sameScriptPath(fallback_file, doc_id)) {
+                        matched_line = keel::as<keel::usize>(er.error_line);
+                        matched_col = keel::as<keel::u32>(keel::max(0, er.error_col - 1));
+                        matched_innermost = true;
+                    }
+                }
+
+                if (matched_line > 0u) {
+                    m_diagCodeOwners.push_back(er.error_id.clone());
+                    if (matched_innermost || er.error_stack.empty() || er.error_stack[0u].function_name.empty()) {
+                        m_diagMsgOwners.push_back(er.error_msg.clone());
+                    } else {
+                        m_diagMsgOwners.push_back(
+                            keel::format("{} (in {})", er.error_msg, er.error_stack[0u].function_name)
+                        );
+                    }
+                    gui_diags.push_back(guikit::CodeDiagnostic{
+                        .line = matched_line,
+                        .startCol = matched_col,
+                        .severity = guikit::DiagnosticSeverity::Error,
+                        .message = m_diagMsgOwners.back().as_ref(),
+                        .code = m_diagCodeOwners.back().as_ref()
+                    });
                 }
             }
+        }
 
-            if (matched_line == 0u && er.error_line > 0) {
-                const keel::StringRef fallback_file = !er.error_file.empty()
-                    ? er.error_file.as_ref()
-                    : session.lastEvalScriptFile();
-                if (sameScriptPath(fallback_file, doc_id)) {
-                    matched_line = keel::as<keel::usize>(er.error_line);
-                    matched_col = keel::as<keel::u32>(keel::max(0, er.error_col - 1));
-                    matched_innermost = true;
+        // ── 3. Compact Diagnostics / I/O Error Banner (only when non-empty) ─
+        if (!gui_diags.empty() || !m_ioError.empty()) {
+            if (auto err_row = guikit::Row(ui, {
+                .gap = 6.0f,
+                .padding = guikit::Padding::Symmetric(4.0f, 2.0f),
+                .align = guikit::Alignment::Center
+            })) {
+                if (!gui_diags.empty()) {
+                    guikit::Tag(ui, ui.Format("{} error(s)", gui_diags.size()), {
+                        .size = guikit::UiSize::Sm,
+                        .variant = guikit::UiVariant::Danger
+                    });
                 }
-            }
-
-            if (matched_line > 0u) {
-                m_diagCodeOwners.push_back(er.error_id.clone());
-                if (matched_innermost || er.error_stack.empty() || er.error_stack[0u].function_name.empty()) {
-                    m_diagMsgOwners.push_back(er.error_msg.clone());
-                } else {
-                    m_diagMsgOwners.push_back(
-                        keel::format("{} (in {})", er.error_msg, er.error_stack[0u].function_name)
-                    );
+                if (!m_ioError.empty()) {
+                    guikit::Tag(ui, m_ioError.as_ref(), {
+                        .size = guikit::UiSize::Sm,
+                        .variant = guikit::UiVariant::Danger
+                    });
                 }
-                gui_diags.push_back(guikit::CodeDiagnostic{
-                    .line = matched_line,
-                    .startCol = matched_col,
-                    .severity = guikit::DiagnosticSeverity::Error,
-                    .message = m_diagMsgOwners.back().as_ref(),
-                    .code = m_diagCodeOwners.back().as_ref()
-                });
             }
         }
 
@@ -557,6 +666,7 @@ void ScriptEditorPanel::renderDocument(
         ed_opts.showDebugToolbar = paused_in_doc;
         ed_opts.diagnostics = gui_diags.as_ref();
         ed_opts.debugVariables = dbg_vars.as_ref();
+        ed_opts.controller = &doc.controller;
         ed_opts.size = guikit::UiSize::Sm;
         ed_opts.width = guikit::SizeMode::Stretch;
         ed_opts.height = guikit::SizeMode::Stretch;

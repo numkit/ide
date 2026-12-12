@@ -230,6 +230,32 @@ keel::Result<void> EngineSession::connect(keel::StringRef endpoint, WakeFn ui_wa
     return {};
 }
 
+namespace {
+
+[[nodiscard]] EvalResponse cloneEvalResponse(const EvalResponse& src) {
+    EvalResponse dst;
+    dst.ok = src.ok;
+    dst.cancelled = src.cancelled;
+    dst.error_line = src.error_line;
+    dst.error_col = src.error_col;
+    dst.error_id = src.error_id.clone();
+    dst.error_msg = src.error_msg.clone();
+    dst.error_file = src.error_file.clone();
+    dst.error_context = src.error_context.clone();
+    dst.error_stack.reserve(src.error_stack.size());
+    for (keel::usize i = 0u; i < src.error_stack.size(); ++i) {
+        WireStackFrame wf;
+        wf.file = src.error_stack[i].file.clone();
+        wf.function_name = src.error_stack[i].function_name.clone();
+        wf.line = src.error_stack[i].line;
+        wf.col = src.error_stack[i].col;
+        dst.error_stack.push_back(keel::move(wf));
+    }
+    return dst;
+}
+
+} // namespace
+
 void EngineSession::attachChannel(keel::ipc::IpcChannel channel, WakeFn ui_wake) {
     m_wake = keel::move(ui_wake);
     m_channel = keel::move(channel);
@@ -259,6 +285,9 @@ void EngineSession::stop() noexcept {
     m_busy = false;
     m_clientEndpoint.clear();
     m_debugState = {};
+    m_lastScriptErrorResp = {};
+    m_lastScriptErrorResp.ok = true;
+    m_lastScriptErrorFile.clear();
     m_pendingTiles.clear();
     m_pendingStats.clear();
     m_pendingInspects.clear();
@@ -338,6 +367,10 @@ keel::u32 EngineSession::refreshWorkspace() {
 
 keel::u32 EngineSession::resetWorkspace() {
     if (!m_connected) return 0u;
+    m_lastScriptErrorResp = {};
+    m_lastScriptErrorResp.ok = true;
+    m_lastScriptErrorFile.clear();
+    ++m_scriptErrorSeq;
     const keel::u32 id = nextReqId();
     if (!m_channel.send(keel::to_underlying(IdeMsgType::ResetWorkspaceReq), id).is_ok()) {
         m_connected = false;
@@ -619,10 +652,27 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
                 m_activeEvalReqId = 0u;
             }
             if (er.is_ok()) {
+                const keel::String cur_script_file = m_pendingEvalScriptFile.clone();
                 m_lastEvalResp = keel::move(er.value());
-                m_lastEvalScriptFile = m_pendingEvalScriptFile.clone();
+                m_lastEvalScriptFile = cur_script_file.clone();
                 m_pendingEvalScriptFile.clear();
                 ++m_evalErrorRev;
+
+                const bool has_script_origin =
+                    !cur_script_file.empty() ||
+                    !m_lastEvalResp.error_file.empty() ||
+                    (!m_lastEvalResp.error_stack.empty() && !m_lastEvalResp.error_stack[0u].file.empty());
+                if (!m_lastEvalResp.ok && !m_lastEvalResp.cancelled && has_script_origin) {
+                    m_lastScriptErrorResp = cloneEvalResponse(m_lastEvalResp);
+                    m_lastScriptErrorFile = cur_script_file.clone();
+                    ++m_scriptErrorSeq;
+                } else if (m_lastEvalResp.ok && !cur_script_file.empty()) {
+                    m_lastScriptErrorResp = {};
+                    m_lastScriptErrorResp.ok = true;
+                    m_lastScriptErrorFile.clear();
+                    ++m_scriptErrorSeq;
+                }
+
                 if (!m_lastEvalResp.ok) {
                     if (m_lastEvalResp.cancelled) {
                         m_console.AppendWarning("^C Execution interrupted");
@@ -631,24 +681,52 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
                             ? keel::String{}
                             : keel::format(" ({})", m_lastEvalResp.error_context);
                         keel::String formatted;
+                        keel::Array<guikit::ConsoleLocationSpan> loc_spans;
+
+                        const keel::StringRef header_target = !m_lastEvalResp.error_file.empty()
+                            ? m_lastEvalResp.error_file.as_ref()
+                            : m_lastEvalScriptFile.as_ref();
+
                         if (!m_lastEvalResp.error_file.empty() && m_lastEvalResp.error_line > 0) {
                             const keel::StringRef base = keel::path_basename(m_lastEvalResp.error_file.as_ref());
-                            formatted = keel::format(
-                                "Error: {} (line {}, column {}): {}{}",
-                                base.empty() ? m_lastEvalResp.error_file.as_ref() : base,
-                                m_lastEvalResp.error_line,
-                                m_lastEvalResp.error_col,
-                                m_lastEvalResp.error_msg,
-                                ctx
-                            );
-                        } else if (m_lastEvalResp.error_line > 0) {
-                            formatted = keel::format(
-                                "Error: {}{} (line {}, column {})",
-                                m_lastEvalResp.error_msg,
-                                ctx,
+                            const keel::StringRef disp_file = base.empty() ? m_lastEvalResp.error_file.as_ref() : base;
+                            formatted = keel::String::from("Error: ");
+                            const keel::usize loc_start = formatted.size();
+                            keel::format_into(
+                                formatted,
+                                "{} (line {}, column {})",
+                                disp_file,
                                 m_lastEvalResp.error_line,
                                 m_lastEvalResp.error_col
                             );
+                            const keel::usize loc_len = formatted.size() - loc_start;
+                            keel::format_into(formatted, ": {}{}", m_lastEvalResp.error_msg, ctx);
+                            loc_spans.push_back(guikit::ConsoleLocationSpan{
+                                .startCol = keel::as<keel::u32>(loc_start),
+                                .length = keel::as<keel::u32>(loc_len),
+                                .file = keel::String::from(header_target),
+                                .line = keel::as<keel::u32>(m_lastEvalResp.error_line),
+                                .column = keel::as<keel::u32>(keel::max(0, m_lastEvalResp.error_col))
+                            });
+                        } else if (m_lastEvalResp.error_line > 0) {
+                            formatted = keel::format("Error: {}{} ", m_lastEvalResp.error_msg, ctx);
+                            const keel::usize loc_start = formatted.size();
+                            keel::format_into(
+                                formatted,
+                                "(line {}, column {})",
+                                m_lastEvalResp.error_line,
+                                m_lastEvalResp.error_col
+                            );
+                            const keel::usize loc_len = formatted.size() - loc_start;
+                            if (!header_target.empty()) {
+                                loc_spans.push_back(guikit::ConsoleLocationSpan{
+                                    .startCol = keel::as<keel::u32>(loc_start),
+                                    .length = keel::as<keel::u32>(loc_len),
+                                    .file = keel::String::from(header_target),
+                                    .line = keel::as<keel::u32>(m_lastEvalResp.error_line),
+                                    .column = keel::as<keel::u32>(keel::max(0, m_lastEvalResp.error_col))
+                                });
+                            }
                         } else {
                             formatted = keel::format("Error: {}{}", m_lastEvalResp.error_msg, ctx);
                         }
@@ -657,15 +735,43 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
                             for (keel::usize si = 0u; si < m_lastEvalResp.error_stack.size(); ++si) {
                                 const WireStackFrame& fr = m_lastEvalResp.error_stack[si];
                                 if (!fr.file.empty() && fr.line > 0u) {
-                                    keel::format_into(formatted, "\n  in {} ({}:{})", fr.function_name, fr.file, fr.line);
+                                    keel::format_into(formatted, "\n  in {} (", fr.function_name);
+                                    const keel::usize fr_start = formatted.size();
+                                    keel::format_into(formatted, "{}:{}", fr.file, fr.line);
+                                    const keel::usize fr_len = formatted.size() - fr_start;
+                                    formatted.push_back(')');
+                                    loc_spans.push_back(guikit::ConsoleLocationSpan{
+                                        .startCol = keel::as<keel::u32>(fr_start),
+                                        .length = keel::as<keel::u32>(fr_len),
+                                        .file = fr.file.clone(),
+                                        .line = fr.line,
+                                        .column = fr.col
+                                    });
                                 } else if (fr.line > 0u) {
-                                    keel::format_into(formatted, "\n  in {} (line {})", fr.function_name, fr.line);
+                                    keel::format_into(formatted, "\n  in {} (", fr.function_name);
+                                    const keel::usize fr_start = formatted.size();
+                                    keel::format_into(formatted, "line {}", fr.line);
+                                    const keel::usize fr_len = formatted.size() - fr_start;
+                                    formatted.push_back(')');
+                                    if (!m_lastEvalScriptFile.empty()) {
+                                        loc_spans.push_back(guikit::ConsoleLocationSpan{
+                                            .startCol = keel::as<keel::u32>(fr_start),
+                                            .length = keel::as<keel::u32>(fr_len),
+                                            .file = m_lastEvalScriptFile.clone(),
+                                            .line = fr.line,
+                                            .column = fr.col
+                                        });
+                                    }
                                 } else {
                                     keel::format_into(formatted, "\n  in {}", fr.function_name);
                                 }
                             }
                         }
-                        m_console.AppendError(formatted.as_ref());
+                        m_console.AppendWithLocations(
+                            formatted.as_ref(),
+                            loc_spans.as_ref(),
+                            guikit::ConsoleEntryKind::Error
+                        );
                     }
                 }
             }
@@ -796,7 +902,29 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
                 m_debugState = keel::move(dr.value());
                 ++m_debugRev;
                 if (!m_debugState.paused && !m_debugState.error_msg.empty()) {
-                    m_console.AppendError(keel::format("Error: {}", m_debugState.error_msg).as_ref());
+                    if (!m_debugState.script_file.empty() && m_debugState.line > 0u) {
+                        const keel::StringRef base = keel::path_basename(m_debugState.script_file.as_ref());
+                        const keel::StringRef disp_file = base.empty() ? m_debugState.script_file.as_ref() : base;
+                        keel::String msg = keel::String::from("Error: ");
+                        const keel::usize loc_start = msg.size();
+                        keel::format_into(msg, "{} (line {})", disp_file, m_debugState.line);
+                        const keel::usize loc_len = msg.size() - loc_start;
+                        keel::format_into(msg, ": {}", m_debugState.error_msg);
+                        const guikit::ConsoleLocationSpan span{
+                            .startCol = keel::as<keel::u32>(loc_start),
+                            .length = keel::as<keel::u32>(loc_len),
+                            .file = m_debugState.script_file.clone(),
+                            .line = keel::as<keel::u32>(m_debugState.line),
+                            .column = 1u
+                        };
+                        m_console.AppendWithLocations(
+                            msg.as_ref(),
+                            keel::ArrayRef<guikit::ConsoleLocationSpan>(&span, 1u),
+                            guikit::ConsoleEntryKind::Error
+                        );
+                    } else {
+                        m_console.AppendError(keel::format("Error: {}", m_debugState.error_msg).as_ref());
+                    }
                 }
             }
             break;

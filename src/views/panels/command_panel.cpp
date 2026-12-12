@@ -42,7 +42,11 @@ void CommandPanel::requestCompletion(EngineSession& session, keel::StringRef inp
     );
 }
 
-void CommandPanel::render(guikit::Context& ui, EngineSession& session) {
+void CommandPanel::render(
+    guikit::Context& ui,
+    EngineSession& session,
+    LocationClickCallback on_location_click
+) {
     guikit::ConsoleBuffer& buf = session.consoleBuffer();
     m_boundBuffer = &buf;
     if (m_pendingZoom.has_value()) {
@@ -77,6 +81,13 @@ void CommandPanel::render(guikit::Context& ui, EngineSession& session) {
         } else {
             session.cancelEval();
         }
+    }
+    if (m_lastResponse.locationClicked && !m_lastResponse.clickedFile.empty() && on_location_click) {
+        on_location_click(
+            m_lastResponse.clickedFile,
+            m_lastResponse.clickedLine,
+            m_lastResponse.clickedColumn
+        );
     }
 }
 
