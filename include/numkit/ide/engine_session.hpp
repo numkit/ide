@@ -77,6 +77,9 @@ public:
     keel::u32 requestComplete(keel::StringRef prefix, CompleteCallback on_done);
     keel::u32 requestCwd();
     keel::u32 setCwd(keel::StringRef path);
+
+    /// Pre-seeds the initial working directory (applied immediately to `cwd()` and sent on `start()` if still valid).
+    void setInitialCwd(keel::StringRef path);
     keel::u32 checkSyntax(keel::StringRef code, SyntaxCallback on_done);
     keel::u32 debugStart(const DebugStartRequest& req);
     keel::u32 debugStep(const DebugStepRequest& req);

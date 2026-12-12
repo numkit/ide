@@ -197,7 +197,11 @@ keel::Result<void> EngineSession::start(keel::StringRef numkit_exe_path, WakeFn 
     m_ownsEngine = true;
     attachChannel(keel::move(conn_res.value()), keel::move(ui_wake));
 
-    (void)requestCwd();
+    if (!m_cwd.empty() && keel::fs_is_dir(m_cwd.as_ref())) {
+        (void)setCwd(m_cwd.as_ref());
+    } else {
+        (void)requestCwd();
+    }
     (void)refreshWorkspace();
     (void)requestFigureList();
     return {};
@@ -224,7 +228,11 @@ keel::Result<void> EngineSession::connect(keel::StringRef endpoint, WakeFn ui_wa
     m_ownsEngine = false;
     attachChannel(keel::move(ch_res.value()), keel::move(ui_wake));
 
-    (void)requestCwd();
+    if (!m_cwd.empty() && keel::fs_is_dir(m_cwd.as_ref())) {
+        (void)setCwd(m_cwd.as_ref());
+    } else {
+        (void)requestCwd();
+    }
     (void)refreshWorkspace();
     (void)requestFigureList();
     return {};
@@ -468,6 +476,13 @@ keel::u32 EngineSession::setCwd(keel::StringRef path) {
         (void)m_channel.send(frame.value());
     }
     return id;
+}
+
+void EngineSession::setInitialCwd(keel::StringRef path) {
+    if (!path.empty() && keel::fs_is_dir(path)) {
+        m_cwd = keel::path_normalize(path);
+        ++m_cwdRev;
+    }
 }
 
 keel::u32 EngineSession::checkSyntax(keel::StringRef code, SyntaxCallback on_done) {

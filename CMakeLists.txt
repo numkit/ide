@@ -71,7 +71,7 @@ endforeach()
 
 # ── 2. GuiKit Core, Text & Native Backends (text must precede native!) ──────
 foreach(_gk_spec IN ITEMS
-    "guikit|guikit::core|../../../guikit/bundle/guikit|../../guikit/bundle/guikit|../../guikit/guikit|https://github.com/guikit/guikit.git|9a793907c35ffd5c0790a27c1a9b28b022066337"
+    "guikit|guikit::core|../../../guikit/bundle/guikit|../../guikit/bundle/guikit|../../guikit/guikit|https://github.com/guikit/guikit.git|8a634fbecd1203980fdf6e66c53778a91ce37a14"
     "guikit_text|guikit::text|../../../guikit/bundle/text|../../guikit/bundle/text|../../guikit/text|https://github.com/guikit/text.git|6f677d724d438e7807802a5a9f5b5803b4ddedcb"
     "guikit_native|guikit::native|../../../guikit/bundle/native|../../guikit/bundle/native|../../guikit/native|https://github.com/guikit/native.git|baecb0202531ac53af1b4d3858784018886c28bf"
 )
@@ -117,6 +117,7 @@ set(NUMKIT_IDE_CORE_SOURCES
     src/value_formatter.cpp
     src/tile_cache.cpp
     src/engine_session.cpp
+    src/ide_session_state.cpp
     src/views/chrome/title_bar.cpp
     src/views/chrome/ide_toolbar.cpp
     src/views/chrome/ide_status_bar.cpp

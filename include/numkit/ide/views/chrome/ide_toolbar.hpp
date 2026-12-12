@@ -28,6 +28,7 @@ struct IdeViewToggles {
     IdeSurfaceMode* inspect_mode = nullptr;
     IdeSurfaceMode* figure_mode = nullptr;
     guikit::ThemePreset theme_preset = guikit::ThemePreset::Dark;
+    guikit::SyntaxPreset syntax_preset = guikit::SyntaxPreset::Auto;
 };
 
 /// Engine and debugger behavior toggles bound to the `Engine` menu inside `IdeToolbar`.
@@ -56,6 +57,7 @@ struct IdeToolbarCallbacks {
     keel::Function<void(IdeSurfaceMode mode)> on_select_inspect_mode{};
     keel::Function<void(IdeSurfaceMode mode)> on_select_figure_mode{};
     keel::Function<void(guikit::ThemePreset preset)> on_select_theme{};
+    keel::Function<void(guikit::SyntaxPreset preset)> on_select_syntax_theme{};
 };
 
 /// Unified top IDE toolbar composing compact `File / Engine / View` menus, `RunControlsBar`, and `WorkingDirBar`.

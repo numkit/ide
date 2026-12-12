@@ -4,6 +4,8 @@
 #include <guikit/overlays/toast.hpp>
 #include <keel/format.h>
 #include <keel/fs.h>
+#include <keel/hash.h>
+#include <keel/math.h>
 #include <keel/optional.h>
 #include <numkit/ide/value_formatter.hpp>
 
@@ -14,6 +16,9 @@ IdeApp::IdeApp() {
 }
 
 IdeApp::~IdeApp() {
+    if (!m_sessionFilePath.empty()) {
+        (void)saveSessionState(nullptr);
+    }
     if (m_alive) {
         *m_alive = false;
     }
@@ -78,6 +83,265 @@ void IdeApp::setThemePreset(guikit::ThemePreset preset) noexcept {
     m_pendingThemeApply = true;
 }
 
+void IdeApp::setSyntaxPreset(guikit::SyntaxPreset preset) noexcept {
+    m_syntaxPreset = preset;
+    m_syntaxInitialized = true;
+    m_pendingSyntaxApply = true;
+}
+
+keel::u64 IdeApp::computeSessionDirtyHash() const noexcept {
+    keel::u64 h = keel::hash_args(
+        m_lastWindowWidth,
+        m_lastWindowHeight,
+        m_lastWindowMaximized,
+        keel::to_underlying(m_themePreset),
+        keel::to_underlying(m_syntaxPreset),
+        keel::to_underlying(m_inspectMode),
+        keel::to_underlying(m_figureMode),
+        m_autoOpenFigures,
+        m_autoOpenPausedFile,
+        m_editor.stopOnError(),
+        m_showFiles,
+        m_showWorkspace,
+        m_showFigures,
+        m_showCommand,
+        m_session.cwd(),
+        m_layout.Revision(),
+        m_editor.activeIndex()
+    );
+    const auto docs = m_editor.documents();
+    for (keel::usize i = 0u; i < docs.size(); ++i) {
+        const ScriptDocument& d = *docs[i];
+        if (d.file_path.empty()) {
+            continue;
+        }
+        keel::hash_append(
+            h,
+            d.file_path.as_ref(),
+            d.dock_id.as_ref(),
+            d.controller.CursorLine(),
+            d.controller.CursorColumn(),
+            keel::round_i32(keel::as<keel::f32>(d.controller.ScrollY())),
+            keel::round_i32(d.controller.Zoom() * 100.0f),
+            d.breakpoints.size()
+        );
+        for (keel::usize b = 0u; b < d.breakpoints.size(); ++b) {
+            keel::hash_append(h, d.breakpoints[b]);
+        }
+    }
+    return h;
+}
+
+IdeSessionState IdeApp::captureSessionState(const guikit::MainWindow* window) const {
+    IdeSessionState st{};
+    if (window != nullptr) {
+        const keel::i32 rw = window->GetRestoredLogicalWidth();
+        const keel::i32 rh = window->GetRestoredLogicalHeight();
+        st.window_width = (rw >= 320) ? rw : m_lastWindowWidth;
+        st.window_height = (rh >= 240) ? rh : m_lastWindowHeight;
+        st.window_maximized = window->IsMaximized();
+    } else {
+        st.window_width = m_lastWindowWidth;
+        st.window_height = m_lastWindowHeight;
+        st.window_maximized = m_lastWindowMaximized;
+    }
+
+    st.theme_preset = m_themePreset;
+    st.syntax_preset = m_syntaxPreset;
+    st.inspect_mode = m_inspectMode;
+    st.figure_mode = m_figureMode;
+    st.auto_open_figures = m_autoOpenFigures;
+    st.auto_open_paused_file = m_autoOpenPausedFile;
+    st.stop_on_error = m_editor.stopOnError();
+    st.show_files = m_showFiles;
+    st.show_workspace = m_showWorkspace;
+    st.show_figures = m_showFigures;
+    st.show_command = m_showCommand;
+
+    if (!m_session.cwd().empty()) {
+        st.working_directory = keel::path_normalize(m_session.cwd());
+    } else if (!m_folder.displayedPath().empty()) {
+        st.working_directory = keel::path_normalize(m_folder.displayedPath());
+    } else if (auto cur = keel::fs_current_dir(); cur.is_ok()) {
+        st.working_directory = keel::path_normalize(cur.value().as_ref());
+    }
+
+    const auto docs = m_editor.documents();
+    st.open_files.reserve(docs.size());
+    for (keel::usize i = 0u; i < docs.size(); ++i) {
+        const ScriptDocument& doc = *docs[i];
+        if (doc.file_path.empty()) {
+            continue;
+        }
+        IdeSavedOpenFile f{};
+        f.path = keel::path_normalize(doc.file_path.as_ref());
+        f.dock_id = doc.dock_id.clone();
+        f.cursor_line = keel::as<keel::u32>(keel::max<keel::usize>(1u, doc.controller.CursorLine()));
+        f.cursor_col = keel::as<keel::u32>(keel::max<keel::usize>(1u, doc.controller.CursorColumn()));
+        f.scroll_x = doc.controller.ScrollX();
+        f.scroll_y = doc.controller.ScrollY();
+        f.zoom = doc.controller.Zoom();
+        f.breakpoints.reserve(doc.breakpoints.size());
+        for (keel::usize b = 0u; b < doc.breakpoints.size(); ++b) {
+            f.breakpoints.push_back(keel::as<keel::u32>(doc.breakpoints[b]));
+        }
+        st.open_files.push_back(keel::move(f));
+    }
+
+    if (const ScriptDocument* active = m_editor.activeDocument()) {
+        if (!active->file_path.empty()) {
+            st.active_file = keel::path_normalize(active->file_path.as_ref());
+        }
+    }
+
+    st.dock_layout = m_layout.SaveLayout();
+    return st;
+}
+
+void IdeApp::applySessionState(const IdeSessionState& state) {
+    m_lastWindowWidth = keel::clamp<keel::i32>(state.window_width, 320, 16384);
+    m_lastWindowHeight = keel::clamp<keel::i32>(state.window_height, 240, 16384);
+    m_lastWindowMaximized = state.window_maximized;
+
+    setThemePreset(state.theme_preset);
+    setSyntaxPreset(state.syntax_preset);
+
+    m_inspectMode = state.inspect_mode;
+    m_figureMode = state.figure_mode;
+    m_autoOpenFigures = state.auto_open_figures;
+    m_autoOpenPausedFile = state.auto_open_paused_file;
+    m_editor.setStopOnError(state.stop_on_error);
+
+    if (!state.working_directory.empty() && keel::fs_is_dir(state.working_directory.as_ref())) {
+        m_session.setInitialCwd(state.working_directory.as_ref());
+        if (m_session.isConnected()) {
+            (void)m_session.setCwd(state.working_directory.as_ref());
+        }
+        m_folder.refresh();
+    }
+
+    (void)m_editor.restoreSavedFiles(state.open_files.as_ref(), state.active_file.as_ref());
+
+    const auto docs = m_editor.documents();
+    const bool loaded_layout = !state.dock_layout.empty() && m_layout.LoadLayout(state.dock_layout.as_ref());
+    if (loaded_layout) {
+        m_showFiles = state.show_files;
+        m_showWorkspace = state.show_workspace;
+        m_showFigures = state.show_figures;
+        m_showCommand = state.show_command;
+
+        // Collect all `doc_*` IDs present in the loaded layout and re-bind them to `"scripts"`
+        // before docking newly opened docs and pruning orphaned `doc_*` IDs (preserves split ratios!).
+        keel::Array<keel::String> layout_doc_ids;
+        const auto nodes = m_layout.Nodes();
+        for (keel::usize ni = 0u; ni < nodes.size(); ++ni) {
+            if (nodes[ni].kind != guikit::DockNodeKind::Tabs) {
+                continue;
+            }
+            for (keel::usize pi = 0u; pi < nodes[ni].panelIds.size(); ++pi) {
+                const keel::StringRef pid = nodes[ni].panelIds[pi].as_ref();
+                if (pid.starts_with("doc_")) {
+                    layout_doc_ids.push_back(keel::String::from(pid));
+                }
+            }
+        }
+        const auto floats = m_layout.FloatingCards();
+        for (keel::usize fi = 0u; fi < floats.size(); ++fi) {
+            const keel::StringRef pid = floats[fi].panelId.as_ref();
+            if (pid.starts_with("doc_")) {
+                layout_doc_ids.push_back(keel::String::from(pid));
+            }
+        }
+        for (keel::usize i = 0u; i < layout_doc_ids.size(); ++i) {
+            m_layout.SetPanelGroup(layout_doc_ids[i].as_ref(), "scripts");
+        }
+
+        for (keel::usize i = 0u; i < docs.size(); ++i) {
+            dockDocumentTabId(docs[i]->dock_id.as_ref(), false);
+        }
+
+        for (keel::usize i = 0u; i < layout_doc_ids.size(); ++i) {
+            bool open_now = false;
+            for (keel::usize j = 0u; j < docs.size(); ++j) {
+                if (docs[j]->dock_id == layout_doc_ids[i]) {
+                    open_now = true;
+                    break;
+                }
+            }
+            if (!open_now) {
+                (void)m_layout.RemovePanel(layout_doc_ids[i].as_ref());
+            }
+        }
+
+        if (!m_showFiles)     (void)m_layout.ClosePanel("files");
+        if (!m_showWorkspace) (void)m_layout.ClosePanel("workspace");
+        if (!m_showFigures)   (void)m_layout.ClosePanel("figures");
+        if (!m_showCommand)   (void)m_layout.ClosePanel("command");
+
+        if (const ScriptDocument* active = m_editor.activeDocument()) {
+            (void)m_layout.SetActivePanel(active->dock_id.as_ref());
+        } else if (!docs.empty()) {
+            (void)m_layout.SetActivePanel(docs[0u]->dock_id.as_ref());
+        }
+        (void)m_editor.consumeActivationRequest();
+
+        m_trackedDocIds.clear();
+        for (keel::usize i = 0u; i < docs.size(); ++i) {
+            m_trackedDocIds.push_back(docs[i]->dock_id.clone());
+        }
+    } else {
+        resetLayout();
+        m_showFiles = state.show_files;
+        m_showWorkspace = state.show_workspace;
+        m_showFigures = state.show_figures;
+        m_showCommand = state.show_command;
+        if (!m_showFiles)     (void)m_layout.ClosePanel("files");
+        if (!m_showWorkspace) (void)m_layout.ClosePanel("workspace");
+        if (!m_showFigures)   (void)m_layout.ClosePanel("figures");
+        if (!m_showCommand)   (void)m_layout.ClosePanel("command");
+    }
+
+    m_lastSavedSessionHash = computeSessionDirtyHash();
+    m_hasSessionHashBaseline = true;
+    m_sessionSavePending = false;
+}
+
+void IdeApp::setSessionFilePath(keel::StringRef file_path) {
+    m_sessionFilePath = keel::String::from(file_path);
+    m_lastSavedSessionHash = computeSessionDirtyHash();
+    m_hasSessionHashBaseline = true;
+    m_sessionSavePending = false;
+}
+
+bool IdeApp::enableSessionPersistence(keel::StringRef custom_path) {
+    m_sessionFilePath = custom_path.empty()
+        ? defaultIdeSessionFilePath()
+        : keel::String::from(custom_path);
+    IdeSessionState loaded{};
+    if (loadIdeSessionFromFile(m_sessionFilePath.as_ref(), loaded)) {
+        applySessionState(loaded);
+        return true;
+    }
+    m_lastSavedSessionHash = computeSessionDirtyHash();
+    m_hasSessionHashBaseline = true;
+    m_sessionSavePending = false;
+    return false;
+}
+
+bool IdeApp::saveSessionState(const guikit::MainWindow* window) {
+    if (m_sessionFilePath.empty()) {
+        return false;
+    }
+    const IdeSessionState st = captureSessionState(window);
+    if (!saveIdeSessionToFile(m_sessionFilePath.as_ref(), st)) {
+        return false;
+    }
+    m_lastSavedSessionHash = computeSessionDirtyHash();
+    m_hasSessionHashBaseline = true;
+    m_sessionSavePending = false;
+    return true;
+}
+
 void IdeApp::applyPendingTheme(guikit::Context& ui, guikit::MainWindow* window) {
     if (!m_themeInitialized && !m_pendingThemeApply) {
         m_themePreset = (window != nullptr)
@@ -85,16 +349,35 @@ void IdeApp::applyPendingTheme(guikit::Context& ui, guikit::MainWindow* window) 
             : ui.GetTheme().preset;
         m_themeInitialized = true;
     }
+    if (!m_syntaxInitialized && !m_pendingSyntaxApply) {
+        m_syntaxPreset = (window != nullptr)
+            ? window->GetShellSyntaxPreset()
+            : ui.GetTheme().syntaxPreset;
+        m_syntaxInitialized = true;
+    }
 
     if (m_pendingThemeApply) {
         m_pendingThemeApply = false;
+        m_pendingSyntaxApply = false;
         if (window != nullptr) {
             window->SetShellThemePreset(m_themePreset);
+            window->SetShellSyntaxPreset(m_syntaxPreset);
         } else {
             guikit::UiTheme th = guikit::UiTheme::FromPreset(m_themePreset);
             th.SetShellStyle(ui.GetTheme().shellStyle);
+            th.SetSyntaxPreset(m_syntaxPreset);
             ui.SetTheme(th);
             ui.SetClearColor(th.palette.background);
+            ui.InvalidateAll();
+        }
+    } else if (m_pendingSyntaxApply) {
+        m_pendingSyntaxApply = false;
+        if (window != nullptr) {
+            window->SetShellSyntaxPreset(m_syntaxPreset);
+        } else {
+            guikit::UiTheme th = ui.GetTheme();
+            th.SetSyntaxPreset(m_syntaxPreset);
+            ui.SetTheme(th);
             ui.InvalidateAll();
         }
     }
@@ -429,6 +712,13 @@ void IdeApp::render(
     keel::StringRef backend_summary
 ) {
     applyPendingTheme(ui, window);
+    if (window != nullptr) {
+        const keel::i32 rw = window->GetRestoredLogicalWidth();
+        const keel::i32 rh = window->GetRestoredLogicalHeight();
+        if (rw >= 320) m_lastWindowWidth = rw;
+        if (rh >= 240) m_lastWindowHeight = rh;
+        m_lastWindowMaximized = window->IsMaximized();
+    }
     m_session.poll();
     reapFinishedInspectors();
     autoOpenPausedDebugFile();
@@ -471,7 +761,8 @@ void IdeApp::render(
                 .auto_open_figures = &m_autoOpenFigures,
                 .inspect_mode = &m_inspectMode,
                 .figure_mode = &m_figureMode,
-                .theme_preset = m_themePreset
+                .theme_preset = m_themePreset,
+                .syntax_preset = m_syntaxPreset
             },
             IdeToolbarCallbacks{
                 .on_new_script = [this]() {
@@ -500,6 +791,9 @@ void IdeApp::render(
                     (void)startEngine();
                 },
                 .on_exit = [this, window]() {
+                    if (!m_sessionFilePath.empty()) {
+                        (void)saveSessionState(window);
+                    }
                     m_session.stop();
                     if (window != nullptr) {
                         window->Close();
@@ -537,6 +831,10 @@ void IdeApp::render(
                 },
                 .on_select_theme = [this, &ui, window](guikit::ThemePreset preset) {
                     setThemePreset(preset);
+                    applyPendingTheme(ui, window);
+                },
+                .on_select_syntax_theme = [this, &ui, window](guikit::SyntaxPreset preset) {
+                    setSyntaxPreset(preset);
                     applyPendingTheme(ui, window);
                 }
             }
@@ -702,6 +1000,25 @@ void IdeApp::render(
             (void)m_session.setCwd(selected_dir);
             m_folder.refresh();
         });
+    }
+
+    if (!m_sessionFilePath.empty()) {
+        const keel::u64 cur_hash = computeSessionDirtyHash();
+        if (!m_hasSessionHashBaseline) {
+            m_lastSavedSessionHash = cur_hash;
+            m_hasSessionHashBaseline = true;
+        } else if (cur_hash != m_lastSavedSessionHash) {
+            if (!m_sessionSavePending || cur_hash != m_pendingSessionHash) {
+                m_pendingSessionHash = cur_hash;
+                m_sessionSavePending = true;
+                m_lastSessionDirtySec = ui.GetCurrentTimeSec();
+            }
+            if (m_sessionSavePending && (ui.GetCurrentTimeSec() - m_lastSessionDirtySec) >= 0.40) {
+                (void)saveSessionState(window);
+            }
+        } else {
+            m_sessionSavePending = false;
+        }
     }
 }
 

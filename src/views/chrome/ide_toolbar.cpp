@@ -257,6 +257,19 @@ void IdeToolbar::render(
                         ui.PopId();
                     }
                 }
+                if (auto etm = view.SubMenu("Editor Theme")) {
+                    guikit::SyntaxPreset cur_syntax = view_toggles.syntax_preset;
+                    for (keel::usize i = 0u; i < guikit::kSyntaxPresetCount; ++i) {
+                        ui.PushId(keel::as<keel::i32>(100u + i));
+                        const guikit::SyntaxPreset sp = keel::from_underlying<guikit::SyntaxPreset>(i);
+                        if (etm.Radio(guikit::SyntaxPresetName(sp), cur_syntax, sp, {.keepOpen = true}).changed) {
+                            if (cb.on_select_syntax_theme) {
+                                cb.on_select_syntax_theme(cur_syntax);
+                            }
+                        }
+                        ui.PopId();
+                    }
+                }
             }
         }
 

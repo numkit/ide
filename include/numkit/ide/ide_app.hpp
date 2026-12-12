@@ -9,6 +9,7 @@
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
+#include <numkit/ide/ide_session_state.hpp>
 #include <numkit/ide/views/chrome/ide_status_bar.hpp>
 #include <numkit/ide/views/chrome/ide_toolbar.hpp>
 #include <numkit/ide/views/chrome/title_bar.hpp>
@@ -92,6 +93,25 @@ public:
     [[nodiscard]] guikit::ThemePreset themePreset() const noexcept { return m_themePreset; }
     void setThemePreset(guikit::ThemePreset preset) noexcept;
 
+    [[nodiscard]] guikit::SyntaxPreset syntaxPreset() const noexcept { return m_syntaxPreset; }
+    void setSyntaxPreset(guikit::SyntaxPreset preset) noexcept;
+
+    /// Captures a complete snapshot of themes, view toggles, working directory, open files, dock layout, and window geometry.
+    [[nodiscard]] IdeSessionState captureSessionState(const guikit::MainWindow* window = nullptr) const;
+
+    /// Applies a loaded `IdeSessionState` snapshot (themes, working directory, open files, and dock layout).
+    void applySessionState(const IdeSessionState& state);
+
+    /// Configures the destination JSON file path for automatic session persistence (empty disables disk writes).
+    void setSessionFilePath(keel::StringRef file_path);
+    [[nodiscard]] keel::StringRef sessionFilePath() const noexcept { return m_sessionFilePath.as_ref(); }
+
+    /// Enables session persistence at `custom_path` (or `defaultIdeSessionFilePath()` if empty) and loads it if present.
+    bool enableSessionPersistence(keel::StringRef custom_path = {});
+
+    /// Atomically flushes the current `IdeSessionState` to `sessionFilePath()` (returns false if persistence is disabled).
+    bool saveSessionState(const guikit::MainWindow* window = nullptr);
+
     /// Opens `var_name` using the user's active `Inspect Mode` (`ModalDialog` or `SeparateWindow`).
     void inspectVariable(keel::StringRef var_name, keel::ArrayRef<InspectStep> path = {});
 
@@ -127,6 +147,7 @@ private:
     void autoOpenNewFigures();
     void syncDocumentTabsToLayout();
     void autoOpenPausedDebugFile();
+    [[nodiscard]] keel::u64 computeSessionDirtyHash() const noexcept;
 
     keel::Arc<bool> m_alive{keel::make_arc<bool>(true)};
     EngineSession m_session{};
@@ -145,12 +166,25 @@ private:
     IdeSurfaceMode m_inspectMode = IdeSurfaceMode::ModalDialog;
     IdeSurfaceMode m_figureMode = IdeSurfaceMode::ModalDialog;
     guikit::ThemePreset m_themePreset = guikit::ThemePreset::Dark;
+    guikit::SyntaxPreset m_syntaxPreset = guikit::SyntaxPreset::Auto;
     bool m_themeInitialized = false;
+    bool m_syntaxInitialized = false;
     bool m_pendingThemeApply = false;
+    bool m_pendingSyntaxApply = false;
     bool m_autoOpenPausedFile = true;
     keel::u64 m_lastAutoOpenedDebugRev = 0u;
     keel::u64 m_lastFigureListRev = 0u;
     keel::usize m_lastKnownFigureCount = 0u;
+
+    keel::String m_sessionFilePath{};
+    keel::i32 m_lastWindowWidth = 1440;
+    keel::i32 m_lastWindowHeight = 860;
+    bool m_lastWindowMaximized = false;
+    bool m_hasSessionHashBaseline = false;
+    bool m_sessionSavePending = false;
+    keel::u64 m_lastSavedSessionHash = 0u;
+    keel::u64 m_pendingSessionHash = 0u;
+    keel::f64 m_lastSessionDirtySec = 0.0;
 
     TitleBar m_titleBar{};
     IdeToolbar m_toolbar{};

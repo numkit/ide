@@ -4,11 +4,12 @@
 #include <keel/optional.h>
 #include <keel/string.h>
 #include <numkit/ide/ide_app.hpp>
+#include <numkit/ide/ide_session_state.hpp>
 
 int main(int argc, char* argv[]) {
     keel::String exe_hint;
-    bool light_mode = false;
-    keel::Optional<guikit::ThemePreset> theme_preset = keel::kNullOpt;
+    bool cli_light_mode = false;
+    keel::Optional<guikit::ThemePreset> cli_theme_preset = keel::kNullOpt;
     bool custom_title_bar = true;
 
     const keel::i32 arg_count = keel::as<keel::i32>(argc);
@@ -21,39 +22,61 @@ int main(int argc, char* argv[]) {
         } else if (arg == "--theme" && (i + 1) < arg_count) {
             const auto parsed = keel::parse_u64(keel::StringRef(argv[++i]));
             if (parsed.is_ok() && parsed.value() < guikit::kThemePresetCount) {
-                theme_preset = keel::from_underlying<guikit::ThemePreset>(parsed.value());
+                cli_theme_preset = keel::from_underlying<guikit::ThemePreset>(parsed.value());
             }
         } else if (arg.starts_with("--theme=")) {
             const auto parsed = keel::parse_u64(arg.substr(8u));
             if (parsed.is_ok() && parsed.value() < guikit::kThemePresetCount) {
-                theme_preset = keel::from_underlying<guikit::ThemePreset>(parsed.value());
+                cli_theme_preset = keel::from_underlying<guikit::ThemePreset>(parsed.value());
             }
         } else if (arg == "--light") {
-            light_mode = true;
+            cli_light_mode = true;
         } else if (arg == "--system-titlebar") {
             custom_title_bar = false;
         }
     }
 
-    if (!theme_preset.has_value() && light_mode) {
-        theme_preset = guikit::ThemePreset::Light;
+    if (!cli_theme_preset.has_value() && cli_light_mode) {
+        cli_theme_preset = guikit::ThemePreset::Light;
     }
 
-    guikit::MainWindow app({
-        .title = "NumKit IDE",
-        .width = 1440,
-        .height = 860,
-        .customTitleBar = custom_title_bar,
-        .initialThemeMode = light_mode ? guikit::ThemeMode::Light : guikit::ThemeMode::Dark,
-        .initialThemePreset = theme_preset
-    });
+    const keel::String session_path = numkit::ide::defaultIdeSessionFilePath();
+    numkit::ide::IdeSessionState saved_session{};
+    const bool has_saved_session = numkit::ide::loadIdeSessionFromFile(session_path.as_ref(), saved_session);
+
+    const guikit::ThemePreset initial_theme_preset = cli_theme_preset.has_value()
+        ? *cli_theme_preset
+        : (has_saved_session ? saved_session.theme_preset : guikit::ThemePreset::Dark);
+
+    guikit::MainWindowConfig win_cfg{};
+    win_cfg.title = "NumKit IDE";
+    win_cfg.width = has_saved_session ? saved_session.window_width : 1440;
+    win_cfg.height = has_saved_session ? saved_session.window_height : 860;
+    win_cfg.maximized = has_saved_session && saved_session.window_maximized;
+    win_cfg.customTitleBar = custom_title_bar;
+    win_cfg.initialThemePreset = initial_theme_preset;
+
+    guikit::MainWindow app(keel::move(win_cfg));
+    if (has_saved_session && saved_session.syntax_preset != guikit::SyntaxPreset::Auto) {
+        app.SetShellSyntaxPreset(saved_session.syntax_preset);
+    }
 
     numkit::ide::IdeApp ide;
+    if (has_saved_session) {
+        if (cli_theme_preset.has_value()) {
+            saved_session.theme_preset = *cli_theme_preset;
+        }
+        ide.applySessionState(saved_session);
+    }
+    ide.setSessionFilePath(session_path.as_ref());
+
     (void)ide.startEngine(exe_hint.as_ref(), [&app]() {
         app.WakeUp();
     });
 
-    return app.Run([&](guikit::Context& ui) {
+    const keel::i32 exit_code = app.Run([&](guikit::Context& ui) {
         ide.render(ui, &app, guikit::native::GetBackendSummary());
     });
+    (void)ide.saveSessionState(&app);
+    return exit_code;
 }

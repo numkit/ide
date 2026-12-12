@@ -11,6 +11,7 @@
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
 #include <numkit/ide/ide_protocol.hpp>
+#include <numkit/ide/ide_session_state.hpp>
 
 namespace numkit::ide {
 
@@ -62,6 +63,9 @@ public:
 
     /// Opens an existing `.m` / text file (or focuses it if already open). Returns true on success.
     bool openFile(keel::StringRef path);
+
+    /// Restores a list of saved disk-backed tabs (replacing the initial `Untitled1.m` boilerplate if at least one file opens).
+    bool restoreSavedFiles(keel::ArrayRef<IdeSavedOpenFile> saved_files, keel::StringRef active_file = {});
 
     /// Opens or activates `file_or_title` in its editor tab, moves the caret to 1-based `(line, col)`, unfolds any containing block, scrolls it into view, and requests editor focus.
     bool openLocation(

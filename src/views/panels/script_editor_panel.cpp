@@ -3,8 +3,11 @@
 #include <guikit/display/tag.hpp>
 #include <guikit/layout/column.hpp>
 #include <guikit/layout/row.hpp>
+#include <guikit/surfaces/dock_area.hpp>
 #include <keel/format.h>
 #include <keel/fs.h>
+#include <keel/math.h>
+#include <keel/number.h>
 
 namespace numkit::ide {
 
@@ -86,6 +89,128 @@ bool ScriptEditorPanel::openFile(keel::StringRef path) {
     doc->syntax_checked_revision = 0u;
     m_docs.push_back(keel::move(doc));
     m_activeTab = keel::as<keel::i32>(m_docs.size() - 1u);
+    m_activationPending = true;
+    m_ioError.clear();
+    return true;
+}
+
+bool ScriptEditorPanel::restoreSavedFiles(
+    keel::ArrayRef<IdeSavedOpenFile> saved_files,
+    keel::StringRef active_file
+) {
+    if (saved_files.empty()) {
+        return false;
+    }
+
+    keel::Array<keel::Arc<ScriptDocument>> restored;
+    restored.reserve(saved_files.size());
+    keel::u64 max_dock_num = keel::max<keel::u64>(1u, m_nextDockId);
+
+    for (keel::usize i = 0u; i < saved_files.size(); ++i) {
+        const IdeSavedOpenFile& sf = saved_files[i];
+        if (sf.path.empty() || !keel::fs_is_file(sf.path.as_ref())) {
+            continue;
+        }
+        auto real_res = keel::fs_realpath(sf.path.as_ref());
+        const keel::String norm = real_res.is_ok()
+            ? keel::move(real_res.value())
+            : keel::path_normalize(sf.path.as_ref());
+
+        bool duplicate = false;
+        for (keel::usize j = 0u; j < restored.size(); ++j) {
+            if (sameScriptPath(restored[j]->file_path.as_ref(), norm.as_ref())) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (duplicate) {
+            continue;
+        }
+
+        auto text_res = keel::fs_read_text(norm.as_ref());
+        if (!text_res.is_ok()) {
+            continue;
+        }
+
+        keel::String chosen_dock_id;
+        if (!sf.dock_id.empty() &&
+            sf.dock_id.as_ref().starts_with("doc_") &&
+            guikit::DockLayout::IsValidPanelId(sf.dock_id.as_ref())) {
+            bool id_taken = false;
+            for (keel::usize j = 0u; j < restored.size(); ++j) {
+                if (restored[j]->dock_id == sf.dock_id) {
+                    id_taken = true;
+                    break;
+                }
+            }
+            if (!id_taken) {
+                chosen_dock_id = sf.dock_id.clone();
+                if (const auto parsed = keel::parse_u64(sf.dock_id.as_ref().substr(4u)); parsed.is_ok()) {
+                    max_dock_num = keel::max(max_dock_num, parsed.value() + 1u);
+                }
+            }
+        }
+        if (chosen_dock_id.empty()) {
+            chosen_dock_id = keel::format("doc_{}", max_dock_num++);
+        }
+
+        keel::Arc<ScriptDocument> doc = keel::make_arc<ScriptDocument>();
+        doc->dock_id = keel::move(chosen_dock_id);
+        doc->file_path = norm.clone();
+        doc->title = keel::String::from(keel::path_basename(norm.as_ref()));
+        doc->text_doc.SetText(text_res.value().as_ref());
+        doc->saved_revision = doc->text_doc.Revision();
+        doc->last_edit_revision = doc->saved_revision;
+        doc->syntax_checked_revision = 0u;
+
+        const keel::usize line_count = keel::max<keel::usize>(1u, doc->text_doc.LineCount());
+        for (keel::usize b = 0u; b < sf.breakpoints.size(); ++b) {
+            const keel::usize bp_line = keel::as<keel::usize>(sf.breakpoints[b]);
+            if (bp_line >= 1u && bp_line <= line_count) {
+                bool exists = false;
+                for (keel::usize k = 0u; k < doc->breakpoints.size(); ++k) {
+                    if (doc->breakpoints[k] == bp_line) {
+                        exists = true;
+                        break;
+                    }
+                }
+                if (!exists) {
+                    doc->breakpoints.push_back(bp_line);
+                }
+            }
+        }
+
+        const keel::usize clamped_line = keel::clamp<keel::usize>(
+            keel::as<keel::usize>(sf.cursor_line), 1u, line_count
+        );
+        const keel::usize clamped_col = keel::max<keel::usize>(1u, keel::as<keel::usize>(sf.cursor_col));
+        doc->cursor_line = clamped_line;
+        doc->controller.SetZoom(sf.zoom);
+        doc->controller.NavigateTo(clamped_line, clamped_col);
+        if (sf.scroll_x > 0.0 || sf.scroll_y > 0.0) {
+            doc->controller.SetScroll(sf.scroll_x, sf.scroll_y);
+        }
+
+        restored.push_back(keel::move(doc));
+    }
+
+    if (restored.empty()) {
+        return false;
+    }
+
+    m_docs = keel::move(restored);
+    m_nextDockId = keel::max(m_nextDockId, max_dock_num);
+
+    keel::i32 active_idx = 0;
+    if (!active_file.empty()) {
+        for (keel::usize i = 0u; i < m_docs.size(); ++i) {
+            if (sameScriptPath(m_docs[i]->file_path.as_ref(), active_file)) {
+                active_idx = keel::as<keel::i32>(i);
+                break;
+            }
+        }
+    }
+    m_activeTab = active_idx;
     m_activationPending = true;
     m_ioError.clear();
     return true;
@@ -563,18 +688,20 @@ void ScriptEditorPanel::renderDocument(
                         continue;
                     }
                     const keel::usize matched_line = keel::as<keel::usize>(fr.line);
-                    bool line_already_marked = false;
+                    const bool has_col = (fr.col > 0u);
+                    const keel::u32 matched_col = has_col ? (fr.col - 1u) : 0u;
+                    bool token_already_marked = false;
                     for (keel::usize di = 0u; di < gui_diags.size(); ++di) {
-                        if (gui_diags[di].line == matched_line) {
-                            line_already_marked = true;
+                        if (gui_diags[di].line == matched_line &&
+                            gui_diags[di].hasColumn == has_col &&
+                            (!has_col || gui_diags[di].startCol == matched_col)) {
+                            token_already_marked = true;
                             break;
                         }
                     }
-                    if (line_already_marked) {
+                    if (token_already_marked) {
                         continue;
                     }
-                    const bool has_col = (fr.col > 0u);
-                    const keel::u32 matched_col = has_col ? (fr.col - 1u) : 0u;
 
                     if (si == 0u) {
                         m_diagCodeOwners.push_back(er.error_id.clone());
@@ -613,13 +740,13 @@ void ScriptEditorPanel::renderDocument(
                             ? guikit::CodeDiagnostic::AtToken(
                                 matched_line,
                                 matched_col,
-                                guikit::DiagnosticSeverity::Info,
+                                guikit::DiagnosticSeverity::CallSite,
                                 m_diagMsgOwners.back().as_ref(),
                                 m_diagCodeOwners.back().as_ref()
                             )
                             : guikit::CodeDiagnostic::WholeLine(
                                 matched_line,
-                                guikit::DiagnosticSeverity::Info,
+                                guikit::DiagnosticSeverity::CallSite,
                                 m_diagMsgOwners.back().as_ref(),
                                 m_diagCodeOwners.back().as_ref()
                             )

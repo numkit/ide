@@ -1043,6 +1043,7 @@ int main() {
         CHECK(drv.Exists("Inspect Mode"));
         CHECK(drv.Exists("Figure Mode"));
         CHECK(drv.Exists("Theme"));
+        CHECK(drv.Exists("Editor Theme"));
 
         // Inspect Mode nested submenu (Modal Dialog / Separate Window)
         CHECK(drv.MoveTo("Inspect Mode"));
@@ -1134,6 +1135,60 @@ int main() {
         CHECK(app.themePreset() == guikit::ThemePreset::Dark);
         CHECK(drv.GetContext().GetTheme().preset == guikit::ThemePreset::Dark);
         CHECK(drv.Exists("Classic 98"));
+
+        // Editor Theme nested submenu (independent SyntaxPreset for CodeEditor & Command Window Console!)
+        CHECK(app.syntaxPreset() == guikit::SyntaxPreset::Auto);
+        CHECK(drv.MoveTo("Editor Theme"));
+        drv.GetContext().AdvanceTime(0.30);
+        drv.Settle(2u);
+        CHECK(drv.Exists("Auto (Match Preset)"));
+        CHECK(drv.Exists("VS Code Dark+"));
+        CHECK(drv.Exists("Monokai Pro"));
+        CHECK(drv.Exists("One Dark Pro"));
+        CHECK(drv.Exists("Solarized Dark"));
+        CHECK(drv.Exists("GitHub Light"));
+        CHECK(drv.Exists("MATLAB Classic"));
+
+        // Pick MATLAB Classic editor theme under Dark GUI theme -> white code/console surface + Classic MATLAB wavy squiggles!
+        CHECK(drv.Click("MATLAB Classic"));
+        drv.Settle(2u);
+        CHECK(app.themePreset() == guikit::ThemePreset::Dark);
+        CHECK(app.syntaxPreset() == guikit::SyntaxPreset::MatlabClassic);
+        CHECK(drv.GetContext().GetTheme().preset == guikit::ThemePreset::Dark);
+        CHECK(drv.GetContext().GetTheme().syntaxPreset == guikit::SyntaxPreset::MatlabClassic);
+        CHECK(drv.GetContext().GetTheme().syntax.editorBg == guikit::SyntaxPalette::MatlabClassic().editorBg);
+        CHECK(drv.GetContext().GetTheme().syntax.callSite.underline == guikit::DiagnosticUnderlineStyle::Wavy);
+        CHECK(drv.GetContext().GetTheme().syntax.callSite.color == guikit::SyntaxPalette::MatlabClassic().callSite.color);
+        CHECK(drv.GetContext().GetTheme().syntax.error.color == guikit::SyntaxPalette::MatlabClassic().error.color);
+
+        // Switching GUI Theme to Nord MUST preserve the explicit MATLAB Classic Editor Theme!
+        CHECK(drv.MoveTo("Theme"));
+        drv.GetContext().AdvanceTime(0.30);
+        drv.Settle(2u);
+        CHECK(drv.Click("Nord"));
+        drv.Settle(2u);
+        CHECK(app.themePreset() == guikit::ThemePreset::Nord);
+        CHECK(app.syntaxPreset() == guikit::SyntaxPreset::MatlabClassic);
+        CHECK(drv.GetContext().GetTheme().preset == guikit::ThemePreset::Nord);
+        CHECK(drv.GetContext().GetTheme().syntaxPreset == guikit::SyntaxPreset::MatlabClassic);
+        CHECK(drv.GetContext().GetTheme().syntax.editorBg == guikit::SyntaxPalette::MatlabClassic().editorBg);
+
+        // Returning Editor Theme to Auto (Match Preset) syncs syntax back to active GUI Theme, then restore Dark
+        CHECK(drv.MoveTo("Editor Theme"));
+        drv.GetContext().AdvanceTime(0.30);
+        drv.Settle(2u);
+        CHECK(drv.Click("Auto (Match Preset)"));
+        drv.Settle(2u);
+        CHECK(app.syntaxPreset() == guikit::SyntaxPreset::Auto);
+        CHECK(drv.GetContext().GetTheme().syntaxPreset == guikit::SyntaxPreset::Auto);
+        CHECK(drv.GetContext().GetTheme().syntax == guikit::UiTheme::Nord().syntax);
+
+        CHECK(drv.MoveTo("Theme"));
+        drv.GetContext().AdvanceTime(0.30);
+        drv.Settle(2u);
+        CHECK(drv.Click("Dark"));
+        drv.Settle(2u);
+        CHECK(app.themePreset() == guikit::ThemePreset::Dark);
         if (drv.GetContext().GetOpenPopupId().IsValid()) {
             drv.GetContext().OnKeyDown(guikit::Key::Escape);
             drv.Settle(2u);
@@ -1811,7 +1866,9 @@ int main() {
                         CHECK(!drv.ContainsText("error(s)"));
                         const auto hasRedStatusErrorCount = [&]() {
                             for (const guikit::FoundText& ft : drv.RenderedTexts()) {
-                                if (ft.Text() == "1" && ft.color.r == 239u && ft.color.g == 68u && ft.color.b == 68u) {
+                                if (ft.Text() == "1" &&
+                                    ft.color.r > ft.color.g + 80u &&
+                                    ft.color.r > ft.color.b + 80u) {
                                     return true;
                                 }
                             }
@@ -1859,15 +1916,31 @@ int main() {
                         CHECK(active_caller->title.as_ref() == "e2e_caller_main.m");
                         CHECK(active_caller->cursor_line == 2u);
                         CHECK(app.dockLayout().IsPanelActive(active_caller->dock_id.as_ref()));
-                        // Caller frame uses Info call-site severity (0 errors in caller's own status bar!)
+                        // Caller frame uses Info + Dashed call-site decoration (0 errors in caller's own status bar!)
                         bool caller_has_red_err = false;
                         for (const guikit::FoundText& ft : drv.RenderedTexts()) {
-                            if (ft.Text() == "1" && ft.color.r == 239u && ft.color.g == 68u && ft.color.b == 68u) {
+                            if (ft.Text() == "1" &&
+                                ft.color.r > ft.color.g + 80u &&
+                                ft.color.r > ft.color.b + 80u) {
                                 caller_has_red_err = true;
                                 break;
                             }
                         }
                         CHECK(!caller_has_red_err);
+
+                        // Live theme switch to Light renders CallSite dashed underline & tooltip cleanly without re-running!
+                        const guikit::ThemePreset saved_preset = app.themePreset();
+                        app.setThemePreset(guikit::ThemePreset::Light);
+                        drv.Settle(2u);
+                        const auto call_tok_rect = drv.FindContainingText("e2e_callee_fn");
+                        CHECK(call_tok_rect.has_value());
+                        if (call_tok_rect.has_value()) {
+                            drv.MoveTo(call_tok_rect->Center());
+                            drv.Settle(2u);
+                            CHECK(drv.ContainsText("[CallSite]"));
+                        }
+                        app.setThemePreset(saved_preset);
+                        drv.Settle(2u);
                     }
                 }
 
@@ -2026,6 +2099,153 @@ int main() {
                 CHECK(app.editorPanel().documentCount() == count_after_open);
 
                 (void)keel::fs_remove_all(dedup_dir.as_ref());
+            }
+        }
+
+        // End-to-end IDE session persistence (themes, working directory, open files + cursor/breakpoints, dock layout & split ratios, window geometry, destructor flush)
+        {
+            auto sess_tmp = keel::fs_create_temp_dir("nk_ide_session_");
+            CHECK(sess_tmp.is_ok());
+            if (sess_tmp.is_ok()) {
+                const keel::String sess_root = sess_tmp.value().clone();
+                const keel::String sub_cwd = keel::path_join(sess_root.as_ref(), "work_sub");
+                CHECK(keel::fs_create_dirs(sub_cwd.as_ref()).is_ok());
+
+                const keel::String file_a = keel::path_join(sub_cwd.as_ref(), "alpha.m");
+                const keel::String file_b = keel::path_join(sub_cwd.as_ref(), "beta.m");
+                const keel::String file_vanish = keel::path_join(sub_cwd.as_ref(), "vanish.m");
+                const keel::String session_json = keel::path_join(sess_root.as_ref(), "cfg", "ide_session.json");
+
+                CHECK(keel::fs_write_text(file_a.as_ref(), "a1 = 10;\na2 = 20;\n").is_ok());
+                CHECK(keel::fs_write_text(file_b.as_ref(), "b1 = 1;\nb2 = 2;\n  b3 = b1 + b2;\nb4 = 4;\n").is_ok());
+                CHECK(keel::fs_write_text(file_vanish.as_ref(), "v = 99;\n").is_ok());
+
+                keel::String doc_a_id;
+                keel::String doc_b_id;
+                {
+                    IdeApp app1;
+                    app1.setSessionFilePath(session_json.as_ref());
+                    CHECK(app1.startEngine(numkit_exe.as_ref()));
+                    guikit::TestDriver drv1({1440.0f, 860.0f});
+                    drv1.Mount([&](guikit::Context& ui) { app1.render(ui); });
+                    CHECK(pumpUntil(drv1, app1, [&]() {
+                        return app1.session().isConnected() && app1.session().cwdRevision() >= 1u;
+                    }));
+
+                    (void)app1.session().setCwd(sub_cwd.as_ref());
+                    CHECK(pumpUntil(drv1, app1, [&]() {
+                        return keel::fs_same_file(app1.session().cwd(), sub_cwd.as_ref());
+                    }));
+
+                    // Open 3 disk files + 1 untitled tab, close default Untitled1.m
+                    CHECK(app1.editorPanel().openFile(file_a.as_ref()));
+                    CHECK(app1.editorPanel().openFile(file_b.as_ref()));
+                    CHECK(app1.editorPanel().openFile(file_vanish.as_ref()));
+                    app1.editorPanel().closeDocument(0u); // close initial Untitled1.m
+                    app1.editorPanel().newUntitled("% scratch untitled\nx = 1;\n");
+                    drv1.Settle(2u);
+
+                    const auto docs1 = app1.editorPanel().documents();
+                    CHECK(docs1.size() == 4u);
+                    doc_a_id = docs1[0u]->dock_id.clone();
+                    doc_b_id = docs1[1u]->dock_id.clone();
+                    docs1[1u]->breakpoints.push_back(2u);
+                    docs1[1u]->breakpoints.push_back(4u);
+                    docs1[1u]->controller.SetZoom(1.25f);
+                    docs1[1u]->controller.NavigateTo(3u, 3u);
+                    app1.editorPanel().setActiveIndex(1); // beta.m active
+
+                    // Split beta.m side-by-side to the right of alpha.m (ratio 0.42) & resize root split to 0.31 & close Figures panel
+                    CHECK(app1.dockLayout().DockPanel(doc_b_id.as_ref(), guikit::DockSide::Right, doc_a_id.as_ref(), 0.42f));
+                    const keel::u32 root_idx1 = app1.dockLayout().RootIndex();
+                    CHECK(app1.dockLayout().SetSplitRatio(root_idx1, 0.31f));
+                    CHECK(app1.dockLayout().ClosePanel("figures"));
+
+                    app1.setThemePreset(guikit::ThemePreset::Nord);
+                    app1.setSyntaxPreset(guikit::SyntaxPreset::MatlabClassic);
+                    app1.setInspectMode(IdeSurfaceMode::SeparateWindow);
+                    app1.editorPanel().setStopOnError(true);
+                    drv1.Settle(2u);
+
+                    IdeSessionState snap = app1.captureSessionState(nullptr);
+                    snap.window_width = 1680;
+                    snap.window_height = 980;
+                    snap.window_maximized = true;
+                    snap.show_figures = false;
+                    CHECK(saveIdeSessionToFile(session_json.as_ref(), snap));
+                    app1.setSessionFilePath({}); // prevent destructor from overwriting synthetic 1680x980 window geometry
+                    app1.session().stop();
+                }
+
+                // Delete `vanish.m` before restarting IDE to verify resilient pruning without breaking dock splits!
+                (void)keel::fs_remove(file_vanish.as_ref());
+
+                {
+                    IdeSessionState disk_loaded{};
+                    CHECK(loadIdeSessionFromFile(session_json.as_ref(), disk_loaded));
+                    CHECK(disk_loaded.window_width == 1680);
+                    CHECK(disk_loaded.window_height == 980);
+                    CHECK(disk_loaded.window_maximized);
+
+                    IdeApp app2;
+                    CHECK(app2.enableSessionPersistence(session_json.as_ref()));
+                    CHECK(app2.themePreset() == guikit::ThemePreset::Nord);
+                    CHECK(app2.syntaxPreset() == guikit::SyntaxPreset::MatlabClassic);
+                    CHECK(app2.inspectMode() == IdeSurfaceMode::SeparateWindow);
+                    CHECK(app2.editorPanel().stopOnError());
+                    CHECK(keel::fs_same_file(app2.session().cwd(), sub_cwd.as_ref()));
+
+                    // Only alpha.m and beta.m exist -> restored without boilerplate Untitled1.m or deleted vanish.m!
+                    const auto docs2 = app2.editorPanel().documents();
+                    CHECK(docs2.size() == 2u);
+                    if (docs2.size() == 2u) {
+                        CHECK(keel::fs_same_file(docs2[0u]->file_path.as_ref(), file_a.as_ref()));
+                        CHECK(keel::fs_same_file(docs2[1u]->file_path.as_ref(), file_b.as_ref()));
+                        CHECK(docs2[0u]->dock_id == doc_a_id);
+                        CHECK(docs2[1u]->dock_id == doc_b_id);
+                        CHECK(docs2[1u]->breakpoints.size() == 2u &&
+                              docs2[1u]->breakpoints[0u] == 2u &&
+                              docs2[1u]->breakpoints[1u] == 4u);
+                        CHECK(keel::abs(docs2[1u]->controller.Zoom() - 1.25f) < 0.01f);
+                        CHECK(docs2[1u]->cursor_line == 3u);
+                    }
+                    CHECK(app2.editorPanel().activeDocument() != nullptr &&
+                          keel::fs_same_file(app2.editorPanel().activeDocument()->file_path.as_ref(), file_b.as_ref()));
+
+                    // Dock layout preserved side-by-side split of alpha.m & beta.m, root 0.31 split ratio, and closed Figures!
+                    const keel::u32 node_a = app2.dockLayout().FindPanelNode(doc_a_id.as_ref());
+                    const keel::u32 node_b = app2.dockLayout().FindPanelNode(doc_b_id.as_ref());
+                    CHECK(node_a != guikit::kDockInvalidNode && node_b != guikit::kDockInvalidNode);
+                    CHECK(node_a != node_b);
+                    CHECK(!app2.dockLayout().HasPanel("figures"));
+                    const keel::u32 root_idx2 = app2.dockLayout().RootIndex();
+                    CHECK(root_idx2 < app2.dockLayout().Nodes().size());
+                    if (root_idx2 < app2.dockLayout().Nodes().size()) {
+                        CHECK(keel::abs(app2.dockLayout().Nodes()[root_idx2].ratio - 0.31f) < 0.01f);
+                    }
+
+                    // Start live engine on app2 -> engine immediately adopts restored `sub_cwd`!
+                    CHECK(app2.startEngine(numkit_exe.as_ref()));
+                    guikit::TestDriver drv2({1680.0f, 980.0f});
+                    drv2.Mount([&](guikit::Context& ui) { app2.render(ui); });
+                    CHECK(pumpUntil(drv2, app2, [&]() {
+                        return app2.session().isConnected() &&
+                               keel::fs_same_file(app2.session().cwd(), sub_cwd.as_ref());
+                    }));
+                    CHECK(drv2.GetContext().GetTheme().preset == guikit::ThemePreset::Nord);
+                    CHECK(drv2.GetContext().GetTheme().syntaxPreset == guikit::SyntaxPreset::MatlabClassic);
+
+                    // Mutate theme right before exit (without waiting 0.4s debounce) -> ~IdeApp() flushes atomically!
+                    app2.setThemePreset(guikit::ThemePreset::Pulse);
+                }
+
+                IdeSessionState flushed_on_exit{};
+                CHECK(loadIdeSessionFromFile(session_json.as_ref(), flushed_on_exit));
+                CHECK(flushed_on_exit.theme_preset == guikit::ThemePreset::Pulse);
+                CHECK(flushed_on_exit.syntax_preset == guikit::SyntaxPreset::MatlabClassic);
+                CHECK(flushed_on_exit.open_files.size() == 2u);
+
+                (void)keel::fs_remove_all(sess_root.as_ref());
             }
         }
 

@@ -1,0 +1,82 @@
+#pragma once
+
+#include <guikit/style/palette.hpp>
+#include <keel/array.h>
+#include <keel/core.h>
+#include <keel/string.h>
+#include <numkit/ide/views/chrome/ide_toolbar.hpp>
+
+namespace numkit::ide {
+
+/// Persisted per-tab state for a disk-backed script document in `IdeSessionState`.
+struct IdeSavedOpenFile {
+    keel::String path{};
+    keel::String dock_id{};
+    keel::u32 cursor_line = 1u;
+    keel::u32 cursor_col = 1u;
+    keel::f64 scroll_x = 0.0;
+    keel::f64 scroll_y = 0.0;
+    keel::f32 zoom = 1.0f;
+    keel::Array<keel::u32> breakpoints{};
+
+    [[nodiscard]] IdeSavedOpenFile clone() const {
+        IdeSavedOpenFile out;
+        out.path = path.clone();
+        out.dock_id = dock_id.clone();
+        out.cursor_line = cursor_line;
+        out.cursor_col = cursor_col;
+        out.scroll_x = scroll_x;
+        out.scroll_y = scroll_y;
+        out.zoom = zoom;
+        out.breakpoints.reserve(breakpoints.size());
+        for (keel::usize i = 0u; i < breakpoints.size(); ++i) {
+            out.breakpoints.push_back(breakpoints[i]);
+        }
+        return out;
+    }
+};
+
+/// Complete persisted workspace & UI configuration snapshot for `NumKit IDE`.
+struct IdeSessionState {
+    static constexpr keel::u32 kCurrentVersion = 1u;
+
+    keel::i32 window_width = 1440;
+    keel::i32 window_height = 860;
+    bool window_maximized = false;
+
+    guikit::ThemePreset theme_preset = guikit::ThemePreset::Dark;
+    guikit::SyntaxPreset syntax_preset = guikit::SyntaxPreset::Auto;
+
+    IdeSurfaceMode inspect_mode = IdeSurfaceMode::ModalDialog;
+    IdeSurfaceMode figure_mode = IdeSurfaceMode::ModalDialog;
+    bool auto_open_figures = false;
+    bool auto_open_paused_file = true;
+    bool stop_on_error = false;
+
+    bool show_files = true;
+    bool show_workspace = true;
+    bool show_figures = true;
+    bool show_command = true;
+
+    keel::String working_directory{};
+    keel::Array<IdeSavedOpenFile> open_files{};
+    keel::String active_file{};
+    keel::String dock_layout{};
+};
+
+/// Returns the default OS user configuration file path (`<fs_config_dir>/numkit/ide_session.json`).
+[[nodiscard]] keel::String defaultIdeSessionFilePath();
+
+/// Serializes `state` into pretty-printed UTF-8 JSON.
+[[nodiscard]] keel::String serializeIdeSessionJson(const IdeSessionState& state);
+
+/// Parses `json_text` into `out_state` (preserving safe defaults for any omitted or unrecognized fields).
+[[nodiscard]] bool parseIdeSessionJson(keel::StringRef json_text, IdeSessionState& out_state);
+
+/// Loads `out_state` from `file_path` on disk. Returns false if the file does not exist or is malformed JSON.
+[[nodiscard]] bool loadIdeSessionFromFile(keel::StringRef file_path, IdeSessionState& out_state);
+
+/// Atomically writes `state` to `file_path` (creating parent directories as needed).
+bool saveIdeSessionToFile(keel::StringRef file_path, const IdeSessionState& state);
+
+} // namespace numkit::ide
