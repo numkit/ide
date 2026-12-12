@@ -756,13 +756,14 @@ int main() {
                    drv.Exists("run_demo.m") && drv.Exists("helper_scale.m");
         }));
 
-        // Debounced live syntax check on unsaved editor tab
+        // Debounced live syntax check on unsaved editor tab (diagnostic count shown in CodeEditor status bar, no top banner)
         app.editorPanel().newUntitled("x = [1 2;");
         CHECK(pumpUntil(drv, app, [&]() {
             const ScriptDocument* doc = app.editorPanel().activeDocument();
             return doc && doc->syntax_checked_revision == doc->last_edit_revision &&
-                   !doc->diagnostics.empty() && drv.ContainsText("error(s)");
+                   !doc->diagnostics.empty();
         }));
+        CHECK(!drv.ContainsText("error(s)"));
         app.editorPanel().closeDocument(keel::as<keel::usize>(app.editorPanel().activeIndex()));
 
         // Open script, set breakpoint on line 2, run under debugger
@@ -1709,16 +1710,19 @@ int main() {
                 const keel::String caller_p = keel::path_join(err_dir.as_ref(), "e2e_caller_main.m");
                 CHECK(keel::fs_write_text(
                     callee_p.as_ref(),
-                    "function out = e2e_callee_fn(v)\n"
+                    "function out = e2e_callee_fn(v, w)\n"
                     "a = v + 1;\n"
-                    "b = a + 2;\n"
-                    "out = missing_fn_e2e_xyz(b);\n"
+                    "b = a + w;\n"
+                    "out = missing_fn_e2e_xyz(b); % trailing comment\n"
                     "end\n"
                 ).is_ok());
+                // Multi-line `...` call on lines 2..3 verifies that stack frame attributes the call head (line 2, col 5),
+                // NOT the trailing continuation argument on line 3!
                 CHECK(keel::fs_write_text(
                     caller_p.as_ref(),
                     "k = 42;\n"
-                    "r = e2e_callee_fn(k);\n"
+                    "r = e2e_callee_fn(k, ...\n"
+                    "                  10);\n"
                 ).is_ok());
 
                 CHECK(app.editorPanel().openFile(caller_p.as_ref()));
@@ -1736,8 +1740,10 @@ int main() {
                 if (er.error_stack.size() >= 2u) {
                     CHECK(er.error_stack[0u].function_name == "e2e_callee_fn");
                     CHECK(er.error_stack[0u].line == 4u);
+                    CHECK(er.error_stack[0u].col == 7u);
                     CHECK(er.error_stack[1u].function_name == "<script>");
                     CHECK(er.error_stack[1u].line == 2u);
+                    CHECK(er.error_stack[1u].col == 5u);
                 }
 
                 bool saw_callee_header = false;
@@ -1800,19 +1806,29 @@ int main() {
                         CHECK(opened_callee->title.as_ref() == "e2e_callee_fn.m");
                         CHECK(opened_callee->cursor_line == 4u);
                         CHECK(app.dockLayout().IsPanelActive(opened_callee->dock_id.as_ref()));
-                        // Runtime error diagnostic badge (`"1 error(s)"`) survived the earlier REPL `1 + 1` command!
-                        CHECK(drv.Exists("1 error(s)"));
+                        // Runtime error count ("1" in red) is rendered in CodeEditor's bottom status bar (no redundant top banner),
+                        // and survived the earlier REPL `1 + 1` command!
+                        CHECK(!drv.ContainsText("error(s)"));
+                        const auto hasRedStatusErrorCount = [&]() {
+                            for (const guikit::FoundText& ft : drv.RenderedTexts()) {
+                                if (ft.Text() == "1" && ft.color.r == 239u && ft.color.g == 68u && ft.color.b == 68u) {
+                                    return true;
+                                }
+                            }
+                            return false;
+                        };
+                        CHECK(hasRedStatusErrorCount());
 
                         // Editing `e2e_callee_fn.m` immediately dismisses the stale runtime error marker!
                         opened_callee->text_doc.SetText(
-                            "function out = e2e_callee_fn(v)\n"
+                            "function out = e2e_callee_fn(v, w)\n"
                             "a = v + 1;\n"
-                            "b = a + 2;\n"
+                            "b = a + w;\n"
                             "out = b;\n"
                             "end\n"
                         );
                         drv.Settle(2u);
-                        CHECK(!drv.Exists("1 error(s)"));
+                        CHECK(!hasRedStatusErrorCount());
                     }
                 }
 
@@ -1843,6 +1859,15 @@ int main() {
                         CHECK(active_caller->title.as_ref() == "e2e_caller_main.m");
                         CHECK(active_caller->cursor_line == 2u);
                         CHECK(app.dockLayout().IsPanelActive(active_caller->dock_id.as_ref()));
+                        // Caller frame uses Info call-site severity (0 errors in caller's own status bar!)
+                        bool caller_has_red_err = false;
+                        for (const guikit::FoundText& ft : drv.RenderedTexts()) {
+                            if (ft.Text() == "1" && ft.color.r == 239u && ft.color.g == 68u && ft.color.b == 68u) {
+                                caller_has_red_err = true;
+                                break;
+                            }
+                        }
+                        CHECK(!caller_has_red_err);
                     }
                 }
 

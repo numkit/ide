@@ -16,30 +16,16 @@
 #include <keel/arena.h>
 #include <keel/format.h>
 #include <keel/fs.h>
+#include <keel/utf8.h>
 
 namespace numkit::ide {
 
 namespace {
 
-[[nodiscard]] char toLowerAscii(char c) noexcept {
-    return (c >= 'A' && c <= 'Z') ? keel::as<char>(c - 'A' + 'a') : c;
-}
-
-[[nodiscard]] char toUpperAscii(char c) noexcept {
-    return (c >= 'a' && c <= 'z') ? keel::as<char>(c - 'a' + 'A') : c;
-}
-
-[[nodiscard]] keel::i32 compareCaseInsensitive(keel::StringRef a, keel::StringRef b) noexcept {
-    const keel::usize n = (a.size() < b.size()) ? a.size() : b.size();
-    for (keel::usize i = 0u; i < n; ++i) {
-        const keel::u8 ca = keel::as<keel::u8>(toLowerAscii(a[i]));
-        const keel::u8 cb = keel::as<keel::u8>(toLowerAscii(b[i]));
-        if (ca != cb) {
-            return (ca < cb) ? -1 : 1;
-        }
-    }
-    if (a.size() != b.size()) {
-        return (a.size() < b.size()) ? -1 : 1;
+[[nodiscard]] keel::i32 compareDeterministicCaseInsensitive(keel::StringRef a, keel::StringRef b) noexcept {
+    const keel::i32 ci = keel::ascii_compare_ignore_case(a, b);
+    if (ci != 0) {
+        return ci;
     }
     if (a != b) {
         return (a < b) ? -1 : 1;
@@ -62,14 +48,18 @@ namespace {
 }
 
 [[nodiscard]] bool isEditableTextExtension(keel::StringRef ext) noexcept {
-    return ext == ".m" || ext == ".nk" || ext == ".txt" || ext == ".csv" ||
-           ext == ".md" || ext == ".json";
+    return keel::ascii_equals_ignore_case(ext, ".m") ||
+           keel::ascii_equals_ignore_case(ext, ".nk") ||
+           keel::ascii_equals_ignore_case(ext, ".txt") ||
+           keel::ascii_equals_ignore_case(ext, ".csv") ||
+           keel::ascii_equals_ignore_case(ext, ".md") ||
+           keel::ascii_equals_ignore_case(ext, ".json");
 }
 
 [[nodiscard]] keel::StringRef extensionBadge(keel::StringRef ext) noexcept {
-    if (ext == ".m" || ext == ".nk") return "M";
-    if (ext == ".mat") return "MAT";
-    if (ext == ".csv") return "CSV";
+    if (keel::ascii_equals_ignore_case(ext, ".m") || keel::ascii_equals_ignore_case(ext, ".nk")) return "M";
+    if (keel::ascii_equals_ignore_case(ext, ".mat")) return "MAT";
+    if (keel::ascii_equals_ignore_case(ext, ".csv")) return "CSV";
     return {};
 }
 
@@ -127,19 +117,19 @@ namespace {
     if (ext.empty() || ext == ".") {
         return "File";
     }
-    if (compareCaseInsensitive(ext, ".m") == 0) return "M Script";
-    if (compareCaseInsensitive(ext, ".nk") == 0) return "NK Script";
-    if (compareCaseInsensitive(ext, ".mat") == 0) return "MAT Data";
-    if (compareCaseInsensitive(ext, ".csv") == 0) return "CSV";
-    if (compareCaseInsensitive(ext, ".json") == 0) return "JSON";
-    if (compareCaseInsensitive(ext, ".md") == 0) return "Markdown";
-    if (compareCaseInsensitive(ext, ".txt") == 0) return "Text";
+    if (keel::ascii_equals_ignore_case(ext, ".m")) return "M Script";
+    if (keel::ascii_equals_ignore_case(ext, ".nk")) return "NK Script";
+    if (keel::ascii_equals_ignore_case(ext, ".mat")) return "MAT Data";
+    if (keel::ascii_equals_ignore_case(ext, ".csv")) return "CSV";
+    if (keel::ascii_equals_ignore_case(ext, ".json")) return "JSON";
+    if (keel::ascii_equals_ignore_case(ext, ".md")) return "Markdown";
+    if (keel::ascii_equals_ignore_case(ext, ".txt")) return "Text";
 
     const keel::StringRef raw = (ext[0] == '.') ? ext.substr(1u) : ext;
     char upper_buf[16]{};
     const keel::usize copy_n = (raw.size() < 15u) ? raw.size() : 15u;
     for (keel::usize i = 0u; i < copy_n; ++i) {
-        upper_buf[i] = toUpperAscii(raw[i]);
+        upper_buf[i] = keel::to_ascii_upper(raw[i]);
     }
     upper_buf[copy_n] = '\0';
     return keel::format_arena(arena, "{}", keel::StringRef(upper_buf, copy_n));
@@ -169,7 +159,7 @@ namespace {
             break;
         case FolderSortKey::Type:
             if (!a.is_dir) {
-                cmp = compareCaseInsensitive(
+                cmp = keel::ascii_compare_ignore_case(
                     keel::path_extension(a.name.as_ref()),
                     keel::path_extension(b.name.as_ref())
                 );
@@ -186,7 +176,7 @@ namespace {
     }
 
     if (cmp == 0) {
-        cmp = compareCaseInsensitive(a.name.as_ref(), b.name.as_ref());
+        cmp = compareDeterministicCaseInsensitive(a.name.as_ref(), b.name.as_ref());
     }
     return sort_asc ? (cmp < 0) : (cmp > 0);
 }
@@ -195,16 +185,16 @@ namespace {
     if (mode == FolderGroupMode::Type) {
         if (n.is_dir) return 0u;
         const keel::StringRef ext = keel::path_extension(n.name.as_ref());
-        if (compareCaseInsensitive(ext, ".m") == 0 || compareCaseInsensitive(ext, ".nk") == 0) {
+        if (keel::ascii_equals_ignore_case(ext, ".m") || keel::ascii_equals_ignore_case(ext, ".nk")) {
             return 1u;
         }
-        if (compareCaseInsensitive(ext, ".mat") == 0) {
+        if (keel::ascii_equals_ignore_case(ext, ".mat")) {
             return 2u;
         }
-        if (compareCaseInsensitive(ext, ".csv") == 0 ||
-            compareCaseInsensitive(ext, ".json") == 0 ||
-            compareCaseInsensitive(ext, ".txt") == 0 ||
-            compareCaseInsensitive(ext, ".md") == 0) {
+        if (keel::ascii_equals_ignore_case(ext, ".csv") ||
+            keel::ascii_equals_ignore_case(ext, ".json") ||
+            keel::ascii_equals_ignore_case(ext, ".txt") ||
+            keel::ascii_equals_ignore_case(ext, ".md")) {
             return 3u;
         }
         return 4u;

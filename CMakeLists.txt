@@ -39,7 +39,7 @@ set(GUIKIT_NATIVE_INSTALL OFF CACHE BOOL "" FORCE)
 
 # ── 1. Keel Foundation & IPC (zero engine dependencies) ─────────────────────
 foreach(_dep_spec IN ITEMS
-    "keel|keel::keel|../../../keelcpp/keel|../../keelcpp/keel|https://github.com/keelcpp/keel.git|404a83762a7b39094de3ccbbeec3bfd06478cb85"
+    "keel|keel::keel|../../../keelcpp/keel|../../keelcpp/keel|https://github.com/keelcpp/keel.git|477fd710f1c20809faca3b7c09634ab9907fc9b1"
     "keel_compress|keel::compress|../../../keelcpp/compress|../../keelcpp/compress|https://github.com/keelcpp/compress.git|420ebbcaae0931f8e248cc7a7bcaf524f12a54c5"
     "keel_imagefile|keel::imagefile|../../../keelcpp/imagefile|../../keelcpp/imagefile|https://github.com/keelcpp/imagefile.git|7c9d02c5b098a6e21dc2d05d49abcf243e82fe4c"
     "keel_font|keel::font|../../../keelcpp/font|../../keelcpp/font|https://github.com/keelcpp/font.git|c8e2bc910b363167c5dfe53efdba0306f10baa79"
@@ -71,7 +71,7 @@ endforeach()
 
 # ── 2. GuiKit Core, Text & Native Backends (text must precede native!) ──────
 foreach(_gk_spec IN ITEMS
-    "guikit|guikit::core|../../../guikit/bundle/guikit|../../guikit/bundle/guikit|../../guikit/guikit|https://github.com/guikit/guikit.git|5c596e8bc3d08ce19e91df0310e484993f217987"
+    "guikit|guikit::core|../../../guikit/bundle/guikit|../../guikit/bundle/guikit|../../guikit/guikit|https://github.com/guikit/guikit.git|9a793907c35ffd5c0790a27c1a9b28b022066337"
     "guikit_text|guikit::text|../../../guikit/bundle/text|../../guikit/bundle/text|../../guikit/text|https://github.com/guikit/text.git|6f677d724d438e7807802a5a9f5b5803b4ddedcb"
     "guikit_native|guikit::native|../../../guikit/bundle/native|../../guikit/bundle/native|../../guikit/native|https://github.com/guikit/native.git|baecb0202531ac53af1b4d3858784018886c28bf"
 )

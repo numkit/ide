@@ -555,70 +555,120 @@ void ScriptEditorPanel::renderDocument(
             // Automatically dismiss stale runtime error marker as soon as the user edits this document
             if (cur_rev == doc.script_error_doc_revision) {
                 const EvalResponse& er = session.lastScriptErrorResponse();
-                keel::usize matched_line = 0u;
-                keel::u32 matched_col = 0u;
-                bool matched_innermost = false;
+                bool emitted_any_frame = false;
 
                 for (keel::usize si = 0u; si < er.error_stack.size(); ++si) {
                     const WireStackFrame& fr = er.error_stack[si];
-                    if (fr.line > 0u && sameScriptPath(fr.file.as_ref(), doc_id)) {
-                        matched_line = keel::as<keel::usize>(fr.line);
-                        matched_col = (si == 0u && fr.col > 0u) ? (fr.col - 1u) : 0u;
-                        matched_innermost = (si == 0u);
-                        break;
+                    if (fr.line == 0u || !sameScriptPath(fr.file.as_ref(), doc_id)) {
+                        continue;
                     }
+                    const keel::usize matched_line = keel::as<keel::usize>(fr.line);
+                    bool line_already_marked = false;
+                    for (keel::usize di = 0u; di < gui_diags.size(); ++di) {
+                        if (gui_diags[di].line == matched_line) {
+                            line_already_marked = true;
+                            break;
+                        }
+                    }
+                    if (line_already_marked) {
+                        continue;
+                    }
+                    const bool has_col = (fr.col > 0u);
+                    const keel::u32 matched_col = has_col ? (fr.col - 1u) : 0u;
+
+                    if (si == 0u) {
+                        m_diagCodeOwners.push_back(er.error_id.clone());
+                        m_diagMsgOwners.push_back(er.error_msg.clone());
+                        gui_diags.push_back(has_col
+                            ? guikit::CodeDiagnostic::AtToken(
+                                matched_line,
+                                matched_col,
+                                guikit::DiagnosticSeverity::Error,
+                                m_diagMsgOwners.back().as_ref(),
+                                m_diagCodeOwners.back().as_ref()
+                            )
+                            : guikit::CodeDiagnostic::WholeLine(
+                                matched_line,
+                                guikit::DiagnosticSeverity::Error,
+                                m_diagMsgOwners.back().as_ref(),
+                                m_diagCodeOwners.back().as_ref()
+                            )
+                        );
+                    } else {
+                        m_diagCodeOwners.push_back(keel::String::from("CallSite"));
+                        const keel::StringRef inner_target = !er.error_stack[0u].file.empty()
+                            ? keel::path_basename(er.error_stack[0u].file.as_ref())
+                            : er.error_stack[0u].function_name.as_ref();
+                        if (!inner_target.empty() && er.error_stack[0u].line > 0u) {
+                            m_diagMsgOwners.push_back(keel::format(
+                                "Call site -> {}:{}: {}",
+                                inner_target,
+                                er.error_stack[0u].line,
+                                er.error_msg
+                            ));
+                        } else {
+                            m_diagMsgOwners.push_back(er.error_msg.clone());
+                        }
+                        gui_diags.push_back(has_col
+                            ? guikit::CodeDiagnostic::AtToken(
+                                matched_line,
+                                matched_col,
+                                guikit::DiagnosticSeverity::Info,
+                                m_diagMsgOwners.back().as_ref(),
+                                m_diagCodeOwners.back().as_ref()
+                            )
+                            : guikit::CodeDiagnostic::WholeLine(
+                                matched_line,
+                                guikit::DiagnosticSeverity::Info,
+                                m_diagMsgOwners.back().as_ref(),
+                                m_diagCodeOwners.back().as_ref()
+                            )
+                        );
+                    }
+                    emitted_any_frame = true;
                 }
 
-                if (matched_line == 0u && er.error_line > 0) {
+                if (!emitted_any_frame && er.error_line > 0) {
                     const keel::StringRef fallback_file = !er.error_file.empty()
                         ? er.error_file.as_ref()
                         : session.lastScriptErrorFile();
                     if (sameScriptPath(fallback_file, doc_id)) {
-                        matched_line = keel::as<keel::usize>(er.error_line);
-                        matched_col = keel::as<keel::u32>(keel::max(0, er.error_col - 1));
-                        matched_innermost = true;
-                    }
-                }
-
-                if (matched_line > 0u) {
-                    m_diagCodeOwners.push_back(er.error_id.clone());
-                    if (matched_innermost || er.error_stack.empty() || er.error_stack[0u].function_name.empty()) {
+                        const keel::usize matched_line = keel::as<keel::usize>(er.error_line);
+                        const bool has_col = (er.error_col > 0);
+                        const keel::u32 matched_col = has_col ? keel::as<keel::u32>(er.error_col - 1) : 0u;
+                        m_diagCodeOwners.push_back(er.error_id.clone());
                         m_diagMsgOwners.push_back(er.error_msg.clone());
-                    } else {
-                        m_diagMsgOwners.push_back(
-                            keel::format("{} (in {})", er.error_msg, er.error_stack[0u].function_name)
+                        gui_diags.push_back(has_col
+                            ? guikit::CodeDiagnostic::AtToken(
+                                matched_line,
+                                matched_col,
+                                guikit::DiagnosticSeverity::Error,
+                                m_diagMsgOwners.back().as_ref(),
+                                m_diagCodeOwners.back().as_ref()
+                            )
+                            : guikit::CodeDiagnostic::WholeLine(
+                                matched_line,
+                                guikit::DiagnosticSeverity::Error,
+                                m_diagMsgOwners.back().as_ref(),
+                                m_diagCodeOwners.back().as_ref()
+                            )
                         );
                     }
-                    gui_diags.push_back(guikit::CodeDiagnostic{
-                        .line = matched_line,
-                        .startCol = matched_col,
-                        .severity = guikit::DiagnosticSeverity::Error,
-                        .message = m_diagMsgOwners.back().as_ref(),
-                        .code = m_diagCodeOwners.back().as_ref()
-                    });
                 }
             }
         }
 
-        // ── 3. Compact Diagnostics / I/O Error Banner (only when non-empty) ─
-        if (!gui_diags.empty() || !m_ioError.empty()) {
+        // ── 3. Disk I/O Error Banner (shown strictly on file save/open failure) ─
+        if (!m_ioError.empty()) {
             if (auto err_row = guikit::Row(ui, {
                 .gap = 6.0f,
                 .padding = guikit::Padding::Symmetric(4.0f, 2.0f),
                 .align = guikit::Alignment::Center
             })) {
-                if (!gui_diags.empty()) {
-                    guikit::Tag(ui, ui.Format("{} error(s)", gui_diags.size()), {
-                        .size = guikit::UiSize::Sm,
-                        .variant = guikit::UiVariant::Danger
-                    });
-                }
-                if (!m_ioError.empty()) {
-                    guikit::Tag(ui, m_ioError.as_ref(), {
-                        .size = guikit::UiSize::Sm,
-                        .variant = guikit::UiVariant::Danger
-                    });
-                }
+                guikit::Tag(ui, m_ioError.as_ref(), {
+                    .size = guikit::UiSize::Sm,
+                    .variant = guikit::UiVariant::Danger
+                });
             }
         }
 

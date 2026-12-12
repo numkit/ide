@@ -11,6 +11,7 @@
 #include <keel/algo.h>
 #include <keel/format.h>
 #include <keel/math.h>
+#include <keel/utf8.h>
 #include <numkit/ide/value_formatter.hpp>
 
 namespace numkit::ide {
@@ -63,22 +64,7 @@ inline constexpr WsColDef kColDefs[kColCount] = {
 
 [[nodiscard]] bool containsCaseInsensitive(keel::StringRef hay, keel::StringRef needle) noexcept {
     if (needle.empty()) return true;
-    if (needle.size() > hay.size()) return false;
-    auto lowerAscii = [](char ch) noexcept -> char {
-        return (ch >= 'A' && ch <= 'Z') ? static_cast<char>(ch + ('a' - 'A')) : ch;
-    };
-    const keel::usize limit = hay.size() - needle.size();
-    for (keel::usize i = 0u; i <= limit; ++i) {
-        bool match = true;
-        for (keel::usize j = 0u; j < needle.size(); ++j) {
-            if (lowerAscii(hay[i + j]) != lowerAscii(needle[j])) {
-                match = false;
-                break;
-            }
-        }
-        if (match) return true;
-    }
-    return false;
+    return keel::utf8_find_case_insensitive(hay, needle) != keel::kInvalidIndex;
 }
 
 [[nodiscard]] keel::StringRef cellTextForColumn(

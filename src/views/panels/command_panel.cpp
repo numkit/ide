@@ -1,27 +1,18 @@
 #include <numkit/ide/views/panels/command_panel.hpp>
 
+#include <guikit/style/syntax.hpp>
 #include <keel/math.h>
 
 namespace numkit::ide {
-
-namespace {
-
-[[nodiscard]] bool isIdentChar(char ch) noexcept {
-    return (ch >= 'a' && ch <= 'z') ||
-           (ch >= 'A' && ch <= 'Z') ||
-           (ch >= '0' && ch <= '9') ||
-           ch == '_';
-}
-
-} // namespace
 
 void CommandPanel::requestCompletion(EngineSession& session, keel::StringRef input, keel::usize cursor) {
     if (!session.isConnected()) {
         return;
     }
+    const guikit::SyntaxConfig matlab_syntax = guikit::SyntaxConfig::Matlab();
     const keel::usize safe_cur = keel::min(cursor, input.size());
     keel::usize start = safe_cur;
-    while (start > 0u && isIdentChar(input[start - 1u])) {
+    while (start > 0u && matlab_syntax.IsIdentifierChar(input[start - 1u])) {
         --start;
     }
     const keel::StringRef prefix = input.substr(start, safe_cur - start);
