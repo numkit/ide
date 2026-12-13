@@ -648,6 +648,12 @@ void submitCellMutation(
     }));
 }
 
+void clearInlineEdit(MatrixGridState& st) noexcept {
+    st.editing_cell = false;
+    st.focus_edit_next = false;
+    st.edit_was_focused = false;
+}
+
 void beginInlineEdit(
     MatrixGridState& st,
     keel::u64 page,
@@ -670,6 +676,299 @@ void beginInlineEdit(
     st.edit_was_focused = false;
     ++st.edit_session_id;
     st.mutation_error.clear();
+}
+
+[[nodiscard]] keel::f32 computeInlineEditorWidth(
+    guikit::Context& ui,
+    keel::f32 cell_w,
+    keel::StringRef text
+) noexcept {
+    const keel::f32 min_w = keel::max(cell_w, kMinColWidth);
+    const auto& m = ui.GetTheme().GetMetrics(guikit::UiSize::Xs);
+    keel::f32 text_w = 0.0f;
+    if (guikit::ICanvas* canvas = ui.GetCanvas(); canvas != nullptr && !text.empty()) {
+        text_w = canvas->MeasureText(text, m.fontSize).x;
+    } else {
+        text_w = keel::as<keel::f32>(text.size()) * (m.fontSize * 0.6f);
+    }
+    const keel::f32 desired_w = text_w + m.paddingX * 2.0f + 16.0f;
+    return keel::clamp(keel::max(min_w, desired_w), min_w, keel::max(min_w, 340.0f));
+}
+
+void renderInlineCellEditor(
+    guikit::Context& ui,
+    EngineSession& session,
+    MatrixGridState& st,
+    keel::StringRef root_name,
+    keel::ArrayRef<InspectStep> path,
+    const WorkspaceVarEntry& meta,
+    keel::u64 total_rows,
+    keel::u64 total_cols,
+    keel::f32 gutter_w,
+    keel::f32 sb_reserve,
+    bool effective_read_only,
+    guikit::Id grid_id
+) {
+    guikit::Rect cell_rect{};
+    if (st.editing_cell &&
+        (effective_read_only ||
+         !computeCellScreenRect(st, total_rows, total_cols, gutter_w, sb_reserve, st.edit_row, st.edit_col, cell_rect))) {
+        clearInlineEdit(st);
+    }
+
+    const keel::f32 ed_w = st.editing_cell
+        ? computeInlineEditorWidth(ui, cell_rect.w, st.edit_buf.as_ref())
+        : 0.0f;
+    const guikit::Rect anchor{cell_rect.x, cell_rect.y, ed_w, cell_rect.h};
+    bool commit_now = false;
+    bool cancel_now = false;
+
+    {
+        auto pop = guikit::Popover(ui, st.editing_cell, {
+            .anchorRect = anchor,
+            .placement = guikit::PopoverPlacement::Overlay,
+            .offset = 0.0f,
+            .closeOnClickOutside = true,
+            .closeOnEscape = false
+        });
+        if (pop) {
+            auto edit_scope = ui.IdScope(st.edit_session_id);
+            guikit::Response ed_res = guikit::InputField(ui, st.edit_buf, {
+                .selectAllOnFocus = true,
+                .size = guikit::UiSize::Xs,
+                .width = ed_w,
+                .height = kRowHeight,
+                .status = guikit::UiVariant::Primary
+            });
+            if (st.focus_edit_next) {
+                st.focus_edit_next = false;
+                ed_res.Focus();
+                ui.RequestRepaint(2);
+            }
+            if (ed_res.submitted) {
+                commit_now = true;
+            } else if (ui.ConsumeKey(guikit::Key::Escape)) {
+                cancel_now = true;
+            } else if (st.edit_was_focused && !ed_res.focused) {
+                if (st.edit_buf != st.edit_initial) {
+                    commit_now = true;
+                } else {
+                    cancel_now = true;
+                }
+            }
+            if (ed_res.focused) {
+                st.edit_was_focused = true;
+            }
+        } else if (pop.closedByUser) {
+            // Clicking outside commits changes (matches MATLAB / Excel onBlur behavior).
+            if (st.edit_buf != st.edit_initial) {
+                commit_now = true;
+            } else {
+                cancel_now = true;
+            }
+        }
+    }
+
+    if (commit_now) {
+        const keel::String rhs = formatCellInputToRhs(st.edit_buf.as_ref(), meta.dtype);
+        if (!rhs.empty()) {
+            submitCellMutation(
+                session, st, root_name, path, st.edit_page, st.edit_row, st.edit_col, rhs.as_ref()
+            );
+        }
+        clearInlineEdit(st);
+        ui.RequestFocus(grid_id, guikit::FocusReason::Programmatic);
+    } else if (cancel_now) {
+        clearInlineEdit(st);
+        ui.RequestFocus(grid_id, guikit::FocusReason::Programmatic);
+    }
+}
+
+void renderGridContextMenu(
+    guikit::Context& ui,
+    EngineSession& session,
+    MatrixGridState& st,
+    const guikit::Response& grid_res,
+    keel::StringRef root_name,
+    keel::ArrayRef<InspectStep> path,
+    const WorkspaceVarEntry& meta,
+    keel::u64 page_val,
+    keel::u64 total_rows,
+    keel::u64 total_cols,
+    bool is_drillable,
+    bool effective_read_only,
+    const MatrixGridView::DrillCallback& on_drill
+) {
+    if (auto menu = guikit::ContextMenuOnRightClick(ui, grid_res, {.size = guikit::UiSize::Sm})) {
+        if (is_drillable && on_drill && st.has_selection) {
+            if (menu.Item("Drill Into Element", {.icon = guikit::Icon::ArrowRight()})) {
+                on_drill(st.sel_active_col * total_rows + st.sel_active_row);
+            }
+        } else if (!effective_read_only) {
+            if (menu.Item("Edit Cell", {.shortcut = "Enter / F2", .icon = guikit::Icon::Edit(), .disabled = !st.has_selection})) {
+                beginInlineEdit(st, page_val, st.sel_active_row, st.sel_active_col);
+            }
+        }
+        if (menu.Item("Copy Selection", {
+            .action = guikit::KeyAction::Copy,
+            .icon = guikit::Icon::Copy(),
+            .disabled = !st.has_selection
+        })) {
+            copyMatrixOrSelection(
+                ui, session, st, root_name, path, meta.dtype, page_val, total_rows, total_cols,
+                st.copy_settings, CopyScope::Selection
+            );
+        }
+        if (menu.Item("Copy All", {.icon = guikit::Icon::Copy(), .disabled = (total_rows == 0u || total_cols == 0u)})) {
+            copyMatrixOrSelection(
+                ui, session, st, root_name, path, meta.dtype, page_val, total_rows, total_cols,
+                st.copy_settings, CopyScope::WholeMatrix
+            );
+        }
+        menu.Separator();
+        if (menu.Item("Reset Column Widths")) {
+            st.col_widths.clear();
+        }
+    }
+}
+
+void renderGridStatusBar(
+    guikit::Context& ui,
+    const EngineSession& session,
+    MatrixGridState& st,
+    const WorkspaceVarEntry& meta,
+    keel::ArrayRef<keel::u64> slice_subs,
+    keel::u64 page_val,
+    keel::u64 total_rows,
+    keel::u64 total_cols,
+    bool show_numeric_toolbar,
+    bool is_drillable,
+    bool effective_read_only,
+    bool can_escape_back
+) {
+    guikit::Separator(ui);
+    if (auto sbar = guikit::Row(ui, {
+        .gap = 8.0f,
+        .padding = guikit::Padding::Symmetric(10.0f, 4.0f),
+        .align = guikit::Alignment::Center,
+        .width = guikit::SizeMode::Stretch
+    })) {
+        keel::Arena& arena = ui.GetArena();
+
+        // Left: active cell exact value OR multi-cell selection summary
+        if (st.has_selection && total_rows > 0u && total_cols > 0u) {
+            const keel::u64 r0 = keel::min(st.sel_anchor_row, st.sel_active_row);
+            const keel::u64 r1 = keel::max(st.sel_anchor_row, st.sel_active_row);
+            const keel::u64 c0 = keel::min(st.sel_anchor_col, st.sel_active_col);
+            const keel::u64 c1 = keel::max(st.sel_anchor_col, st.sel_active_col);
+            const keel::u64 sr = r1 - r0 + 1u;
+            const keel::u64 sc = c1 - c0 + 1u;
+
+            if (sr > 1u || sc > 1u) {
+                guikit::Text(
+                    ui,
+                    ui.Format("({},{})..({},{})", r0 + 1u, c0 + 1u, r1 + 1u, c1 + 1u),
+                    {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Secondary}
+                );
+                guikit::Text(ui, "|", {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Muted});
+                guikit::Text(
+                    ui,
+                    ui.Format("Sel {}x{}", sr, sc),
+                    {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Secondary}
+                );
+            } else {
+                keel::String cell_info = keel::format("({},{}" , st.sel_active_row + 1u, st.sel_active_col + 1u);
+                for (keel::usize j = 0u; j < slice_subs.size(); ++j) {
+                    keel::format_into(cell_info, ",{}", slice_subs[j] + 1u);
+                }
+                cell_info.push_back(')');
+
+                keel::u32 lr = 0u;
+                keel::u32 lc = 0u;
+                if (const VarTileResponse* tile = lookupCellInCache(
+                        st, page_val, st.sel_active_row, st.sel_active_col, lr, lc)) {
+                    const keel::String exact_val = formatTileCellForEdit(*tile, lr, lc);
+                    if (!exact_val.empty()) {
+                        cell_info.append(" = ");
+                        if (exact_val.size() > 48u) {
+                            cell_info.append(exact_val.as_ref().substr(0u, 45u));
+                            cell_info.append("...");
+                        } else {
+                            cell_info.append(exact_val);
+                        }
+                    }
+                }
+                guikit::Text(ui, cell_info.as_ref(), {
+                    .role = guikit::TextRole::CodeSmall,
+                    .variant = guikit::UiVariant::Secondary
+                });
+            }
+        } else {
+            guikit::Text(ui, "(empty)", {
+                .role = guikit::TextRole::CodeSmall,
+                .variant = guikit::UiVariant::Muted
+            });
+        }
+
+        if (!st.mutation_error.empty()) {
+            guikit::Tag(ui, st.mutation_error.as_ref(), {
+                .size = guikit::UiSize::Xs,
+                .variant = guikit::UiVariant::Danger
+            });
+        }
+
+        guikit::Spacer(ui);
+
+        // Right: NaN warning (when present) | dims & class | bytes | read/write or Disconnected | shortcuts tooltip
+        if (show_numeric_toolbar && st.active_stats.has_nan) {
+            guikit::Tag(ui, "NaN", {
+                .size = guikit::UiSize::Xs,
+                .variant = guikit::UiVariant::Warning
+            });
+        }
+
+        guikit::Text(
+            ui,
+            ui.Format("{} {}", formatDims(meta.dims, arena), meta.class_name),
+            {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Muted}
+        );
+        guikit::Text(ui, "|", {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Muted});
+        guikit::Text(
+            ui,
+            formatBytes(meta.bytes, arena),
+            {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Muted}
+        );
+        guikit::Text(ui, "|", {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Muted});
+        if (!session.isConnected()) {
+            guikit::Tag(ui, "Disconnected", {
+                .size = guikit::UiSize::Xs,
+                .variant = guikit::UiVariant::Danger
+            });
+        } else {
+            guikit::Text(
+                ui,
+                effective_read_only ? "read-only" : "read/write",
+                {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Muted}
+            );
+        }
+
+        const keel::StringRef copy_sc = ui.ActionShortcut(guikit::KeyAction::Copy);
+        const keel::StringRef copy_key = copy_sc.empty() ? keel::StringRef("Ctrl+C") : copy_sc;
+        const keel::StringRef shortcut_tip = is_drillable
+            ? (can_escape_back
+                ? ui.Format("Arrows: navigate | Enter / Double-click: drill in | {}: copy | Esc: back", copy_key)
+                : ui.Format("Arrows: navigate | Enter / Double-click: drill in | {}: copy | Esc: close", copy_key))
+            : (can_escape_back
+                ? ui.Format("Arrows: navigate | Enter / F2 / Double-click: edit | {}: copy | Esc: back", copy_key)
+                : ui.Format("Arrows: navigate | Enter / F2 / Double-click: edit | {}: copy | Esc: close", copy_key));
+        keel::discard(guikit::Button(ui, {
+            .icon = guikit::Icon::Info(),
+            .square = true,
+            .tooltip = shortcut_tip,
+            .size = guikit::UiSize::Xs,
+            .style = guikit::ButtonStyle::Ghost
+        }));
+    }
 }
 
 void renderInlinePlotStub(
@@ -824,9 +1123,7 @@ void MatrixGridView::resetForTarget() noexcept {
     m_state.sel_active_row = 0u;
     m_state.sel_active_col = 0u;
     m_state.dragging_selection = false;
-    m_state.editing_cell = false;
-    m_state.focus_edit_next = false;
-    m_state.edit_was_focused = false;
+    clearInlineEdit(m_state);
     m_state.edit_buf.clear();
     m_state.edit_initial.clear();
     m_state.mutation_error.clear();
@@ -931,7 +1228,7 @@ void MatrixGridView::prepareFrame(
         }
     } else {
         st.has_selection = false;
-        st.editing_cell = false;
+        clearInlineEdit(st);
     }
 
     const bool is_drillable = (meta.dtype == WireDType::Cell || meta.dtype == WireDType::Struct);
@@ -1053,7 +1350,7 @@ void MatrixGridView::renderSliceControls(
                 const keel::u64 clamped = keel::clamp<keel::u64>(one_based, 1u, dlen);
                 slice_subs[j] = clamped - 1u;
                 st.current_page = sliceSubsToPage(slice_subs, meta.dims);
-                st.editing_cell = false;
+                clearInlineEdit(st);
             }
         }
     }
@@ -1421,7 +1718,7 @@ void MatrixGridView::render(
                 ui,
                 {
                     .intrinsicSize = {320.0f, 220.0f},
-                    .focusable = true,
+                    .focusable = !st.editing_cell,
                     .clip = true,
                     .contentHash = keel::as<keel::u64>(st.cache.generation() * 1315423911ULL) ^
                                    keel::as<keel::u64>(st.current_page * 2654435761ULL) ^
@@ -1888,11 +2185,15 @@ void MatrixGridView::render(
                             st.sel_active_row = hit_r;
                             st.sel_active_col = hit_c;
                             st.dragging_selection = false;
-                            ui.RequestFocus(grid_res.id, guikit::FocusReason::Pointer);
+                            ui.ConsumeMouseClick();
                             if (is_drillable && on_drill) {
+                                ui.RequestFocus(grid_res.id, guikit::FocusReason::Pointer);
                                 on_drill(hit_c * total_rows + hit_r);
                             } else if (!effective_read_only) {
                                 beginInlineEdit(st, page_val, hit_r, hit_c);
+                                ui.RequestRepaint(2);
+                            } else {
+                                ui.RequestFocus(grid_res.id, guikit::FocusReason::Pointer);
                             }
                         } else if (ui.IsMouseClicked()) {
                             const bool shift = ui.GetKeyModifiers().shift;
@@ -2003,228 +2304,25 @@ void MatrixGridView::render(
         }
 
         // ── 5. Inline Cell Editor Overlay (Popover pinned directly over cell) ──
-        if (st.editing_cell && !effective_read_only) {
-            guikit::Rect cell_rect{};
-            if (!computeCellScreenRect(st, total_rows, total_cols, gutter_w, sb_reserve, st.edit_row, st.edit_col, cell_rect)) {
-                st.editing_cell = false;
-            } else {
-                const keel::f32 ed_w = keel::max(cell_rect.w, 112.0f);
-                const guikit::Rect anchor{cell_rect.x, cell_rect.y, ed_w, 0.0f};
-                bool commit_now = false;
-                bool cancel_now = false;
-
-                auto pop = guikit::Popover(ui, st.editing_cell, {
-                    .anchorRect = anchor,
-                    .placement = guikit::PopoverPlacement::BottomStart,
-                    .offset = 0.0f,
-                    .closeOnClickOutside = true,
-                    .closeOnEscape = false
-                });
-                if (pop) {
-                    auto edit_scope = ui.IdScope(st.edit_session_id);
-                    guikit::Response ed_res = guikit::InputField(ui, st.edit_buf, {
-                        .selectAllOnFocus = true,
-                        .size = guikit::UiSize::Xs,
-                        .width = ed_w,
-                        .height = kRowHeight + 2.0f,
-                        .status = guikit::UiVariant::Primary
-                    });
-                    if (st.focus_edit_next) {
-                        st.focus_edit_next = false;
-                        ed_res.Focus();
-                    }
-                    if (ed_res.submitted) {
-                        commit_now = true;
-                    } else if (ui.ConsumeKey(guikit::Key::Escape) || (st.edit_was_focused && !ed_res.focused)) {
-                        cancel_now = true;
-                    }
-                    if (ed_res.focused) {
-                        st.edit_was_focused = true;
-                    }
-                } else if (pop.closedByUser) {
-                    // Clicking outside commits changes (matches reference onBlur={commitEdit}).
-                    if (st.edit_buf != st.edit_initial) {
-                        commit_now = true;
-                    }
-                }
-
-                if (commit_now) {
-                    const keel::String rhs = formatCellInputToRhs(st.edit_buf.as_ref(), meta.dtype);
-                    if (!rhs.empty()) {
-                        submitCellMutation(
-                            session, st, root_name, path, st.edit_page, st.edit_row, st.edit_col, rhs.as_ref()
-                        );
-                    }
-                    st.editing_cell = false;
-                    st.focus_edit_next = false;
-                    st.edit_was_focused = false;
-                    ui.RequestFocus(grid_res.id, guikit::FocusReason::Programmatic);
-                } else if (cancel_now) {
-                    st.editing_cell = false;
-                    st.focus_edit_next = false;
-                    st.edit_was_focused = false;
-                    ui.RequestFocus(grid_res.id, guikit::FocusReason::Programmatic);
-                }
-            }
-        }
+        renderInlineCellEditor(
+            ui, session, st, root_name, path, meta,
+            total_rows, total_cols, gutter_w, sb_reserve,
+            effective_read_only, grid_res.id
+        );
 
         // Right-click context menu on grid
-        if (auto menu = guikit::ContextMenuOnRightClick(ui, grid_res, {.size = guikit::UiSize::Sm})) {
-            if (is_drillable && on_drill && st.has_selection) {
-                if (menu.Item("Drill Into Element", {.icon = guikit::Icon::ArrowRight()})) {
-                    on_drill(st.sel_active_col * total_rows + st.sel_active_row);
-                }
-            } else if (!effective_read_only) {
-                if (menu.Item("Edit Cell", {.shortcut = "Enter / F2", .icon = guikit::Icon::Edit(), .disabled = !st.has_selection})) {
-                    beginInlineEdit(st, page_val, st.sel_active_row, st.sel_active_col);
-                }
-            }
-            if (menu.Item("Copy Selection", {
-                .action = guikit::KeyAction::Copy,
-                .icon = guikit::Icon::Copy(),
-                .disabled = !st.has_selection
-            })) {
-                copyMatrixOrSelection(
-                    ui, session, st, root_name, path, meta.dtype, page_val, total_rows, total_cols,
-                    st.copy_settings, CopyScope::Selection
-                );
-            }
-            if (menu.Item("Copy All", {.icon = guikit::Icon::Copy(), .disabled = (total_rows == 0u || total_cols == 0u)})) {
-                copyMatrixOrSelection(
-                    ui, session, st, root_name, path, meta.dtype, page_val, total_rows, total_cols,
-                    st.copy_settings, CopyScope::WholeMatrix
-                );
-            }
-            menu.Separator();
-            if (menu.Item("Reset Column Widths")) {
-                st.col_widths.clear();
-            }
-        }
+        renderGridContextMenu(
+            ui, session, st, grid_res, root_name, path, meta,
+            page_val, total_rows, total_cols,
+            is_drillable, effective_read_only, on_drill
+        );
 
         // ── 6. Bottom Status Bar (active cell exact value / selection | shape · bytes · mode · ?) ─
-        guikit::Separator(ui);
-        if (auto sbar = guikit::Row(ui, {
-            .gap = 8.0f,
-            .padding = guikit::Padding::Symmetric(10.0f, 4.0f),
-            .align = guikit::Alignment::Center,
-            .width = guikit::SizeMode::Stretch
-        })) {
-            keel::Arena& arena = ui.GetArena();
-
-            // Left: active cell exact value OR multi-cell selection summary
-            if (st.has_selection && total_rows > 0u && total_cols > 0u) {
-                const keel::u64 r0 = keel::min(st.sel_anchor_row, st.sel_active_row);
-                const keel::u64 r1 = keel::max(st.sel_anchor_row, st.sel_active_row);
-                const keel::u64 c0 = keel::min(st.sel_anchor_col, st.sel_active_col);
-                const keel::u64 c1 = keel::max(st.sel_anchor_col, st.sel_active_col);
-                const keel::u64 sr = r1 - r0 + 1u;
-                const keel::u64 sc = c1 - c0 + 1u;
-
-                if (sr > 1u || sc > 1u) {
-                    guikit::Text(
-                        ui,
-                        ui.Format("({},{})..({},{})", r0 + 1u, c0 + 1u, r1 + 1u, c1 + 1u),
-                        {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Secondary}
-                    );
-                    guikit::Text(ui, "|", {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Muted});
-                    guikit::Text(
-                        ui,
-                        ui.Format("Sel {}x{}", sr, sc),
-                        {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Secondary}
-                    );
-                } else {
-                    keel::String cell_info = keel::format("({},{}" , st.sel_active_row + 1u, st.sel_active_col + 1u);
-                    for (keel::usize j = 0u; j < slice_subs.size(); ++j) {
-                        keel::format_into(cell_info, ",{}", slice_subs[j] + 1u);
-                    }
-                    cell_info.push_back(')');
-
-                    keel::u32 lr = 0u;
-                    keel::u32 lc = 0u;
-                    if (const VarTileResponse* tile = lookupCellInCache(
-                            st, page_val, st.sel_active_row, st.sel_active_col, lr, lc)) {
-                        const keel::String exact_val = formatTileCellForEdit(*tile, lr, lc);
-                        if (!exact_val.empty()) {
-                            cell_info.append(" = ");
-                            if (exact_val.size() > 48u) {
-                                cell_info.append(exact_val.as_ref().substr(0u, 45u));
-                                cell_info.append("...");
-                            } else {
-                                cell_info.append(exact_val);
-                            }
-                        }
-                    }
-                    guikit::Text(ui, cell_info.as_ref(), {
-                        .role = guikit::TextRole::CodeSmall,
-                        .variant = guikit::UiVariant::Secondary
-                    });
-                }
-            } else {
-                guikit::Text(ui, "(empty)", {
-                    .role = guikit::TextRole::CodeSmall,
-                    .variant = guikit::UiVariant::Muted
-                });
-            }
-
-            if (!st.mutation_error.empty()) {
-                guikit::Tag(ui, st.mutation_error.as_ref(), {
-                    .size = guikit::UiSize::Xs,
-                    .variant = guikit::UiVariant::Danger
-                });
-            }
-
-            guikit::Spacer(ui);
-
-            // Right: NaN warning (when present) | dims & class | bytes | read/write or Disconnected | shortcuts tooltip
-            if (show_numeric_toolbar && st.active_stats.has_nan) {
-                guikit::Tag(ui, "NaN", {
-                    .size = guikit::UiSize::Xs,
-                    .variant = guikit::UiVariant::Warning
-                });
-            }
-
-            guikit::Text(
-                ui,
-                ui.Format("{} {}", formatDims(meta.dims, arena), meta.class_name),
-                {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Muted}
-            );
-            guikit::Text(ui, "|", {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Muted});
-            guikit::Text(
-                ui,
-                formatBytes(meta.bytes, arena),
-                {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Muted}
-            );
-            guikit::Text(ui, "|", {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Muted});
-            if (!session.isConnected()) {
-                guikit::Tag(ui, "Disconnected", {
-                    .size = guikit::UiSize::Xs,
-                    .variant = guikit::UiVariant::Danger
-                });
-            } else {
-                guikit::Text(
-                    ui,
-                    effective_read_only ? "read-only" : "read/write",
-                    {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Muted}
-                );
-            }
-
-            const keel::StringRef copy_sc = ui.ActionShortcut(guikit::KeyAction::Copy);
-            const keel::StringRef copy_key = copy_sc.empty() ? keel::StringRef("Ctrl+C") : copy_sc;
-            const keel::StringRef shortcut_tip = is_drillable
-                ? (can_escape_back
-                    ? ui.Format("Arrows: navigate | Enter / Double-click: drill in | {}: copy | Esc: back", copy_key)
-                    : ui.Format("Arrows: navigate | Enter / Double-click: drill in | {}: copy | Esc: close", copy_key))
-                : (can_escape_back
-                    ? ui.Format("Arrows: navigate | Enter / F2 / Double-click: edit | {}: copy | Esc: back", copy_key)
-                    : ui.Format("Arrows: navigate | Enter / F2 / Double-click: edit | {}: copy | Esc: close", copy_key));
-            keel::discard(guikit::Button(ui, {
-                .icon = guikit::Icon::Info(),
-                .square = true,
-                .tooltip = shortcut_tip,
-                .size = guikit::UiSize::Xs,
-                .style = guikit::ButtonStyle::Ghost
-            }));
-        }
+        renderGridStatusBar(
+            ui, session, st, meta, slice_subs.as_ref(),
+            page_val, total_rows, total_cols,
+            show_numeric_toolbar, is_drillable, effective_read_only, can_escape_back
+        );
     }
 }
 

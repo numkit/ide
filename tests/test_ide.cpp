@@ -438,6 +438,145 @@ int main() {
         return doc && !doc->matrix_view.isEditingCell() && drv.Exists("777.0000");
     }));
 
+    // Real pointer double-click with frame gap between MouseDown and MouseUp (twice in a row!)
+    // Verifies CanvasWidget does not steal focus on MouseUp and Popover resets `wasOpen` cleanly.
+    {
+        auto realDoubleClick = [&](guikit::Vec2 pt) {
+            drv.GetContext().OnMouseMove(pt);
+            drv.StepFrame();
+            drv.GetContext().OnMouseDown(guikit::MouseButton::Left);
+            drv.StepFrame();
+            drv.GetContext().OnMouseUp(guikit::MouseButton::Left);
+            drv.StepFrame();
+            drv.GetContext().AdvanceTime(0.05);
+            drv.GetContext().OnMouseDown(guikit::MouseButton::Left);
+            drv.StepFrame();
+            drv.GetContext().OnMouseUp(guikit::MouseButton::Left);
+            drv.Settle(2u);
+        };
+
+        const guikit::Rect c101 = drv.GetBounds("101.0000");
+        CHECK(c101.w > 1.0f);
+        realDoubleClick(c101.Center());
+        if (const InspectorDocument* doc = app.inspectorPanel().activeDocument()) {
+            CHECK(doc->matrix_view.isEditingCell());
+        }
+        // Bottom status bar must remain pinned at bottom of modal, NEVER pulled into the Popover scope!
+        {
+            const guikit::Rect sb_r = drv.GetBounds("read/write");
+            CHECK(sb_r.w > 1.0f && sb_r.y > c101.Bottom() + 100.0f);
+        }
+        drv.TypeText("202");
+        drv.PressKey(guikit::Key::Enter);
+        CHECK(pumpUntil(drv, app, [&]() {
+            const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            return doc && !doc->matrix_view.isEditingCell() && drv.Exists("202.0000");
+        }));
+
+        // Second consecutive double-click restores 101 via expression `100 + 1`
+        const guikit::Rect c202 = drv.GetBounds("202.0000");
+        CHECK(c202.w > 1.0f);
+        realDoubleClick(c202.Center());
+        if (const InspectorDocument* doc = app.inspectorPanel().activeDocument()) {
+            CHECK(doc->matrix_view.isEditingCell());
+        }
+        drv.TypeText("100 + 1");
+        drv.PressKey(guikit::Key::Enter);
+        CHECK(pumpUntil(drv, app, [&]() {
+            const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            return doc && !doc->matrix_view.isEditingCell() && drv.Exists("101.0000");
+        }));
+
+        // Typed scalar & complex inline editing: `single` & `uint8` scalars keep class + saturate; `complex` edits cleanly
+        keel::discard(app.session().eval("s_ed = single(5); u_ed = uint8(42); z_ed = [1+2i, complex(1, NaN)];"));
+        CHECK(pumpUntil(drv, app, [&]() {
+            if (app.session().isBusy()) return false;
+            keel::u32 found = 0u;
+            const auto ws = app.session().workspace();
+            for (keel::usize i = 0u; i < ws.size(); ++i) {
+                if (ws[i].name == "s_ed" || ws[i].name == "u_ed" || ws[i].name == "z_ed") {
+                    ++found;
+                }
+            }
+            return found == 3u;
+        }));
+
+        // 1x1 uint8 scalar: double-click -> "300" -> saturates to 255 and remains class `uint8`!
+        app.inspectorPanel().openVariable("u_ed");
+        CHECK(pumpUntil(drv, app, [&]() {
+            const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            return doc && doc->root_name == "u_ed" && doc->has_data && drv.ContainsText("(1,1) = 42");
+        }));
+        {
+            const guikit::Rect min_r = drv.GetBounds("min");
+            const guikit::Rect status_r = drv.GetBounds("(1,1) = 42");
+            guikit::Rect cell42{};
+            const keel::usize n42 = drv.CountText("42");
+            for (keel::usize i = 0u; i < n42; ++i) {
+                const guikit::Rect r = drv.GetBounds("42", i);
+                if (r.x >= min_r.x && r.y > min_r.Bottom() + 10.0f && r.y < status_r.y) {
+                    cell42 = r; // Modal renders after WorkspacePanel, so last match in grid y-range is the cell
+                }
+            }
+            CHECK(cell42.w > 1.0f);
+            realDoubleClick(cell42.Center());
+        }
+        if (const InspectorDocument* doc = app.inspectorPanel().activeDocument()) {
+            CHECK(doc->matrix_view.isEditingCell());
+        }
+        drv.TypeText("300");
+        drv.PressKey(guikit::Key::Enter);
+        CHECK(pumpUntil(drv, app, [&]() {
+            const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            return doc && !doc->matrix_view.isEditingCell() &&
+                   doc->inspect_data.self_meta.class_name == "uint8" &&
+                   drv.Exists("255");
+        }));
+
+        // 1x1 single scalar: double-click -> "12.5" -> remains class `single`!
+        app.inspectorPanel().openVariable("s_ed");
+        CHECK(pumpUntil(drv, app, [&]() {
+            const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            return doc && doc->root_name == "s_ed" && doc->has_data && drv.Exists("5.0000");
+        }));
+        realDoubleClick(drv.GetBounds("5.0000").Center());
+        if (const InspectorDocument* doc = app.inspectorPanel().activeDocument()) {
+            CHECK(doc->matrix_view.isEditingCell());
+        }
+        drv.TypeText("12.5");
+        drv.PressKey(guikit::Key::Enter);
+        CHECK(pumpUntil(drv, app, [&]() {
+            const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            return doc && !doc->matrix_view.isEditingCell() &&
+                   doc->inspect_data.self_meta.class_name == "single" &&
+                   drv.Exists("12.5000");
+        }));
+
+        // Complex matrix: double-click cell (1,1) -> "3-4i" -> updates cleanly
+        app.inspectorPanel().openVariable("z_ed");
+        CHECK(pumpUntil(drv, app, [&]() {
+            const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            return doc && doc->root_name == "z_ed" && doc->has_data && drv.ContainsText("1.0000+2.0000i");
+        }));
+        realDoubleClick(drv.GetBounds("1.0000+2.0000i").Center());
+        if (const InspectorDocument* doc = app.inspectorPanel().activeDocument()) {
+            CHECK(doc->matrix_view.isEditingCell());
+        }
+        drv.TypeText("3-4i");
+        drv.PressKey(guikit::Key::Enter);
+        CHECK(pumpUntil(drv, app, [&]() {
+            const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            return doc && !doc->matrix_view.isEditingCell() && drv.ContainsText("3.0000-4.0000i");
+        }));
+
+        // Reopen `M` for Copy SplitButton & Export tests below
+        app.inspectorPanel().openVariable("M");
+        CHECK(pumpUntil(drv, app, [&]() {
+            const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            return doc && doc->root_name == "M" && doc->has_data && drv.Exists("777.0000");
+        }));
+    }
+
     // ── Test 2b: Copy SplitButton (async IPC off-screen fetch, zero trailing commas, CSV/TSV/JSON & Precision) ─
     {
         drv.GetContext().SetClipboardText("");

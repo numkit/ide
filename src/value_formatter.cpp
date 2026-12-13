@@ -333,6 +333,10 @@ keel::String formatTileCellForEdit(
             keel::c64 z{};
             if (readTileTyped(tile, local_row, local_col, z)) {
                 const keel::String re = formatExactFloat(z.re, false);
+                if (!keel::is_finite(z.im)) {
+                    const keel::String im = formatExactFloat(z.im, false);
+                    return keel::format("complex({}, {})", re, im);
+                }
                 const keel::f64 abs_im = (z.im == 0.0) ? 0.0 : keel::abs(z.im);
                 const keel::String im = formatExactFloat(abs_im, false);
                 return keel::format("{}{}{}i", re, (z.im < 0.0) ? "-" : "+", im);
@@ -385,7 +389,23 @@ keel::String formatCellInputToRhs(keel::StringRef input, WireDType dtype) {
         out.push_back('"');
         return out;
     }
-    return keel::String::from(trimAscii(input));
+    const keel::StringRef trimmed = trimAscii(input);
+    if (trimmed.empty()) {
+        return {};
+    }
+    switch (dtype) {
+        case WireDType::Float32: return keel::format("single({})", trimmed);
+        case WireDType::Logical: return keel::format("logical({})", trimmed);
+        case WireDType::Int8:    return keel::format("int8({})", trimmed);
+        case WireDType::Int16:   return keel::format("int16({})", trimmed);
+        case WireDType::Int32:   return keel::format("int32({})", trimmed);
+        case WireDType::Int64:   return keel::format("int64({})", trimmed);
+        case WireDType::UInt8:   return keel::format("uint8({})", trimmed);
+        case WireDType::UInt16:  return keel::format("uint16({})", trimmed);
+        case WireDType::UInt32:  return keel::format("uint32({})", trimmed);
+        case WireDType::UInt64:  return keel::format("uint64({})", trimmed);
+        default:                 return keel::String::from(trimmed);
+    }
 }
 
 bool extractTileNumericScalar(

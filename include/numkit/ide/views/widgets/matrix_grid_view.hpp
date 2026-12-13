@@ -219,7 +219,11 @@ public:
     }
 
     [[nodiscard]] bool isEditingCell() const noexcept { return m_state.editing_cell; }
-    void cancelCellEdit() noexcept { m_state.editing_cell = false; m_state.focus_edit_next = false; }
+    void cancelCellEdit() noexcept {
+        m_state.editing_cell = false;
+        m_state.focus_edit_next = false;
+        m_state.edit_was_focused = false;
+    }
 
     [[nodiscard]] keel::u64 activeRow() const noexcept { return m_state.sel_active_row; }
     [[nodiscard]] keel::u64 activeCol() const noexcept { return m_state.sel_active_col; }
