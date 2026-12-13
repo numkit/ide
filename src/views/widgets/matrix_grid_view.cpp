@@ -2127,40 +2127,11 @@ void MatrixGridView::render(
                         {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Secondary}
                     );
                     guikit::Text(ui, "|", {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Muted});
-
-                    keel::f64 sum = 0.0;
-                    keel::u64 cnt = 0u;
-                    const keel::u64 cap_r1 = keel::min(r1, r0 + 63u);
-                    const keel::u64 cap_c1 = keel::min(c1, c0 + 63u);
-                    for (keel::u64 c = c0; c <= cap_c1; ++c) {
-                        for (keel::u64 r = r0; r <= cap_r1; ++r) {
-                            keel::u32 lr = 0u;
-                            keel::u32 lc = 0u;
-                            if (const VarTileResponse* tile = lookupCellInCache(st, page_val, r, c, lr, lc)) {
-                                keel::f64 v = 0.0;
-                                bool isn = false;
-                                bool isi = false;
-                                if (extractTileNumericScalar(*tile, lr, lc, v, isn, isi) && !isn && !isi) {
-                                    sum += v;
-                                    ++cnt;
-                                }
-                            }
-                        }
-                    }
-                    if (cnt > 0u && sr * sc <= 4096u) {
-                        guikit::Text(
-                            ui,
-                            ui.Format("Sel {}x{}  sum {:.6g}  avg {:.6g}",
-                                      sr, sc, sum, sum / keel::as<keel::f64>(cnt)),
-                            {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Primary}
-                        );
-                    } else {
-                        guikit::Text(
-                            ui,
-                            ui.Format("Sel {}x{}", sr, sc),
-                            {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Primary}
-                        );
-                    }
+                    guikit::Text(
+                        ui,
+                        ui.Format("Sel {}x{}", sr, sc),
+                        {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Secondary}
+                    );
                 } else {
                     keel::String cell_info = keel::format("({},{}" , st.sel_active_row + 1u, st.sel_active_col + 1u);
                     for (keel::usize j = 0u; j < slice_subs.size(); ++j) {
