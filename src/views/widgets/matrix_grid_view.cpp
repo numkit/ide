@@ -89,6 +89,28 @@ void resolveSliceShape(
     resolve_slice_shape(st.slice, meta.dims.as_ref(), out_rows, out_cols, out_slices);
 }
 
+[[nodiscard]] keel::String formatSliceCoord(
+    const SliceSpec& norm_slice,
+    keel::ArrayRef<keel::u64> dims,
+    keel::u64 row,
+    keel::u64 col
+) {
+    keel::String out;
+    if (dims.size() >= 2u && norm_slice.indices.size() == dims.size()) {
+        keel::SmallArray<keel::u64, 4> coords = norm_slice.indices.clone();
+        coords[norm_slice.row_dim] = row;
+        coords[norm_slice.col_dim] = col;
+        out.push_back('(');
+        for (keel::usize d = 0u; d < coords.size(); ++d) {
+            if (d > 0u) out.push_back(',');
+            keel::format_into(out, "{}", coords[d] + 1u);
+        }
+        out.push_back(')');
+        return out;
+    }
+    return keel::format("({},{})", row + 1u, col + 1u);
+}
+
 [[nodiscard]] keel::StringRef formatSliceFormula(
     const SliceSpec& norm_slice,
     keel::ArrayRef<keel::u64> dims,
@@ -678,7 +700,9 @@ void submitCellMutation(
         if (mr.ok) {
             st_ptr->mutation_error.clear();
             st_ptr->cache.invalidateAll();
+            ++st_ptr->stats_req_seq;
             st_ptr->stats_fetched_key = MatrixGridState::kInvalidSliceKey;
+            st_ptr->stats_pending_key = MatrixGridState::kInvalidSliceKey;
             st_ptr->stats_fetched_page = MatrixGridState::kInvalidPage;
         } else {
             st_ptr->mutation_error = keel::move(mr.error_msg);
@@ -905,9 +929,11 @@ void renderGridStatusBar(
             const keel::u64 sc = c1 - c0 + 1u;
 
             if (sr > 1u || sc > 1u) {
+                const keel::String p0 = formatSliceCoord(st.slice, meta.dims.as_ref(), r0, c0);
+                const keel::String p1 = formatSliceCoord(st.slice, meta.dims.as_ref(), r1, c1);
                 guikit::Text(
                     ui,
-                    ui.Format("({},{})..({},{})", r0 + 1u, c0 + 1u, r1 + 1u, c1 + 1u),
+                    ui.Format("{}..{}", p0, p1),
                     {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Secondary}
                 );
                 guikit::Text(ui, "|", {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Muted});
@@ -917,20 +943,9 @@ void renderGridStatusBar(
                     {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Secondary}
                 );
             } else {
-                keel::String cell_info;
-                if (meta.dims.size() >= 2u && st.slice.indices.size() == meta.dims.size()) {
-                    keel::SmallArray<keel::u64, 4> coords = st.slice.indices.clone();
-                    coords[st.slice.row_dim] = st.sel_active_row;
-                    coords[st.slice.col_dim] = st.sel_active_col;
-                    cell_info.push_back('(');
-                    for (keel::usize d = 0u; d < coords.size(); ++d) {
-                        if (d > 0u) cell_info.push_back(',');
-                        keel::format_into(cell_info, "{}", coords[d] + 1u);
-                    }
-                    cell_info.push_back(')');
-                } else {
-                    cell_info = keel::format("({},{})", st.sel_active_row + 1u, st.sel_active_col + 1u);
-                }
+                keel::String cell_info = formatSliceCoord(
+                    st.slice, meta.dims.as_ref(), st.sel_active_row, st.sel_active_col
+                );
 
                 keel::u32 lr = 0u;
                 keel::u32 lc = 0u;
@@ -1150,6 +1165,29 @@ void triggerSaveAsDialogAndExport(
     }
 }
 
+void applySliceAxes(
+    MatrixGridState& st,
+    const WorkspaceVarEntry& meta,
+    keel::u32 new_row,
+    keel::u32 new_col,
+    bool swap_scroll
+) noexcept {
+    st.slice.row_dim = new_row;
+    st.slice.col_dim = new_col;
+    st.slice = normalize_slice_spec(st.slice, meta.dims.as_ref(), 0u);
+    syncPageFromSlice(st, meta);
+    if (swap_scroll) {
+        const keel::f64 tmp = st.scroll_row;
+        st.scroll_row = st.scroll_col;
+        st.scroll_col = tmp;
+    } else {
+        st.scroll_row = 0.0;
+        st.scroll_col = 0.0;
+    }
+    st.col_widths.clear();
+    clearInlineEdit(st);
+}
+
 } // namespace
 
 MatrixGridView::~MatrixGridView() noexcept {
@@ -1165,6 +1203,7 @@ void MatrixGridView::resetForTarget() noexcept {
     m_state.slice = {};
     m_state.slice_dirty_from_page = false;
     m_state.current_page = 0u;
+    ++m_state.stats_req_seq;
     m_state.stats_fetched_key = kInvalidSliceKey;
     m_state.stats_pending_key = kInvalidSliceKey;
     m_state.stats_fetched_page = kInvalidPage;
@@ -1273,6 +1312,7 @@ void MatrixGridView::prepareFrame(
     if (st.synced_generation != ws_gen) {
         st.synced_generation = ws_gen;
         st.cache.invalidateAll();
+        ++st.stats_req_seq;
         st.stats_fetched_key = MatrixGridState::kInvalidSliceKey;
         st.stats_pending_key = MatrixGridState::kInvalidSliceKey;
         st.stats_fetched_page = MatrixGridState::kInvalidPage;
@@ -1309,6 +1349,7 @@ void MatrixGridView::prepareFrame(
                session.isConnected() &&
                show_numeric_toolbar) {
         st.stats_pending_key = slice_key;
+        const keel::u64 req_seq = ++st.stats_req_seq;
         VarStatsRequest sreq;
         sreq.root_name = keel::String::from(root_name);
         sreq.path.reserve(path.size());
@@ -1323,8 +1364,8 @@ void MatrixGridView::prepareFrame(
         const keel::u64 req_page = st.current_page;
         keel::discard(session.requestStats(
             sreq,
-            [alive, st_ptr, req_key, req_page](keel::u32, bool ok, VarStatsResponse sr, keel::StringRef) {
-                if (!*alive) return;
+            [alive, st_ptr, req_seq, req_key, req_page](keel::u32, bool ok, VarStatsResponse sr, keel::StringRef) {
+                if (!*alive || req_seq != st_ptr->stats_req_seq) return;
                 if (st_ptr->stats_pending_key == req_key) {
                     st_ptr->stats_pending_key = MatrixGridState::kInvalidSliceKey;
                 }
@@ -1394,18 +1435,10 @@ void MatrixGridView::renderSliceControls(
                 .width = kSliceFieldWidth
             });
             if (r_sel.changed && row_dim < ndim && row_dim != st.slice.row_dim) {
-                const keel::u32 old_row = st.slice.row_dim;
                 const keel::u32 new_row = keel::as<keel::u32>(row_dim);
-                if (new_row == st.slice.col_dim) {
-                    st.slice.col_dim = old_row;
-                }
-                st.slice.row_dim = new_row;
-                st.slice = normalize_slice_spec(st.slice, meta.dims.as_ref(), 0u);
-                syncPageFromSlice(st, meta);
-                st.scroll_row = 0.0;
-                st.scroll_col = 0.0;
-                st.col_widths.clear();
-                clearInlineEdit(st);
+                const keel::u32 new_col = (new_row == st.slice.col_dim) ? st.slice.row_dim : st.slice.col_dim;
+                applySliceAxes(st, meta, new_row, new_col, false);
+                ui.RequestRepaint(2);
             }
         }
 
@@ -1416,16 +1449,8 @@ void MatrixGridView::renderSliceControls(
             .size = guikit::UiSize::Xs,
             .style = guikit::ButtonStyle::Ghost
         })) {
-            const keel::u32 old_r = st.slice.row_dim;
-            st.slice.row_dim = st.slice.col_dim;
-            st.slice.col_dim = old_r;
-            st.slice = normalize_slice_spec(st.slice, meta.dims.as_ref(), 0u);
-            syncPageFromSlice(st, meta);
-            const keel::f64 tmp_scroll = st.scroll_row;
-            st.scroll_row = st.scroll_col;
-            st.scroll_col = tmp_scroll;
-            st.col_widths.clear();
-            clearInlineEdit(st);
+            applySliceAxes(st, meta, st.slice.col_dim, st.slice.row_dim, true);
+            ui.RequestRepaint(2);
         }
 
         keel::usize col_dim = st.slice.col_dim;
@@ -1437,18 +1462,10 @@ void MatrixGridView::renderSliceControls(
                 .width = kSliceFieldWidth
             });
             if (c_sel.changed && col_dim < ndim && col_dim != st.slice.col_dim) {
-                const keel::u32 old_col = st.slice.col_dim;
                 const keel::u32 new_col = keel::as<keel::u32>(col_dim);
-                if (new_col == st.slice.row_dim) {
-                    st.slice.row_dim = old_col;
-                }
-                st.slice.col_dim = new_col;
-                st.slice = normalize_slice_spec(st.slice, meta.dims.as_ref(), 0u);
-                syncPageFromSlice(st, meta);
-                st.scroll_row = 0.0;
-                st.scroll_col = 0.0;
-                st.col_widths.clear();
-                clearInlineEdit(st);
+                const keel::u32 new_row = (new_col == st.slice.row_dim) ? st.slice.col_dim : st.slice.row_dim;
+                applySliceAxes(st, meta, new_row, new_col, false);
+                ui.RequestRepaint(2);
             }
         }
 
@@ -1520,6 +1537,7 @@ void MatrixGridView::renderSliceControls(
                 }
                 syncPageFromSlice(st, meta);
                 clearInlineEdit(st);
+                ui.RequestRepaint(2);
             }
         }
 
@@ -2515,6 +2533,29 @@ void MatrixGridView::render(
             show_numeric_toolbar, is_drillable, effective_read_only, can_escape_back
         );
     }
+}
+
+void applySliceAxes(
+    MatrixGridState& st,
+    const WorkspaceVarEntry& meta,
+    keel::u32 new_row,
+    keel::u32 new_col,
+    bool swap_scroll
+) noexcept {
+    st.slice.row_dim = new_row;
+    st.slice.col_dim = new_col;
+    st.slice = normalize_slice_spec(st.slice, meta.dims.as_ref(), 0u);
+    syncPageFromSlice(st, meta);
+    if (swap_scroll) {
+        const keel::f64 tmp = st.scroll_row;
+        st.scroll_row = st.scroll_col;
+        st.scroll_col = tmp;
+    } else {
+        st.scroll_row = 0.0;
+        st.scroll_col = 0.0;
+    }
+    st.col_widths.clear();
+    clearInlineEdit(st);
 }
 
 } // namespace numkit::ide

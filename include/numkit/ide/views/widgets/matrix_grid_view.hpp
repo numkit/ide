@@ -74,6 +74,7 @@ public:
         SliceSpec slice{};
         bool slice_dirty_from_page = false;
         keel::u64 current_page = 0u;
+        keel::u64 stats_req_seq = 0u;
         keel::u64 stats_fetched_key = kInvalidSliceKey;
         keel::u64 stats_pending_key = kInvalidSliceKey;
         keel::u64 stats_fetched_page = kInvalidPage;

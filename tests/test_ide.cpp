@@ -932,6 +932,18 @@ int main() {
                    drv.ContainsText("(1,2,1) = 5");
         }));
 
+        // Verify multi-cell range selection on `(:, 2, :)` displays full N-D coordinates `(1,2,1)..(1,2,2)`
+        const guikit::Rect cell5_r = drv.GetBounds("5.0000");
+        CHECK(cell5_r.w > 1.0f);
+        drv.Click(cell5_r.Center());
+        drv.Settle(2u);
+        drv.GetContext().OnKeyDown(guikit::Key::Right, {.shift = true});
+        drv.StepFrame();
+        drv.GetContext().OnKeyUp(guikit::Key::Right, {});
+        drv.Settle(2u);
+        CHECK(drv.ContainsText("(1,2,1)..(1,2,2)"));
+        CHECK(drv.ContainsText("Sel 1x2"));
+
         // Click the procedural Swap icon button situated immediately left of the column axis select (`d3 (3)`)
         const guikit::Rect row_ax_r = drv.GetBounds("d1 (4)");
         const guikit::Rect col_ax_r = drv.GetBounds("d3 (3)");
