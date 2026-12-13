@@ -617,4 +617,96 @@ keel::String formatInspectTargetTitle(
     return out;
 }
 
+bool parseInspectExpressionPath(
+    keel::StringRef expr,
+    keel::String& out_root,
+    keel::Array<InspectStep>& out_path
+) {
+    out_root.clear();
+    out_path.clear();
+
+    const keel::StringRef s = trimAscii(expr);
+    if (s.empty()) {
+        return false;
+    }
+
+    auto isIdentStart = [](char c) noexcept -> bool {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
+    };
+    auto isIdentCont = [](char c) noexcept -> bool {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+               (c >= '0' && c <= '9') || c == '_';
+    };
+
+    if (!isIdentStart(s[0u])) {
+        return false;
+    }
+    keel::usize pos = 1u;
+    while (pos < s.size() && isIdentCont(s[pos])) {
+        ++pos;
+    }
+    keel::String root = keel::String::from(s.substr(0u, pos));
+    keel::Array<InspectStep> steps;
+
+    while (pos < s.size()) {
+        while (pos < s.size() && (s[pos] == ' ' || s[pos] == '\t')) {
+            ++pos;
+        }
+        if (pos >= s.size()) {
+            break;
+        }
+
+        const char ch = s[pos];
+        if (ch == '.') {
+            ++pos;
+            while (pos < s.size() && (s[pos] == ' ' || s[pos] == '\t')) {
+                ++pos;
+            }
+            if (pos >= s.size() || !isIdentStart(s[pos])) {
+                return false;
+            }
+            const keel::usize start = pos;
+            ++pos;
+            while (pos < s.size() && isIdentCont(s[pos])) {
+                ++pos;
+            }
+            InspectStep st;
+            st.kind = StepKind::Field;
+            st.field_name = keel::String::from(s.substr(start, pos - start));
+            steps.push_back(keel::move(st));
+        } else if (ch == '(' || ch == '{') {
+            const char close_ch = (ch == '(') ? ')' : '}';
+            ++pos;
+            const keel::usize close_pos = s.find(close_ch, pos);
+            if (close_pos == keel::kInvalidIndex) {
+                return false;
+            }
+            const keel::StringRef inner = trimAscii(s.substr(pos, close_pos - pos));
+            if (inner.empty()) {
+                return false;
+            }
+            for (keel::usize k = 0u; k < inner.size(); ++k) {
+                if (inner[k] < '0' || inner[k] > '9') {
+                    return false;
+                }
+            }
+            const auto parsed = keel::parse_u64(inner);
+            if (!parsed.is_ok() || parsed.value() == 0u) {
+                return false;
+            }
+            InspectStep st;
+            st.kind = (ch == '(') ? StepKind::StructElem : StepKind::CellElem;
+            st.index = parsed.value() - 1u;
+            steps.push_back(keel::move(st));
+            pos = close_pos + 1u;
+        } else {
+            return false;
+        }
+    }
+
+    out_root = keel::move(root);
+    out_path = keel::move(steps);
+    return true;
+}
+
 } // namespace numkit::ide

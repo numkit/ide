@@ -111,6 +111,7 @@ keel::u64 IdeApp::computeSessionDirtyHash() const noexcept {
         m_showFigures,
         m_showCommand,
         m_session.cwd(),
+        m_toolbar.workingDirBar().historyRevision(),
         m_layout.Revision(),
         m_editor.activeIndex()
     );
@@ -173,6 +174,12 @@ IdeSessionState IdeApp::captureSessionState(const guikit::MainWindow* window) co
         st.working_directory = keel::path_normalize(cur.value().as_ref());
     }
 
+    const auto recent_dirs = m_toolbar.workingDirBar().recentDirectories();
+    st.recent_working_dirs.reserve(recent_dirs.size());
+    for (keel::usize i = 0u; i < recent_dirs.size(); ++i) {
+        st.recent_working_dirs.push_back(recent_dirs[i].clone());
+    }
+
     const auto docs = m_editor.documents();
     st.open_files.reserve(docs.size());
     for (keel::usize i = 0u; i < docs.size(); ++i) {
@@ -221,6 +228,10 @@ void IdeApp::applySessionState(const IdeSessionState& state) {
     m_autoOpenFigures = state.auto_open_figures;
     m_autoOpenPausedFile = state.auto_open_paused_file;
     m_editor.setStopOnError(state.stop_on_error);
+
+    if (!state.recent_working_dirs.empty()) {
+        m_toolbar.workingDirBar().setRecentDirectories(state.recent_working_dirs.as_ref());
+    }
 
     if (!state.working_directory.empty() && keel::fs_is_dir(state.working_directory.as_ref())) {
         m_session.setInitialCwd(state.working_directory.as_ref());

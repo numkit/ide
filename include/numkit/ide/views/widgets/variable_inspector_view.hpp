@@ -10,10 +10,25 @@
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
 #include <numkit/ide/ide_protocol.hpp>
+#include <numkit/ide/navigation_history.hpp>
 #include <numkit/ide/views/widgets/matrix_grid_view.hpp>
 #include <numkit/ide/views/widgets/struct_inspector_view.hpp>
 
 namespace numkit::ide {
+
+/// Cached navigable child entry for a struct/cell ancestor segment inside `InspectorDocument`.
+struct InspectorChildOption {
+    keel::String label{};
+    keel::String suffix{};
+    InspectStep step{};
+};
+
+/// Cached child list keyed by the formatted path prefix at a specific breadcrumb depth.
+struct InspectorDepthCache {
+    keel::String prefix_key{};
+    keel::u64 synced_generation = 0u;
+    keel::Array<InspectorChildOption> children{};
+};
 
 /// Active variable inspection session rendered inside either the IDE modal or standalone `numkit_inspector.exe`.
 struct InspectorDocument {
@@ -30,6 +45,9 @@ struct InspectorDocument {
     keel::Arc<bool> alive{keel::make_arc<bool>(true)};
     keel::String root_name{};
     keel::Array<InspectStep> path{};
+    keel::String path_input{};
+    keel::Array<InspectorDepthCache> depth_cache{};
+    keel::Array<keel::String> pending_ancestor_keys{};
 
     InspectPathResponse inspect_data{};
     bool has_data = false;
@@ -84,7 +102,7 @@ public:
     /// Navigates one level up in the drill-in breadcrumb path; returns true if popped.
     bool goBack(EngineSession& session);
 
-    /// Renders the complete inspector header, optional breadcrumb, and matrix/struct body.
+    /// Renders the complete inspector header, hierarchy path toolbar, slice toolbar, and matrix/struct body.
     void render(
         guikit::Context& ui,
         EngineSession& session,
@@ -93,6 +111,8 @@ public:
 
     [[nodiscard]] bool hasDocument() const noexcept { return m_doc != nullptr; }
     [[nodiscard]] bool canGoBack() const noexcept { return m_doc != nullptr && !m_doc->path.empty(); }
+    [[nodiscard]] bool canHistoryBack() const noexcept { return m_navHistory.canGoBack(); }
+    [[nodiscard]] bool canHistoryForward() const noexcept { return m_navHistory.canGoForward(); }
     [[nodiscard]] bool isEditingCell() const noexcept {
         return m_doc != nullptr && m_doc->matrix_view.isEditingCell();
     }
@@ -117,9 +137,18 @@ public:
     [[nodiscard]] keel::String buildWindowTitle() const;
 
 private:
+    void navigateToTarget(
+        EngineSession* session,
+        keel::StringRef root_name,
+        keel::ArrayRef<InspectStep> path,
+        bool record_history
+    );
     void requestDocumentInspect(EngineSession& session, InspectorDocument& doc);
+    void prefetchMissingAncestors(EngineSession& session, InspectorDocument& doc);
 
     keel::Arc<InspectorDocument> m_doc{};
+    keel::Array<keel::Arc<InspectorDocument>> m_retiredDocs{};
+    NavigationHistory m_navHistory{};
     MatrixCopySettings m_copySettings{};
 };
 

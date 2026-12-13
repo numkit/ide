@@ -129,4 +129,12 @@ void pageToSliceSubs(
     keel::ArrayRef<InspectStep> path
 );
 
+/// Parses a MATLAB-style inspector expression path such as `"V"`, `"s.arr(2).mat"`, or `"c{1}.x"`
+/// into `out_root` and 0-based `out_path` steps. Returns `false` on malformed syntax.
+[[nodiscard]] bool parseInspectExpressionPath(
+    keel::StringRef expr,
+    keel::String& out_root,
+    keel::Array<InspectStep>& out_path
+);
+
 } // namespace numkit::ide

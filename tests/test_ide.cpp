@@ -313,7 +313,7 @@ int main() {
         return doc && doc->has_data && drv.Exists("1.0000") && drv.Exists("101.0000");
     }));
     CHECK(drv.ContainsText("Inspector"));
-    CHECK(drv.ContainsText("Variable:"));
+    CHECK(drv.ContainsText("Workspace"));
     CHECK(drv.ContainsText("NOTATION"));
     CHECK(drv.ContainsText("PRECISION"));
     CHECK(drv.ContainsText("(1,1) = 1"));
@@ -322,22 +322,29 @@ int main() {
     CHECK(drv.ContainsText("min"));
     CHECK(drv.ContainsText("max"));
     CHECK(drv.ContainsText("mean"));
-    // Verify unified 3-row inspector chrome:
-    // Row 1: TitleBar ("Inspector") above Row 2: Unified Toolbar ("Variable:" + "NOTATION" + "PRECISION" on one line)
-    // Row 3: Recessed Sunken Info Strip ("min" .. "n") below the toolbar and compact on the left.
+    // Verify clean layered inspector chrome:
+    // Row 1: TitleBar ("Inspector") -> Row 2: Workspace AddressBar ("Workspace > M")
+    // -> Row 3: Matrix Tools Toolbar ("NOTATION" + "PRECISION") -> Row 4: Recessed Sunken Stats ("min" .. "n").
     {
         const guikit::Rect title_r = drv.GetBounds("Inspector");
-        const guikit::Rect var_r = drv.GetBounds("Variable:");
         const guikit::Rect not_r = drv.GetBounds("NOTATION");
         const guikit::Rect prec_r = drv.GetBounds("PRECISION");
         const guikit::Rect fix_r = drv.GetBounds("fixed");
         const guikit::Rect auto_r = drv.GetBounds("auto");
-        CHECK(title_r.w > 1.0f && var_r.w > 1.0f && not_r.w > 1.0f && prec_r.w > 1.0f);
+        guikit::Rect ws_crumb_r{};
+        const keel::usize ws_hits = drv.CountText("Workspace");
+        for (keel::usize i = 0u; i < ws_hits; ++i) {
+            const guikit::Rect cand = drv.GetBounds("Workspace", i);
+            if (cand.y > title_r.Bottom() && cand.Bottom() < not_r.y) {
+                ws_crumb_r = cand;
+                break;
+            }
+        }
+        CHECK(title_r.w > 1.0f && ws_crumb_r.w > 1.0f && not_r.w > 1.0f && prec_r.w > 1.0f);
         CHECK(fix_r.w > 1.0f && auto_r.w > 1.0f);
-        CHECK(title_r.Bottom() < var_r.y);
-        CHECK(keel::abs(var_r.Center().y - not_r.Center().y) < 8.0f);
+        CHECK(title_r.Bottom() < ws_crumb_r.y);
+        CHECK(ws_crumb_r.Bottom() < not_r.y);
         CHECK(keel::abs(not_r.Center().y - prec_r.Center().y) < 8.0f);
-        CHECK(var_r.x > prec_r.Right());
         CHECK(prec_r.x > auto_r.Right());
         CHECK((auto_r.Right() - fix_r.x) < 220.0f);
 
@@ -1053,13 +1060,14 @@ int main() {
             CHECK(!aux_drv.Exists("Inspector M"));
             {
                 const guikit::Rect aux_title_r = aux_drv.GetBounds("Inspector");
-                const guikit::Rect aux_var_r = aux_drv.GetBounds("Variable:");
+                const guikit::Rect aux_ws_r = aux_drv.GetBounds("Workspace");
                 const guikit::Rect aux_not_r = aux_drv.GetBounds("NOTATION");
                 const guikit::Rect aux_prec_r = aux_drv.GetBounds("PRECISION");
                 const guikit::Rect aux_min_r = aux_drv.GetBounds("min");
                 CHECK(aux_title_r.w > 1.0f && aux_title_r.y < 34.0f);
-                CHECK(aux_var_r.w > 1.0f && aux_not_r.w > 1.0f && aux_prec_r.w > 1.0f);
-                CHECK(keel::abs(aux_var_r.Center().y - aux_not_r.Center().y) < 8.0f);
+                CHECK(aux_ws_r.w > 1.0f && aux_not_r.w > 1.0f && aux_prec_r.w > 1.0f);
+                CHECK(aux_title_r.Bottom() < aux_ws_r.y);
+                CHECK(aux_ws_r.Bottom() < aux_not_r.y);
                 CHECK(keel::abs(aux_not_r.Center().y - aux_prec_r.Center().y) < 8.0f);
                 CHECK(aux_min_r.w > 1.0f && aux_min_r.y > aux_not_r.Bottom());
                 CHECK(aux_drv.GetContext().ResolveWindowHitRegion({520.0f, 17.0f}) == guikit::WindowHitRegion::Caption);
@@ -2775,11 +2783,308 @@ int main() {
             }
         }
 
+        // ── Scenario 12: AddressBar (WorkingDirBar + Inspector Hierarchy Toolbar + History) ─
+        {
+            // 12a. parseInspectExpressionPath unit checks
+            keel::String parsed_root;
+            keel::Array<InspectStep> parsed_path;
+            CHECK(parseInspectExpressionPath("V", parsed_root, parsed_path));
+            CHECK(parsed_root == "V" && parsed_path.empty());
+
+            CHECK(parseInspectExpressionPath(" s.arr(2).mat ", parsed_root, parsed_path));
+            CHECK(parsed_root == "s" && parsed_path.size() == 3u);
+            if (parsed_path.size() == 3u) {
+                CHECK(parsed_path[0u].kind == StepKind::Field && parsed_path[0u].field_name == "arr");
+                CHECK(parsed_path[1u].kind == StepKind::StructElem && parsed_path[1u].index == 1u);
+                CHECK(parsed_path[2u].kind == StepKind::Field && parsed_path[2u].field_name == "mat");
+            }
+            CHECK(formatInspectTargetTitle(parsed_root.as_ref(), parsed_path.as_ref()) == "s.arr(2).mat");
+
+            CHECK(parseInspectExpressionPath("c{3}.x", parsed_root, parsed_path));
+            CHECK(parsed_root == "c" && parsed_path.size() == 2u);
+            if (parsed_path.size() == 2u) {
+                CHECK(parsed_path[0u].kind == StepKind::CellElem && parsed_path[0u].index == 2u);
+                CHECK(parsed_path[1u].kind == StepKind::Field && parsed_path[1u].field_name == "x");
+            }
+
+            CHECK(!parseInspectExpressionPath("", parsed_root, parsed_path));
+            CHECK(!parseInspectExpressionPath("s(0)", parsed_root, parsed_path));
+            CHECK(!parseInspectExpressionPath("s.", parsed_root, parsed_path));
+            CHECK(!parseInspectExpressionPath("s(1", parsed_root, parsed_path));
+            CHECK(!parseInspectExpressionPath("123", parsed_root, parsed_path));
+
+            // 12b. NavigationHistory unit checks (Back/Forward + MRU deduplication)
+            NavigationHistory hist;
+            CHECK(!hist.canGoBack() && !hist.canGoForward());
+            hist.visit("A");
+            hist.visit("B");
+            hist.visit("C");
+            CHECK(hist.canGoBack() && !hist.canGoForward());
+            CHECK(hist.recent().size() == 3u && hist.recent()[0u] == "C" && hist.recent()[2u] == "A");
+            CHECK(hist.goBack() == "B");
+            CHECK(hist.canGoBack() && hist.canGoForward());
+            CHECK(hist.goForward() == "C");
+            CHECK(hist.goBack() == "B");
+            hist.visit("D"); // truncates forward C
+            CHECK(!hist.canGoForward());
+            CHECK(hist.recent().size() == 4u && hist.recent()[0u] == "D");
+
+            // 12c. IdeSessionState JSON round-trip of recent_working_dirs
+            IdeSessionState dir_st{};
+            dir_st.recent_working_dirs.push_back(keel::String::from("C:/Work/Alpha"));
+            dir_st.recent_working_dirs.push_back(keel::String::from("C:/Work/Beta"));
+            const keel::String dir_json = serializeIdeSessionJson(dir_st);
+            IdeSessionState dir_parsed{};
+            CHECK(parseIdeSessionJson(dir_json.as_ref(), dir_parsed));
+            CHECK(dir_parsed.recent_working_dirs.size() == 2u);
+            if (dir_parsed.recent_working_dirs.size() == 2u) {
+                CHECK(dir_parsed.recent_working_dirs[0u] == "C:/Work/Alpha");
+                CHECK(dir_parsed.recent_working_dirs[1u] == "C:/Work/Beta");
+            }
+
+            // 12d. Live WorkingDirBar AddressBar: `>` subfolder dropdown + Back/Forward
+            const keel::String saved_cwd = keel::String::from(app.session().cwd());
+            auto tmp_nav = keel::fs_create_temp_dir("numkit_ide_addr_");
+            CHECK(tmp_nav.is_ok());
+            if (tmp_nav.is_ok()) {
+                const keel::String nav_root = keel::path_normalize(tmp_nav.value().as_ref());
+                const keel::String sub_a = keel::path_join(nav_root.as_ref(), "dir_alpha");
+                const keel::String sub_b = keel::path_join(nav_root.as_ref(), "dir_beta");
+                CHECK(keel::fs_create_dirs(sub_a.as_ref()).is_ok());
+                CHECK(keel::fs_create_dirs(sub_b.as_ref()).is_ok());
+
+                keel::discard(app.session().setCwd(sub_a.as_ref()));
+                CHECK(pumpUntil(drv, app, [&]() {
+                    return keel::fs_same_file(app.session().cwd(), sub_a.as_ref()) &&
+                           drv.Exists("dir_alpha");
+                }));
+
+                // Click `>` chevron between parent folder name and `dir_alpha` -> pick `dir_beta`
+                const keel::StringRef root_base = keel::path_basename(nav_root.as_ref());
+                const guikit::Rect parent_r = drv.GetBounds(root_base);
+                const guikit::Rect alpha_r = drv.GetBounds("dir_alpha");
+                CHECK(parent_r.w > 1.0f && alpha_r.w > 1.0f && alpha_r.x > parent_r.Right());
+                drv.Click({(parent_r.Right() + alpha_r.x) * 0.5f, alpha_r.Center().y});
+                drv.Settle(2u);
+                CHECK(drv.Exists("dir_beta"));
+                CHECK(drv.Click("dir_beta"));
+                CHECK(pumpUntil(drv, app, [&]() {
+                    return keel::fs_same_file(app.session().cwd(), sub_b.as_ref()) &&
+                           drv.Exists("dir_beta");
+                }));
+
+                // WorkingDirBar Back/Forward state & MRU history populated
+                CHECK(app.toolbar().workingDirBar().canGoBack());
+                const auto recent_dirs = app.toolbar().workingDirBar().recentDirectories();
+                CHECK(recent_dirs.size() >= 2u);
+
+                // Locate AddressBar left edge from its leftmost visible breadcrumb text (same row as `dir_beta`)
+                const guikit::Rect beta_r = drv.GetBounds("dir_beta");
+                keel::f32 leftmost_crumb_x = beta_r.x;
+                const auto texts = drv.RenderedTexts();
+                for (keel::usize ti = 0u; ti < texts.size(); ++ti) {
+                    const guikit::Rect tr = texts[ti].bounds;
+                    if (keel::abs(tr.Center().y - beta_r.Center().y) < 10.0f &&
+                        tr.x < leftmost_crumb_x &&
+                        tr.x > 260.0f) {
+                        // Exclude toolbar left buttons (`File`, `Engine`, `View`, `Run`, `Section`, `Stop`)
+                        if (texts[ti].text != "File" && texts[ti].text != "Engine" &&
+                            texts[ti].text != "View" && texts[ti].text != "Run" &&
+                            texts[ti].text != "Section" && texts[ti].text != "Stop" &&
+                            texts[ti].text != "Browse") {
+                            leftmost_crumb_x = tr.x;
+                        }
+                    }
+                }
+                const keel::f32 btn_h = drv.GetContext().GetTheme().GetMetrics(guikit::UiSize::Sm).defaultHeight;
+                const keel::f32 bar_left = leftmost_crumb_x - 33.0f;
+                const keel::f32 up_cx = bar_left - 4.0f - btn_h * 0.5f;
+                const keel::f32 fwd_cx = up_cx - 4.0f - btn_h;
+                const keel::f32 back_cx = fwd_cx - 4.0f - btn_h;
+
+                // Click Back button in WorkingDirBar -> returns to `dir_alpha`
+                drv.Click({back_cx, beta_r.Center().y});
+                CHECK(pumpUntil(drv, app, [&]() {
+                    return keel::fs_same_file(app.session().cwd(), sub_a.as_ref());
+                }));
+                CHECK(app.toolbar().workingDirBar().canGoForward());
+
+                // Click Forward button -> returns to `dir_beta`
+                drv.Click({fwd_cx, beta_r.Center().y});
+                CHECK(pumpUntil(drv, app, [&]() {
+                    return keel::fs_same_file(app.session().cwd(), sub_b.as_ref());
+                }));
+
+                keel::String restore_cwd = (!saved_cwd.empty() && keel::fs_is_dir(saved_cwd.as_ref()))
+                    ? saved_cwd.clone()
+                    : keel::String{};
+                if (restore_cwd.empty()) {
+                    if (auto cur = keel::fs_current_dir(); cur.is_ok()) {
+                        restore_cwd = keel::path_normalize(cur.value().as_ref());
+                    }
+                }
+                if (!restore_cwd.empty()) {
+                    keel::discard(app.session().setCwd(restore_cwd.as_ref()));
+                    CHECK(pumpUntil(drv, app, [&]() {
+                        return keel::fs_same_file(app.session().cwd(), restore_cwd.as_ref());
+                    }));
+                }
+                keel::discard(keel::fs_remove_all(nav_root.as_ref()));
+            }
+
+            // 12e. Live Inspector Unified Workspace AddressBar: Workspace root menu, `>` field dropdown, inline path edit, Back/Forward
+            keel::discard(app.session().eval(
+                "a_nav = [7 8; 9 10]; b_nav.meta = 42; b_nav.arr(1).mat = [1 2; 3 4]; b_nav.arr(2).mat = [101 102 103; 104 105 106; 107 108 109];",
+                true
+            ));
+            CHECK(pumpUntil(drv, app, [&]() {
+                const auto ws = app.session().workspace();
+                bool has_a = false;
+                bool has_b = false;
+                for (keel::usize i = 0u; i < ws.size(); ++i) {
+                    if (ws[i].name == "a_nav") has_a = true;
+                    if (ws[i].name == "b_nav") has_b = true;
+                }
+                return has_a && has_b;
+            }));
+
+            app.inspectorPanel().openVariable("b_nav");
+            CHECK(pumpUntil(drv, app, [&]() {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                return doc && doc->has_data && doc->path.empty() &&
+                       doc->inspect_data.node_kind == InspectNodeKind::StructScalar;
+            }));
+            // No duplicate "Variable:" combo and no empty matrix tools toolbar for struct!
+            CHECK(!drv.ContainsText("Variable:"));
+            CHECK(!drv.Exists("NOTATION"));
+
+            // Find Inspector AddressBar row (`Workspace > b_nav`) below Inspector TitleBar
+            const guikit::Rect insp_title_r = drv.GetBounds("Inspector");
+            guikit::Rect ws_seg_r{};
+            const keel::usize ws_hits = drv.CountText("Workspace");
+            for (keel::usize i = 0u; i < ws_hits; ++i) {
+                const guikit::Rect cand = drv.GetBounds("Workspace", i);
+                if (cand.y > insp_title_r.Bottom() && cand.y < insp_title_r.Bottom() + 44.0f) {
+                    ws_seg_r = cand;
+                    break;
+                }
+            }
+            CHECK(ws_seg_r.w > 1.0f);
+
+            auto findPopupItem = [&](keel::StringRef name) -> guikit::Rect {
+                const keel::usize cnt = drv.CountText(name);
+                for (keel::usize i = cnt; i > 0u; --i) {
+                    const guikit::Rect cand = drv.GetBounds(name, i - 1u);
+                    if (cand.y > ws_seg_r.Bottom() &&
+                        cand.x >= ws_seg_r.x - 16.0f &&
+                        cand.x < ws_seg_r.x + 280.0f) {
+                        return cand;
+                    }
+                }
+                return {};
+            };
+
+            // Clicking `Workspace` opens the workspace variable list -> pick `a_nav` from overlay popup!
+            drv.Click(ws_seg_r.Center());
+            drv.Settle(2u);
+            const guikit::Rect a_nav_pop_r = findPopupItem("a_nav");
+            CHECK(a_nav_pop_r.w > 1.0f);
+            drv.Click(a_nav_pop_r.Center());
+            CHECK(pumpUntil(drv, app, [&]() {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                return doc && doc->has_data && doc->root_name == "a_nav" &&
+                       doc->inspect_data.node_kind == InspectNodeKind::MatrixOrScalar &&
+                       drv.Exists("7.0000") && drv.Exists("NOTATION");
+            }));
+
+            // Click `Workspace` again -> switch back to `b_nav` from overlay popup
+            drv.Click(ws_seg_r.Center());
+            drv.Settle(2u);
+            const guikit::Rect b_nav_pop_r = findPopupItem("b_nav");
+            CHECK(b_nav_pop_r.w > 1.0f);
+            drv.Click(b_nav_pop_r.Center());
+            CHECK(pumpUntil(drv, app, [&]() {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                return doc && doc->has_data && doc->root_name == "b_nav" &&
+                       doc->inspect_data.node_kind == InspectNodeKind::StructScalar;
+            }));
+
+            // Click trailing `>` chevron right of `b_nav` segment -> pick `.arr`
+            guikit::Rect s_seg_r{};
+            const keel::usize s_hits = drv.CountText("b_nav");
+            for (keel::usize i = 0u; i < s_hits; ++i) {
+                const guikit::Rect cand = drv.GetBounds("b_nav", i);
+                if (keel::abs(cand.Center().y - ws_seg_r.Center().y) < 12.0f && cand.x > ws_seg_r.Right()) {
+                    s_seg_r = cand;
+                    break;
+                }
+            }
+            CHECK(s_seg_r.w > 1.0f);
+            drv.Click({s_seg_r.Right() + 10.0f, s_seg_r.Center().y});
+            drv.Settle(2u);
+            CHECK(drv.Exists(".arr"));
+            CHECK(drv.Click(".arr"));
+            CHECK(pumpUntil(drv, app, [&]() {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                return doc && doc->has_data && doc->path.size() == 1u &&
+                       doc->path[0u].kind == StepKind::Field && doc->path[0u].field_name == "arr" &&
+                       doc->inspect_data.node_kind == InspectNodeKind::StructArray;
+            }));
+
+            // Click empty trailing area of Inspector AddressBar -> type `b_nav.arr(2).mat` + Enter
+            drv.Click({s_seg_r.Right() + 180.0f, s_seg_r.Center().y});
+            drv.Settle(2u);
+            drv.TypeText("b_nav.arr(2).mat");
+            drv.PressKey(guikit::Key::Enter);
+            CHECK(pumpUntil(drv, app, [&]() {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                return doc && doc->has_data && doc->path.size() == 3u &&
+                       doc->inspect_data.node_kind == InspectNodeKind::MatrixOrScalar &&
+                       drv.Exists("101.0000");
+            }));
+            CHECK(app.inspectorPanel().view().canHistoryBack());
+
+            // Click Back button in Inspector nav bar (left of `Workspace`) -> returns to `b_nav.arr`
+            const keel::f32 insp_btn_h = drv.GetContext().GetTheme().GetMetrics(guikit::UiSize::Sm).defaultHeight;
+            const keel::f32 insp_bar_left = ws_seg_r.x - 13.0f; // paddingX (8) + segPadX (5)
+            const keel::f32 insp_up_cx = insp_bar_left - 4.0f - insp_btn_h * 0.5f;
+            const keel::f32 insp_fwd_cx = insp_up_cx - 4.0f - insp_btn_h;
+            const keel::f32 insp_back_cx = insp_fwd_cx - 4.0f - insp_btn_h;
+            drv.Click({insp_back_cx, ws_seg_r.Center().y});
+            CHECK(pumpUntil(drv, app, [&]() {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                return doc && doc->has_data && doc->path.size() == 1u &&
+                       doc->inspect_data.node_kind == InspectNodeKind::StructArray;
+            }));
+
+            // Direct deep open (fresh InspectorDocument) auto-prefetches ancestor depth caches (`0..2`)
+            app.inspectorPanel().close();
+            drv.Settle(2u);
+            InspectStep direct_path[3];
+            direct_path[0u].kind = StepKind::Field;
+            direct_path[0u].field_name = keel::String::from("arr");
+            direct_path[1u].kind = StepKind::StructElem;
+            direct_path[1u].index = 1u;
+            direct_path[2u].kind = StepKind::Field;
+            direct_path[2u].field_name = keel::String::from("mat");
+            app.inspectorPanel().openVariable("b_nav", keel::ArrayRef<InspectStep>(direct_path, 3u));
+            CHECK(pumpUntil(drv, app, [&]() {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                return doc && doc->has_data && doc->path.size() == 3u &&
+                       doc->depth_cache.size() >= 3u &&
+                       !doc->depth_cache[0u].children.empty() &&
+                       !doc->depth_cache[1u].children.empty() &&
+                       !doc->depth_cache[2u].children.empty();
+            }));
+            app.inspectorPanel().close();
+            drv.Settle(2u);
+        }
+
         app.session().stop();
     }
 
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 11 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 12 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

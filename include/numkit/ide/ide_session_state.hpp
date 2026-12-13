@@ -63,6 +63,7 @@ struct IdeSessionState {
     bool show_command = true;
 
     keel::String working_directory{};
+    keel::Array<keel::String> recent_working_dirs{};
     keel::Array<IdeSavedOpenFile> open_files{};
     keel::String active_file{};
     keel::String dock_layout{};

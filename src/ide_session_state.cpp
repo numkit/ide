@@ -175,6 +175,16 @@ keel::String serializeIdeSessionJson(const IdeSessionState& state) {
     w.end_object();
 
     w.field("workingDirectory", state.working_directory.as_ref());
+    if (!state.recent_working_dirs.empty()) {
+        w.key("recentWorkingDirectories");
+        w.begin_array();
+        for (keel::usize i = 0u; i < state.recent_working_dirs.size(); ++i) {
+            if (!state.recent_working_dirs[i].empty()) {
+                w.value(state.recent_working_dirs[i].as_ref());
+            }
+        }
+        w.end_array();
+    }
     w.field("activeFile", state.active_file.as_ref());
 
     w.key("openFiles");
@@ -285,6 +295,15 @@ bool parseIdeSessionJson(keel::StringRef json_text, IdeSessionState& out_state) 
 
     if (const auto wd = root["workingDirectory"].as_str(); wd.has_value() && !wd->empty()) {
         st.working_directory = keel::path_normalize(*wd);
+    }
+    if (const keel::json::ValueView rwd = root["recentWorkingDirectories"]; rwd.is_array()) {
+        const keel::usize n = keel::min<keel::usize>(rwd.size(), 20u);
+        st.recent_working_dirs.reserve(n);
+        for (keel::usize i = 0u; i < n; ++i) {
+            if (const auto p = rwd[i].as_str(); p.has_value() && !p->empty()) {
+                st.recent_working_dirs.push_back(keel::path_normalize(*p));
+            }
+        }
     }
     if (const auto af = root["activeFile"].as_str(); af.has_value() && !af->empty()) {
         st.active_file = keel::path_normalize(*af);
