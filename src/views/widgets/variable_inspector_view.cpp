@@ -206,6 +206,7 @@ void VariableInspectorView::navigateToTarget(
             doc->path.push_back(path[s].clone());
         }
         doc->matrix_view.setCopySettings(m_copySettings);
+        doc->matrix_view.setStatsSettings(m_statsSettings);
         m_doc = keel::move(doc);
     }
 
@@ -856,6 +857,7 @@ void VariableInspectorView::render(
                     compact_labels
                 );
                 m_copySettings = doc.matrix_view.copySettings();
+                m_statsSettings = doc.matrix_view.statsSettings();
                 tb.Spacer();
             }
         }
@@ -969,6 +971,7 @@ void VariableInspectorView::render(
 
     if (m_doc != nullptr) {
         m_copySettings = m_doc->matrix_view.copySettings();
+        m_statsSettings = m_doc->matrix_view.statsSettings();
     }
     if (has_pending_nav) {
         navigateToTarget(&session, pending_nav_root.as_ref(), pending_nav_path.as_ref(), pending_nav_record_history);

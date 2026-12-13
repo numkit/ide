@@ -1391,7 +1391,11 @@ bool MatrixGridView::hasVisibleStats(const WorkspaceVarEntry& meta) const noexce
     const bool is_drillable = (meta.dtype == WireDType::Cell || meta.dtype == WireDType::Struct);
     const bool is_complex = (meta.dtype == WireDType::Complex64);
     const bool show_numeric_toolbar = !is_drillable && isNumericToolbarType(meta.dtype);
-    return show_numeric_toolbar && !is_complex && m_state.active_stats.has_basic && m_state.stat_mask != 0u;
+    return show_numeric_toolbar &&
+           !is_complex &&
+           m_state.active_stats.has_basic &&
+           m_state.stats_settings.visible &&
+           m_state.stats_settings.mask != 0u;
 }
 
 void MatrixGridView::renderSliceControls(
@@ -1612,44 +1616,56 @@ void MatrixGridView::renderToolbarControls(
             .variant = guikit::UiVariant::Secondary
         });
 
-        // Σ ▾ Statistics Checklist Dropdown
+        // Σ | ▾ Statistics SplitButton (left = toggle on/off preserving metric selection; right = metric checklist)
         const bool stats_disabled = is_complex || !st.active_stats.has_basic;
-        if (auto smenu = guikit::MenuButton(ui, {
+        const bool stats_on = !stats_disabled && st.stats_settings.visible && st.stats_settings.mask != 0u;
+        bool stats_toggle_clicked = false;
+        if (auto smenu = guikit::SplitButton(ui, stats_toggle_clicked, {
             .text = "\xCE\xA3",
-            .trailingIcon = guikit::Icon::ChevronDown(),
-            .tooltip = stats_disabled ? "Statistics unavailable" : "Choose displayed statistics",
+            .active = stats_on,
+            .tooltip = stats_disabled
+                ? "Statistics unavailable"
+                : (stats_on
+                    ? "Hide statistics bar (arrow to choose metrics)"
+                    : "Show statistics bar (arrow to choose metrics)"),
             .disabled = stats_disabled,
             .size = guikit::UiSize::Sm,
-            .style = guikit::ButtonStyle::Outline
+            .style = stats_on ? guikit::ButtonStyle::Soft : guikit::ButtonStyle::Outline,
+            .variant = stats_on ? guikit::UiVariant::Primary : guikit::UiVariant::Default
         })) {
             if (smenu.Item("Select all", {.keepOpen = true})) {
-                st.stat_mask = kAllStatBarMask;
+                st.stats_settings.mask = kAllStatBarMask;
+                st.stats_settings.visible = true;
             }
             if (smenu.Item("Clear all", {.keepOpen = true})) {
-                st.stat_mask = 0u;
+                st.stats_settings.mask = 0u;
+                st.stats_settings.visible = false;
             }
             smenu.Separator();
-            const struct {
-                StatBarFlag flag;
-                keel::StringRef label;
-            } stat_defs[9] = {
-                {StatBarFlag::Min,    "min"},
-                {StatBarFlag::Max,    "max"},
-                {StatBarFlag::Range,  "range"},
-                {StatBarFlag::Mean,   "mean"},
-                {StatBarFlag::Median, "median"},
-                {StatBarFlag::Mode,   "mode"},
-                {StatBarFlag::Var,    "var"},
-                {StatBarFlag::Std,    "std"},
-                {StatBarFlag::Count,  "n"},
-            };
             for (keel::usize si = 0u; si < 9u; ++si) {
-                const keel::u32 bit = keel::to_underlying(stat_defs[si].flag);
-                bool checked = (st.stat_mask & bit) != 0u;
-                if (smenu.Checkbox(stat_defs[si].label, checked, {.keepOpen = true})) {
-                    if (checked) st.stat_mask |= bit;
-                    else st.stat_mask &= ~bit;
+                const keel::u32 bit = keel::to_underlying(kStatBarMetrics[si].flag);
+                bool checked = (st.stats_settings.mask & bit) != 0u;
+                if (smenu.Checkbox(kStatBarMetrics[si].key, checked, {.keepOpen = true})) {
+                    if (checked) {
+                        st.stats_settings.mask |= bit;
+                        st.stats_settings.visible = true;
+                    } else {
+                        st.stats_settings.mask &= ~bit;
+                        if (st.stats_settings.mask == 0u) {
+                            st.stats_settings.visible = false;
+                        }
+                    }
                 }
+            }
+        }
+        if (stats_toggle_clicked && !stats_disabled) {
+            if (stats_on) {
+                st.stats_settings.visible = false;
+            } else {
+                if (st.stats_settings.mask == 0u) {
+                    st.stats_settings.mask = kDefaultStatBarMask;
+                }
+                st.stats_settings.visible = true;
             }
         }
 
@@ -1805,7 +1821,7 @@ void MatrixGridView::renderStatsStripItems(
     keel::Arena& arena = ui.GetArena();
     const VarStatsData& sd = st.active_stats;
     auto emitStat = [&](StatBarFlag flag, keel::StringRef lbl, keel::StringRef val_txt) {
-        if ((st.stat_mask & keel::to_underlying(flag)) == 0u) return;
+        if ((st.stats_settings.mask & keel::to_underlying(flag)) == 0u) return;
         if (auto pair = guikit::Row(ui, {
             .gap = 5.0f,
             .align = guikit::Alignment::Center,

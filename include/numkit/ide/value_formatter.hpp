@@ -47,6 +47,68 @@ struct MatrixCopySettings {
     }
 };
 
+/// Bitmask flags controlling which aggregate statistics appear in the live StatsBar.
+enum class StatBarFlag : keel::u32 {
+    None   = 0u,
+    Min    = 1u << 0u,
+    Max    = 1u << 1u,
+    Range  = 1u << 2u,
+    Mean   = 1u << 3u,
+    Median = 1u << 4u,
+    Mode   = 1u << 5u,
+    Var    = 1u << 6u,
+    Std    = 1u << 7u,
+    Count  = 1u << 8u,
+};
+
+inline constexpr keel::u32 kDefaultStatBarMask =
+    keel::to_underlying(StatBarFlag::Min) |
+    keel::to_underlying(StatBarFlag::Max) |
+    keel::to_underlying(StatBarFlag::Mean) |
+    keel::to_underlying(StatBarFlag::Count);
+
+inline constexpr keel::u32 kAllStatBarMask =
+    keel::to_underlying(StatBarFlag::Min) |
+    keel::to_underlying(StatBarFlag::Max) |
+    keel::to_underlying(StatBarFlag::Range) |
+    keel::to_underlying(StatBarFlag::Mean) |
+    keel::to_underlying(StatBarFlag::Median) |
+    keel::to_underlying(StatBarFlag::Mode) |
+    keel::to_underlying(StatBarFlag::Var) |
+    keel::to_underlying(StatBarFlag::Std) |
+    keel::to_underlying(StatBarFlag::Count);
+
+/// Canonical descriptor for a selectable summary statistic in `MatrixGridView` and `IdeSessionState`.
+struct StatBarMetricSpec {
+    StatBarFlag flag;
+    keel::StringRef key;
+};
+
+inline constexpr StatBarMetricSpec kStatBarMetrics[9] = {
+    {StatBarFlag::Min,    "min"},
+    {StatBarFlag::Max,    "max"},
+    {StatBarFlag::Range,  "range"},
+    {StatBarFlag::Mean,   "mean"},
+    {StatBarFlag::Median, "median"},
+    {StatBarFlag::Mode,   "mode"},
+    {StatBarFlag::Var,    "var"},
+    {StatBarFlag::Std,    "std"},
+    {StatBarFlag::Count,  "n"},
+};
+
+/// User-configurable summary statistics strip settings shared across inspector sessions.
+struct MatrixStatsSettings {
+    bool visible = false;
+    keel::u32 mask = kDefaultStatBarMask;
+
+    [[nodiscard]] bool operator==(const MatrixStatsSettings& other) const noexcept {
+        return visible == other.visible && mask == other.mask;
+    }
+    [[nodiscard]] bool operator!=(const MatrixStatsSettings& other) const noexcept {
+        return !(*this == other);
+    }
+};
+
 /// Returns lowercase segmented label for a `NotationMode` (`"fixed"`, `"exp"`, `"auto"`).
 [[nodiscard]] keel::StringRef notationModeLabel(NotationMode mode) noexcept;
 

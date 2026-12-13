@@ -18,37 +18,6 @@
 
 namespace numkit::ide {
 
-/// Bitmask flags controlling which aggregate statistics appear in the live StatsBar.
-enum class StatBarFlag : keel::u32 {
-    None   = 0u,
-    Min    = 1u << 0u,
-    Max    = 1u << 1u,
-    Range  = 1u << 2u,
-    Mean   = 1u << 3u,
-    Median = 1u << 4u,
-    Mode   = 1u << 5u,
-    Var    = 1u << 6u,
-    Std    = 1u << 7u,
-    Count  = 1u << 8u,
-};
-
-inline constexpr keel::u32 kDefaultStatBarMask =
-    keel::to_underlying(StatBarFlag::Min) |
-    keel::to_underlying(StatBarFlag::Max) |
-    keel::to_underlying(StatBarFlag::Mean) |
-    keel::to_underlying(StatBarFlag::Count);
-
-inline constexpr keel::u32 kAllStatBarMask =
-    keel::to_underlying(StatBarFlag::Min) |
-    keel::to_underlying(StatBarFlag::Max) |
-    keel::to_underlying(StatBarFlag::Range) |
-    keel::to_underlying(StatBarFlag::Mean) |
-    keel::to_underlying(StatBarFlag::Median) |
-    keel::to_underlying(StatBarFlag::Mode) |
-    keel::to_underlying(StatBarFlag::Var) |
-    keel::to_underlying(StatBarFlag::Std) |
-    keel::to_underlying(StatBarFlag::Count);
-
 /// Specialized virtualized 2D/N-D matrix/cell grid widget:
 /// scientific toolbar (N-D slice nav, notation, precision, stats chooser, heatmap, inline-plot stub,
 /// copy CSV, export), dynamic StatsBar, inline cell editor, and bottom status bar.
@@ -107,7 +76,7 @@ public:
 
         NotationMode notation = NotationMode::Fixed;
         keel::i32 precision = 4;
-        keel::u32 stat_mask = kDefaultStatBarMask;
+        MatrixStatsSettings stats_settings{};
         bool heatmap = false;
         bool show_plot = false;
         keel::f32 plot_split_ratio = 0.56f;
@@ -241,8 +210,17 @@ public:
     [[nodiscard]] keel::i32 precision() const noexcept { return m_state.precision; }
     void setPrecision(keel::i32 prec) noexcept { m_state.precision = keel::clamp(prec, 0, 8); }
 
-    [[nodiscard]] keel::u32 statMask() const noexcept { return m_state.stat_mask; }
-    void setStatMask(keel::u32 mask) noexcept { m_state.stat_mask = mask; }
+    [[nodiscard]] keel::u32 statMask() const noexcept { return m_state.stats_settings.mask; }
+    void setStatMask(keel::u32 mask) noexcept { m_state.stats_settings.mask = (mask & kAllStatBarMask); }
+
+    [[nodiscard]] bool showStats() const noexcept { return m_state.stats_settings.visible; }
+    void setShowStats(bool enabled) noexcept { m_state.stats_settings.visible = enabled; }
+
+    [[nodiscard]] const MatrixStatsSettings& statsSettings() const noexcept { return m_state.stats_settings; }
+    void setStatsSettings(MatrixStatsSettings settings) noexcept {
+        settings.mask &= kAllStatBarMask;
+        m_state.stats_settings = settings;
+    }
 
     [[nodiscard]] const MatrixCopySettings& copySettings() const noexcept { return m_state.copy_settings; }
     void setCopySettings(MatrixCopySettings settings) noexcept {

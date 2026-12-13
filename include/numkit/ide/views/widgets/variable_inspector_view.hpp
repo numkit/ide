@@ -133,6 +133,15 @@ public:
         }
     }
 
+    [[nodiscard]] const MatrixStatsSettings& statsSettings() const noexcept { return m_statsSettings; }
+    void setStatsSettings(MatrixStatsSettings settings) noexcept {
+        settings.mask &= kAllStatBarMask;
+        m_statsSettings = settings;
+        if (m_doc != nullptr) {
+            m_doc->matrix_view.setStatsSettings(m_statsSettings);
+        }
+    }
+
     /// Builds window/header title such as `"Inspector V"` or `"Inspector s.arr(2).mat"`.
     [[nodiscard]] keel::String buildWindowTitle() const;
 
@@ -150,6 +159,7 @@ private:
     keel::Array<keel::Arc<InspectorDocument>> m_retiredDocs{};
     NavigationHistory m_navHistory{};
     MatrixCopySettings m_copySettings{};
+    MatrixStatsSettings m_statsSettings{};
 };
 
 } // namespace numkit::ide

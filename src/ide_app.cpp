@@ -101,6 +101,8 @@ keel::u64 IdeApp::computeSessionDirtyHash() const noexcept {
         keel::to_underlying(m_inspector.view().copySettings().format),
         keel::to_underlying(m_inspector.view().copySettings().precision_mode),
         m_inspector.view().copySettings().custom_precision,
+        m_inspector.view().statsSettings().visible,
+        m_inspector.view().statsSettings().mask,
         keel::to_underlying(m_inspectMode),
         keel::to_underlying(m_figureMode),
         m_autoOpenFigures,
@@ -156,6 +158,7 @@ IdeSessionState IdeApp::captureSessionState(const guikit::MainWindow* window) co
     st.editor_zoom = m_editor.editorZoom();
     st.console_zoom = m_command.consoleZoom();
     st.inspector_copy = m_inspector.view().copySettings();
+    st.inspector_stats = m_inspector.view().statsSettings();
     st.inspect_mode = m_inspectMode;
     st.figure_mode = m_figureMode;
     st.auto_open_figures = m_autoOpenFigures;
@@ -222,6 +225,7 @@ void IdeApp::applySessionState(const IdeSessionState& state) {
     m_session.consoleBuffer().SetZoom(state.console_zoom);
     m_command.setConsoleZoom(state.console_zoom);
     m_inspector.view().setCopySettings(state.inspector_copy);
+    m_inspector.view().setStatsSettings(state.inspector_stats);
 
     m_inspectMode = state.inspect_mode;
     m_figureMode = state.figure_mode;

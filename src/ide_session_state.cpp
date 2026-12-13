@@ -122,6 +122,18 @@ namespace {
     return fallback;
 }
 
+[[nodiscard]] keel::u32 parseStatMetricBit(keel::StringRef key) noexcept {
+    for (keel::usize i = 0u; i < 9u; ++i) {
+        if (keel::ascii_equals_ignore_case(key, kStatBarMetrics[i].key)) {
+            return keel::to_underlying(kStatBarMetrics[i].flag);
+        }
+    }
+    if (keel::ascii_equals_ignore_case(key, "count")) {
+        return keel::to_underlying(StatBarFlag::Count);
+    }
+    return 0u;
+}
+
 } // namespace
 
 keel::String defaultIdeSessionFilePath() {
@@ -172,6 +184,19 @@ keel::String serializeIdeSessionJson(const IdeSessionState& state) {
     w.field("format", copyFormatKey(state.inspector_copy.format));
     w.field("precisionMode", copyPrecisionModeKey(state.inspector_copy.precision_mode));
     w.field("customPrecision", keel::clamp(state.inspector_copy.custom_precision, 0, 15));
+    w.end_object();
+
+    w.key("inspectorStats");
+    w.begin_object();
+    w.field("visible", state.inspector_stats.visible);
+    w.key("metrics");
+    w.begin_array();
+    for (keel::usize i = 0u; i < 9u; ++i) {
+        if ((state.inspector_stats.mask & keel::to_underlying(kStatBarMetrics[i].flag)) != 0u) {
+            w.value(kStatBarMetrics[i].key);
+        }
+    }
+    w.end_array();
     w.end_object();
 
     w.field("workingDirectory", state.working_directory.as_ref());
@@ -291,6 +316,19 @@ bool parseIdeSessionJson(keel::StringRef json_text, IdeSessionState& out_state) 
             0,
             15
         );
+    }
+
+    if (const keel::json::ValueView istats = root["inspectorStats"]; istats.is_object()) {
+        st.inspector_stats.visible = istats["visible"].bool_or(st.inspector_stats.visible);
+        if (const keel::json::ValueView metrics = istats["metrics"]; metrics.is_array()) {
+            keel::u32 mask = 0u;
+            for (keel::usize i = 0u; i < metrics.size(); ++i) {
+                if (const auto mkey = metrics[i].as_str(); mkey.has_value()) {
+                    mask |= parseStatMetricBit(*mkey);
+                }
+            }
+            st.inspector_stats.mask = mask;
+        }
     }
 
     if (const auto wd = root["workingDirectory"].as_str(); wd.has_value() && !wd->empty()) {

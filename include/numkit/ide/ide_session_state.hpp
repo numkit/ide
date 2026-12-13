@@ -50,6 +50,7 @@ struct IdeSessionState {
     keel::f32 console_zoom = 1.0f;
 
     MatrixCopySettings inspector_copy{};
+    MatrixStatsSettings inspector_stats{};
 
     IdeSurfaceMode inspect_mode = IdeSurfaceMode::ModalDialog;
     IdeSurfaceMode figure_mode = IdeSurfaceMode::ModalDialog;

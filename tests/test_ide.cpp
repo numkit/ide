@@ -319,9 +319,36 @@ int main() {
     CHECK(drv.ContainsText("(1,1) = 1"));
     CHECK(drv.ContainsText("100x50 double"));
     CHECK(drv.ContainsText("39.1 KB"));
+    // Statistics bar is OFF by default; clicking left zone of Σ SplitButton toggles it ON/OFF
+    // while preserving the selected metric bitmask.
+    CHECK(!app.inspectorPanel().view().statsSettings().visible);
+    CHECK(!drv.Exists("min"));
+    CHECK(drv.Click("\xCE\xA3"));
+    drv.Settle(2u);
+    CHECK(app.inspectorPanel().view().statsSettings().visible);
     CHECK(drv.ContainsText("min"));
     CHECK(drv.ContainsText("max"));
     CHECK(drv.ContainsText("mean"));
+
+    // Verify toggling OFF and back ON preserves custom selected metrics
+    {
+        const keel::u32 custom_mask =
+            keel::to_underlying(StatBarFlag::Median) | keel::to_underlying(StatBarFlag::Std);
+        app.inspectorPanel().view().setStatsSettings({true, custom_mask});
+        drv.Settle(2u);
+        CHECK(drv.Exists("median") && drv.Exists("std") && !drv.Exists("min"));
+        CHECK(drv.Click("\xCE\xA3")); // OFF
+        drv.Settle(2u);
+        CHECK(!app.inspectorPanel().view().statsSettings().visible);
+        CHECK(!drv.Exists("median"));
+        CHECK(drv.Click("\xCE\xA3")); // ON again -> restores custom mask
+        drv.Settle(2u);
+        CHECK(app.inspectorPanel().view().statsSettings().visible);
+        CHECK(app.inspectorPanel().view().statsSettings().mask == custom_mask);
+        CHECK(drv.Exists("median") && drv.Exists("std"));
+        app.inspectorPanel().view().setStatsSettings({true, kDefaultStatBarMask});
+        drv.Settle(2u);
+    }
     // Verify clean layered inspector chrome:
     // Row 1: TitleBar ("Inspector") -> Row 2: Workspace AddressBar ("Workspace > M")
     // -> Row 3: Matrix Tools Toolbar ("NOTATION" + "PRECISION") -> Row 4: Recessed Sunken Stats ("min" .. "n").
@@ -1058,6 +1085,9 @@ int main() {
             // with fixed left "Inspector" brand (never duplicated "Inspector M") and working OS window controls.
             CHECK(aux_drv.Exists("Inspector"));
             CHECK(!aux_drv.Exists("Inspector M"));
+            CHECK(!aux_drv.Exists("min"));
+            CHECK(aux_drv.Click("\xCE\xA3"));
+            aux_drv.Settle(2u);
             {
                 const guikit::Rect aux_title_r = aux_drv.GetBounds("Inspector");
                 const guikit::Rect aux_ws_r = aux_drv.GetBounds("Workspace");
@@ -2693,6 +2723,11 @@ int main() {
                         MatrixCopyPrecisionMode::Custom,
                         3
                     });
+                    const keel::u32 saved_stats_mask =
+                        keel::to_underlying(StatBarFlag::Min) |
+                        keel::to_underlying(StatBarFlag::Median) |
+                        keel::to_underlying(StatBarFlag::Std);
+                    app1.inspectorPanel().view().setStatsSettings({true, saved_stats_mask});
                     drv1.Settle(2u);
 
                     IdeSessionState snap = app1.captureSessionState(nullptr);
@@ -2726,6 +2761,11 @@ int main() {
                     CHECK(app2.inspectorPanel().view().copySettings().format == MatrixCopyFormat::Code);
                     CHECK(app2.inspectorPanel().view().copySettings().precision_mode == MatrixCopyPrecisionMode::Custom);
                     CHECK(app2.inspectorPanel().view().copySettings().custom_precision == 3);
+                    CHECK(app2.inspectorPanel().view().statsSettings().visible);
+                    CHECK(app2.inspectorPanel().view().statsSettings().mask ==
+                          (keel::to_underlying(StatBarFlag::Min) |
+                           keel::to_underlying(StatBarFlag::Median) |
+                           keel::to_underlying(StatBarFlag::Std)));
                     CHECK(keel::fs_same_file(app2.session().cwd(), sub_cwd.as_ref()));
 
                     // Only alpha.m and beta.m exist -> restored without boilerplate Untitled1.m or deleted vanish.m!

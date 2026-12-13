@@ -4,6 +4,7 @@
 #include <keel/optional.h>
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
+#include <numkit/ide/ide_session_state.hpp>
 #include <numkit/ide/value_formatter.hpp>
 #include <numkit/ide/views/widgets/variable_inspector_view.hpp>
 
@@ -75,6 +76,14 @@ int main(int argc, char* argv[]) {
     }
 
     numkit::ide::VariableInspectorView inspector;
+    {
+        numkit::ide::IdeSessionState saved_session{};
+        const keel::String session_path = numkit::ide::defaultIdeSessionFilePath();
+        if (numkit::ide::loadIdeSessionFromFile(session_path.as_ref(), saved_session)) {
+            inspector.setCopySettings(saved_session.inspector_copy);
+            inspector.setStatsSettings(saved_session.inspector_stats);
+        }
+    }
     if (!initial_var.empty()) {
         inspector.openVariable(initial_var.as_ref(), initial_path.as_ref());
     }
