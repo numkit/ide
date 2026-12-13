@@ -4,6 +4,7 @@
 #include <keel/array.h>
 #include <keel/core.h>
 #include <keel/string.h>
+#include <numkit/ide/value_formatter.hpp>
 #include <numkit/ide/views/chrome/ide_toolbar.hpp>
 
 namespace numkit::ide {
@@ -16,7 +17,6 @@ struct IdeSavedOpenFile {
     keel::u32 cursor_col = 1u;
     keel::f64 scroll_x = 0.0;
     keel::f64 scroll_y = 0.0;
-    keel::f32 zoom = 1.0f;
     keel::Array<keel::u32> breakpoints{};
 
     [[nodiscard]] IdeSavedOpenFile clone() const {
@@ -27,7 +27,6 @@ struct IdeSavedOpenFile {
         out.cursor_col = cursor_col;
         out.scroll_x = scroll_x;
         out.scroll_y = scroll_y;
-        out.zoom = zoom;
         out.breakpoints.reserve(breakpoints.size());
         for (keel::usize i = 0u; i < breakpoints.size(); ++i) {
             out.breakpoints.push_back(breakpoints[i]);
@@ -46,6 +45,11 @@ struct IdeSessionState {
 
     guikit::ThemePreset theme_preset = guikit::ThemePreset::Dark;
     guikit::SyntaxPreset syntax_preset = guikit::SyntaxPreset::Auto;
+
+    keel::f32 editor_zoom = 1.0f;
+    keel::f32 console_zoom = 1.0f;
+
+    MatrixCopySettings inspector_copy{};
 
     IdeSurfaceMode inspect_mode = IdeSurfaceMode::ModalDialog;
     IdeSurfaceMode figure_mode = IdeSurfaceMode::ModalDialog;

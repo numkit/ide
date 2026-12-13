@@ -62,9 +62,9 @@ int main(int argc, char* argv[]) {
 
     numkit::ide::EngineSession session;
     if (!connect_endpoint.empty()) {
-        (void)session.connect(connect_endpoint.as_ref(), [&app]() {
+        keel::discard(session.connect(connect_endpoint.as_ref(), [&app]() {
             app.WakeUp();
-        });
+        }));
     }
 
     numkit::ide::FigureView fig_view;

@@ -35,7 +35,7 @@ void TitleBar::render(
         .size = guikit::UiSize::Sm,
         .centerText = center_file
     })) {
-        (void)hb;
+        keel::unused(hb);
     }
 }
 

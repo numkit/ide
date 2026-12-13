@@ -51,6 +51,7 @@ void ScriptEditorPanel::newUntitled(keel::StringRef initial_code) {
     doc->saved_revision = doc->text_doc.Revision();
     doc->last_edit_revision = doc->saved_revision;
     doc->syntax_checked_revision = initial_code.empty() ? doc->saved_revision : 0u;
+    doc->controller.SetZoom(m_editorZoom);
     m_docs.push_back(keel::move(doc));
     m_activeTab = keel::as<keel::i32>(m_docs.size() - 1u);
     m_activationPending = true;
@@ -87,6 +88,7 @@ bool ScriptEditorPanel::openFile(keel::StringRef path) {
     doc->saved_revision = doc->text_doc.Revision();
     doc->last_edit_revision = doc->saved_revision;
     doc->syntax_checked_revision = 0u;
+    doc->controller.SetZoom(m_editorZoom);
     m_docs.push_back(keel::move(doc));
     m_activeTab = keel::as<keel::i32>(m_docs.size() - 1u);
     m_activationPending = true;
@@ -185,7 +187,7 @@ bool ScriptEditorPanel::restoreSavedFiles(
         );
         const keel::usize clamped_col = keel::max<keel::usize>(1u, keel::as<keel::usize>(sf.cursor_col));
         doc->cursor_line = clamped_line;
-        doc->controller.SetZoom(sf.zoom);
+        doc->controller.SetZoom(m_editorZoom);
         doc->controller.NavigateTo(clamped_line, clamped_col);
         if (sf.scroll_x > 0.0 || sf.scroll_y > 0.0) {
             doc->controller.SetScroll(sf.scroll_x, sf.scroll_y);
@@ -502,7 +504,7 @@ void ScriptEditorPanel::dispatchDebugAction(EngineSession& session, WireDebugAct
     DebugStepRequest sreq;
     sreq.action = action;
     sreq.stop_on_error = m_stopOnError;
-    (void)session.debugStep(sreq);
+    keel::discard(session.debugStep(sreq));
 }
 
 void ScriptEditorPanel::dispatchDebugActionForDoc(
@@ -514,7 +516,7 @@ void ScriptEditorPanel::dispatchDebugActionForDoc(
     sreq.action = action;
     sreq.breakpoints = collectU16Breakpoints(doc);
     sreq.stop_on_error = m_stopOnError;
-    (void)session.debugStep(sreq);
+    keel::discard(session.debugStep(sreq));
 }
 
 void ScriptEditorPanel::runActiveScript(EngineSession& session, bool force_debug_step) {
@@ -534,14 +536,14 @@ void ScriptEditorPanel::runActiveScript(EngineSession& session, bool force_debug
         dreq.breakpoints = collectU16Breakpoints(*doc);
         dreq.stop_on_error = m_stopOnError;
         dreq.step_first_line = force_debug_step;
-        (void)session.debugStart(dreq);
+        keel::discard(session.debugStart(dreq));
     } else {
-        (void)session.eval(
+        keel::discard(session.eval(
             code.as_ref(),
             false,
             fdir,
             fpath.empty() ? doc->title.as_ref() : fpath
-        );
+        ));
     }
 }
 
@@ -583,7 +585,24 @@ void ScriptEditorPanel::runActiveSection(EngineSession& session) {
 
     const keel::StringRef fpath = doc->file_path.as_ref();
     const keel::StringRef fdir = fpath.empty() ? session.cwd() : keel::path_dirname(fpath);
-    (void)session.eval(snippet.as_ref(), false, fdir, {});
+    keel::discard(session.eval(snippet.as_ref(), false, fdir, {}));
+}
+
+void ScriptEditorPanel::setEditorZoom(keel::f32 zoom_factor) noexcept {
+    syncEditorZoom(zoom_factor, nullptr);
+}
+
+void ScriptEditorPanel::syncEditorZoom(keel::f32 zoom_factor, const ScriptDocument* source_doc) noexcept {
+    m_editorZoom = keel::clamp(
+        zoom_factor,
+        guikit::CodeEditorController::kMinZoom,
+        guikit::CodeEditorController::kMaxZoom
+    );
+    for (keel::usize i = 0u; i < m_docs.size(); ++i) {
+        if (m_docs[i].get() != source_doc) {
+            m_docs[i]->controller.SetZoom(m_editorZoom);
+        }
+    }
 }
 
 void ScriptEditorPanel::renderDocument(
@@ -844,12 +863,17 @@ void ScriptEditorPanel::renderDocument(
         ed_opts.diagnostics = gui_diags.as_ref();
         ed_opts.debugVariables = dbg_vars.as_ref();
         ed_opts.controller = &doc.controller;
+        ed_opts.zoom = m_editorZoom;
         ed_opts.size = guikit::UiSize::Sm;
         ed_opts.width = guikit::SizeMode::Stretch;
         ed_opts.height = guikit::SizeMode::Stretch;
 
         const guikit::CodeEditorResponse ed_res = guikit::CodeEditor(ui, doc.text_doc, ed_opts);
         doc.cursor_line = ed_res.cursorLine;
+        if (keel::abs(ed_res.zoom - m_editorZoom) > 0.0005f) {
+            syncEditorZoom(ed_res.zoom, &doc);
+            ui.RequestRepaint(2);
+        }
 
         if (ed_res.focused) {
             if (ui.ConsumeShortcut(guikit::KeyChord::Primary(guikit::Key::S, true))) {

@@ -85,6 +85,41 @@ namespace {
     return fallback;
 }
 
+[[nodiscard]] keel::StringRef copyFormatKey(MatrixCopyFormat fmt) noexcept {
+    switch (fmt) {
+        case MatrixCopyFormat::Csv:  return "Csv";
+        case MatrixCopyFormat::Tsv:  return "Tsv";
+        case MatrixCopyFormat::Json: return "Json";
+    }
+    return "Csv";
+}
+
+[[nodiscard]] MatrixCopyFormat parseCopyFormatKey(keel::StringRef key, MatrixCopyFormat fallback) noexcept {
+    if (keel::ascii_equals_ignore_case(key, "Csv"))  return MatrixCopyFormat::Csv;
+    if (keel::ascii_equals_ignore_case(key, "Tsv"))  return MatrixCopyFormat::Tsv;
+    if (keel::ascii_equals_ignore_case(key, "Json")) return MatrixCopyFormat::Json;
+    return fallback;
+}
+
+[[nodiscard]] keel::StringRef copyPrecisionModeKey(MatrixCopyPrecisionMode mode) noexcept {
+    switch (mode) {
+        case MatrixCopyPrecisionMode::Full:    return "Full";
+        case MatrixCopyPrecisionMode::Display: return "Display";
+        case MatrixCopyPrecisionMode::Custom:  return "Custom";
+    }
+    return "Full";
+}
+
+[[nodiscard]] MatrixCopyPrecisionMode parseCopyPrecisionModeKey(
+    keel::StringRef key,
+    MatrixCopyPrecisionMode fallback
+) noexcept {
+    if (keel::ascii_equals_ignore_case(key, "Full"))    return MatrixCopyPrecisionMode::Full;
+    if (keel::ascii_equals_ignore_case(key, "Display")) return MatrixCopyPrecisionMode::Display;
+    if (keel::ascii_equals_ignore_case(key, "Custom"))  return MatrixCopyPrecisionMode::Custom;
+    return fallback;
+}
+
 } // namespace
 
 keel::String defaultIdeSessionFilePath() {
@@ -114,6 +149,8 @@ keel::String serializeIdeSessionJson(const IdeSessionState& state) {
 
     w.field("themePreset", themePresetKey(state.theme_preset));
     w.field("syntaxPreset", syntaxPresetKey(state.syntax_preset));
+    w.field("editorZoom", keel::clamp(state.editor_zoom, 0.5f, 3.0f));
+    w.field("consoleZoom", keel::clamp(state.console_zoom, 0.5f, 3.0f));
 
     w.key("view");
     w.begin_object();
@@ -126,6 +163,13 @@ keel::String serializeIdeSessionJson(const IdeSessionState& state) {
     w.field("showWorkspace", state.show_workspace);
     w.field("showFigures", state.show_figures);
     w.field("showCommand", state.show_command);
+    w.end_object();
+
+    w.key("inspectorCopy");
+    w.begin_object();
+    w.field("format", copyFormatKey(state.inspector_copy.format));
+    w.field("precisionMode", copyPrecisionModeKey(state.inspector_copy.precision_mode));
+    w.field("customPrecision", keel::clamp(state.inspector_copy.custom_precision, 0, 15));
     w.end_object();
 
     w.field("workingDirectory", state.working_directory.as_ref());
@@ -147,7 +191,6 @@ keel::String serializeIdeSessionJson(const IdeSessionState& state) {
         w.field("cursorCol", keel::max<keel::u32>(1u, f.cursor_col));
         w.field("scrollX", keel::max(0.0, f.scroll_x));
         w.field("scrollY", keel::max(0.0, f.scroll_y));
-        w.field("zoom", keel::clamp(f.zoom, 0.5f, 3.0f));
         if (!f.breakpoints.empty()) {
             w.key("breakpoints");
             w.begin_array();
@@ -188,10 +231,24 @@ bool parseIdeSessionJson(keel::StringRef json_text, IdeSessionState& out_state) 
     }
 
     if (const auto tp = root["themePreset"].as_str(); tp.has_value()) {
-        (void)parseThemePresetKey(*tp, st.theme_preset);
+        keel::discard(parseThemePresetKey(*tp, st.theme_preset));
     }
     if (const auto sp = root["syntaxPreset"].as_str(); sp.has_value()) {
-        (void)parseSyntaxPresetKey(*sp, st.syntax_preset);
+        keel::discard(parseSyntaxPresetKey(*sp, st.syntax_preset));
+    }
+
+    const bool has_explicit_editor_zoom = root["editorZoom"].is_number();
+    if (has_explicit_editor_zoom) {
+        const keel::f32 ez = root["editorZoom"].f32_or(1.0f);
+        if (keel::is_finite(keel::as<keel::f64>(ez))) {
+            st.editor_zoom = keel::clamp(ez, 0.5f, 3.0f);
+        }
+    }
+    if (root["consoleZoom"].is_number()) {
+        const keel::f32 cz = root["consoleZoom"].f32_or(1.0f);
+        if (keel::is_finite(keel::as<keel::f64>(cz))) {
+            st.console_zoom = keel::clamp(cz, 0.5f, 3.0f);
+        }
     }
 
     if (const keel::json::ValueView view = root["view"]; view.is_object()) {
@@ -208,6 +265,20 @@ bool parseIdeSessionJson(keel::StringRef json_text, IdeSessionState& out_state) 
         st.show_workspace = view["showWorkspace"].bool_or(st.show_workspace);
         st.show_figures = view["showFigures"].bool_or(st.show_figures);
         st.show_command = view["showCommand"].bool_or(st.show_command);
+    }
+
+    if (const keel::json::ValueView icopy = root["inspectorCopy"]; icopy.is_object()) {
+        if (const auto fmt = icopy["format"].as_str(); fmt.has_value()) {
+            st.inspector_copy.format = parseCopyFormatKey(*fmt, st.inspector_copy.format);
+        }
+        if (const auto pm = icopy["precisionMode"].as_str(); pm.has_value()) {
+            st.inspector_copy.precision_mode = parseCopyPrecisionModeKey(*pm, st.inspector_copy.precision_mode);
+        }
+        st.inspector_copy.custom_precision = keel::clamp(
+            icopy["customPrecision"].i32_or(st.inspector_copy.custom_precision),
+            0,
+            15
+        );
     }
 
     if (const auto wd = root["workingDirectory"].as_str(); wd.has_value() && !wd->empty()) {
@@ -252,8 +323,12 @@ bool parseIdeSessionJson(keel::StringRef json_text, IdeSessionState& out_state) 
             const keel::f64 sy = item["scrollY"].f64_or(0.0);
             f.scroll_x = keel::is_finite(sx) ? keel::max(0.0, sx) : 0.0;
             f.scroll_y = keel::is_finite(sy) ? keel::max(0.0, sy) : 0.0;
-            const keel::f32 zm = item["zoom"].f32_or(1.0f);
-            f.zoom = keel::is_finite(keel::as<keel::f64>(zm)) ? keel::clamp(zm, 0.5f, 3.0f) : 1.0f;
+            if (!has_explicit_editor_zoom && item["zoom"].is_number()) {
+                const keel::f32 legacy_zm = item["zoom"].f32_or(1.0f);
+                if (keel::is_finite(keel::as<keel::f64>(legacy_zm)) && keel::abs(legacy_zm - 1.0f) > 0.001f) {
+                    st.editor_zoom = keel::clamp(legacy_zm, 0.5f, 3.0f);
+                }
+            }
 
             if (const keel::json::ValueView bps = item["breakpoints"]; bps.is_array()) {
                 for (keel::usize b = 0u; b < bps.size(); ++b) {

@@ -16,8 +16,41 @@ enum class NotationMode : keel::u8 {
     Auto = 2
 };
 
+/// Clipboard copy serialization format for `MatrixGridView`.
+enum class MatrixCopyFormat : keel::u8 {
+    Csv = 0,
+    Tsv = 1,
+    Json = 2
+};
+
+/// Numeric precision mode used when copying cells to the clipboard.
+enum class MatrixCopyPrecisionMode : keel::u8 {
+    Full = 0,    ///< Lossless full precision (`%.15g` for float64, exact ints)
+    Display = 1, ///< Matches active toolbar `NOTATION` + `PRECISION` slider
+    Custom = 2   ///< Uses active toolbar `NOTATION` with `custom_precision` digits (0..15)
+};
+
+/// User-configurable clipboard copy settings shared across inspector sessions.
+struct MatrixCopySettings {
+    MatrixCopyFormat format = MatrixCopyFormat::Csv;
+    MatrixCopyPrecisionMode precision_mode = MatrixCopyPrecisionMode::Full;
+    keel::i32 custom_precision = 6;
+
+    [[nodiscard]] bool operator==(const MatrixCopySettings& other) const noexcept {
+        return format == other.format &&
+               precision_mode == other.precision_mode &&
+               custom_precision == other.custom_precision;
+    }
+    [[nodiscard]] bool operator!=(const MatrixCopySettings& other) const noexcept {
+        return !(*this == other);
+    }
+};
+
 /// Returns lowercase segmented label for a `NotationMode` (`"fixed"`, `"exp"`, `"auto"`).
 [[nodiscard]] keel::StringRef notationModeLabel(NotationMode mode) noexcept;
+
+/// Returns uppercase display label for a `MatrixCopyFormat` (`"CSV"`, `"TSV"`, `"JSON"`).
+[[nodiscard]] keel::StringRef matrixCopyFormatLabel(MatrixCopyFormat fmt) noexcept;
 
 /// Formats dimension tuple (e.g., "24x24x24") into arena memory.
 [[nodiscard]] keel::StringRef formatDims(keel::ArrayRef<keel::u64> dims, keel::Arena& arena);

@@ -429,7 +429,7 @@ void Cartesian2DRenderer::drawAxesBorderAndTitles(
     bool is_active_axes,
     guikit::Color fig_bg
 ) {
-    (void)st;
+    keel::unused(st);
     if (!ax.visible) return;
     const guikit::Rect pr = box.plot_rect;
     const bool dark = isDarkBackground(fig_bg);

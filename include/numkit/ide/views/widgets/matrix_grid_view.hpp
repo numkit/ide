@@ -6,6 +6,7 @@
 #include <keel/core.h>
 #include <keel/function.h>
 #include <keel/hash_map.h>
+#include <keel/optional.h>
 #include <keel/ref.h>
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
@@ -63,6 +64,7 @@ class MatrixGridView {
 public:
     static constexpr keel::u64 kInvalidPage = 0xFFFFFFFFFFFFFFFFULL;
     static constexpr keel::u64 kMaxExportCells = 250000ULL;
+    static constexpr keel::u64 kMaxClipboardCells = kMaxExportCells;
     using DrillCallback = keel::Function<void(keel::u64 linear_cell_index)>;
 
     /// Internal persistent state owned by `MatrixGridView`.
@@ -99,7 +101,10 @@ public:
         keel::String edit_initial{};
 
         keel::String mutation_error{};
-        keel::String status_notice{};
+
+        MatrixCopySettings copy_settings{};
+        keel::u64 copy_seq = 0u;
+        keel::Optional<keel::String> pending_clipboard_text{};
 
         NotationMode notation = NotationMode::Fixed;
         keel::i32 precision = 4;
@@ -214,6 +219,12 @@ public:
 
     [[nodiscard]] keel::u32 statMask() const noexcept { return m_state.stat_mask; }
     void setStatMask(keel::u32 mask) noexcept { m_state.stat_mask = mask; }
+
+    [[nodiscard]] const MatrixCopySettings& copySettings() const noexcept { return m_state.copy_settings; }
+    void setCopySettings(MatrixCopySettings settings) noexcept {
+        settings.custom_precision = keel::clamp(settings.custom_precision, 0, 15);
+        m_state.copy_settings = settings;
+    }
 
     [[nodiscard]] bool isEditingCell() const noexcept { return m_state.editing_cell; }
     void cancelCellEdit() noexcept { m_state.editing_cell = false; m_state.focus_edit_next = false; }

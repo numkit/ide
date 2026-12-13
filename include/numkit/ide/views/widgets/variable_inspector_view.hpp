@@ -104,6 +104,15 @@ public:
         return m_doc.get();
     }
 
+    [[nodiscard]] const MatrixCopySettings& copySettings() const noexcept { return m_copySettings; }
+    void setCopySettings(MatrixCopySettings settings) noexcept {
+        settings.custom_precision = keel::clamp(settings.custom_precision, 0, 15);
+        m_copySettings = settings;
+        if (m_doc != nullptr) {
+            m_doc->matrix_view.setCopySettings(m_copySettings);
+        }
+    }
+
     /// Builds window/header title such as `"Inspector V"` or `"Inspector s.arr(2).mat"`.
     [[nodiscard]] keel::String buildWindowTitle() const;
 
@@ -111,6 +120,7 @@ private:
     void requestDocumentInspect(EngineSession& session, InspectorDocument& doc);
 
     keel::Arc<InspectorDocument> m_doc{};
+    MatrixCopySettings m_copySettings{};
 };
 
 } // namespace numkit::ide

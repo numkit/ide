@@ -32,43 +32,7 @@ void FigureToolbar::render(
         .border = border,
         .size = guikit::UiSize::Sm
     })) {
-        // ── 1. Figure Switcher ──────────────────────────────────────────────
-        if (show_fig_switcher && !figs.empty()) {
-            keel::Array<guikit::SelectItem> items;
-            items.reserve(figs.size());
-            keel::usize sel_idx = 0u;
-            for (keel::usize i = 0u; i < figs.size(); ++i) {
-                if (figs[i].node_id == active_fig_id) {
-                    sel_idx = i;
-                }
-                items.push_back(guikit::SelectItem{
-                    .text = figs[i].display_title.as_ref()
-                });
-            }
-            const guikit::Response sr = guikit::Select(ui, sel_idx, items.as_ref(), {
-                .tooltip = "Switch active Figure",
-                .size = guikit::UiSize::Sm,
-                .width = 165.0f
-            });
-            if (sr.changed && sel_idx < figs.size() && cb.on_select_figure) {
-                cb.on_select_figure(figs[sel_idx].node_id);
-            }
-        }
-
-        if (guikit::Button(ui, {
-            .icon = guikit::Icon::Plus(),
-            .square = true,
-            .tooltip = "New Figure",
-            .disabled = !session.isConnected(),
-            .size = guikit::UiSize::Sm,
-            .style = guikit::ButtonStyle::Ghost
-        })) {
-            if (cb.on_new_figure) cb.on_new_figure();
-        }
-
-        tb.Separator();
-
-        // ── 2. Navigation & Inspection Toolstrip ────────────────────────────
+        // ── 1. Navigation & Inspection Toolstrip ────────────────────────────
         auto toolBtn = [&](keel::StringRef label, guikit::Icon ic, FigureTool tool, keel::StringRef tip) {
             const bool active = (active_tool == tool);
             if (guikit::Button(ui, {
@@ -211,9 +175,9 @@ void FigureToolbar::render(
             }
         }
 
-        tb.Spacer();
+        tb.Separator();
 
-        // ── 4. Clear & Export ───────────────────────────────────────────────
+        // ── 3. Clear & Export ───────────────────────────────────────────────
         if (guikit::Button(ui, {
             .icon = guikit::Icon::Trash(),
             .square = true,
@@ -246,6 +210,15 @@ void FigureToolbar::render(
             }
         }
 
+        tb.Spacer();
+
+        if (!session.isConnected()) {
+            guikit::Tag(ui, "Disconnected", {
+                .size = guikit::UiSize::Sm,
+                .variant = guikit::UiVariant::Danger
+            });
+        }
+
         if (show_popout_button && active_fig_id > 0) {
             if (guikit::Button(ui, {
                 .icon = guikit::Icon::ExternalLink(),
@@ -259,11 +232,38 @@ void FigureToolbar::render(
             }
         }
 
-        if (!session.isConnected()) {
-            guikit::Tag(ui, "Disconnected", {
+        // ── 4. Figure Switcher (flush right) ────────────────────────────────
+        if (guikit::Button(ui, {
+            .icon = guikit::Icon::Plus(),
+            .square = true,
+            .tooltip = "New Figure",
+            .disabled = !session.isConnected(),
+            .size = guikit::UiSize::Sm,
+            .style = guikit::ButtonStyle::Ghost
+        })) {
+            if (cb.on_new_figure) cb.on_new_figure();
+        }
+
+        if (show_fig_switcher && !figs.empty()) {
+            keel::Array<guikit::SelectItem> items;
+            items.reserve(figs.size());
+            keel::usize sel_idx = 0u;
+            for (keel::usize i = 0u; i < figs.size(); ++i) {
+                if (figs[i].node_id == active_fig_id) {
+                    sel_idx = i;
+                }
+                items.push_back(guikit::SelectItem{
+                    .text = figs[i].display_title.as_ref()
+                });
+            }
+            const guikit::Response sr = guikit::Select(ui, sel_idx, items.as_ref(), {
+                .tooltip = "Switch active Figure",
                 .size = guikit::UiSize::Sm,
-                .variant = guikit::UiVariant::Danger
+                .width = 165.0f
             });
+            if (sr.changed && sel_idx < figs.size() && cb.on_select_figure) {
+                cb.on_select_figure(figs[sel_idx].node_id);
+            }
         }
     }
 }

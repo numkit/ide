@@ -157,10 +157,10 @@ void IdeToolbar::render(
                 }
                 eng.Separator();
                 if (eng.Item("Refresh Workspace", {.icon = guikit::Icon::Refresh(), .disabled = !connected})) {
-                    (void)session.refreshWorkspace();
+                    keel::discard(session.refreshWorkspace());
                 }
                 if (eng.Item("Clear Workspace", {.icon = guikit::Icon::Trash(), .variant = guikit::UiVariant::Danger, .disabled = !connected || paused})) {
-                    (void)session.resetWorkspace();
+                    keel::discard(session.resetWorkspace());
                 }
                 eng.Separator();
                 if (eng.Item("Restart Engine Process", {.icon = guikit::Icon::Play()})) {

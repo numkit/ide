@@ -267,7 +267,7 @@ void WorkspacePanel::render(
             filter_opts.clearable = true;
             filter_opts.size = guikit::UiSize::Sm;
             filter_opts.width = guikit::SizeMode::Stretch;
-            (void)guikit::InputField(ui, m_filter, filter_opts);
+            keel::discard(guikit::InputField(ui, m_filter, filter_opts));
 
             if (guikit::Button(ui, {
                 .icon = guikit::Icon::Refresh(),
@@ -277,7 +277,7 @@ void WorkspacePanel::render(
                 .size = guikit::UiSize::Sm,
                 .style = guikit::ButtonStyle::Ghost
             })) {
-                (void)session.refreshWorkspace();
+                keel::discard(session.refreshWorkspace());
             }
 
             if (guikit::Button(ui, {
@@ -289,7 +289,7 @@ void WorkspacePanel::render(
                 .style = guikit::ButtonStyle::Ghost,
                 .variant = guikit::UiVariant::Danger
             })) {
-                (void)session.resetWorkspace();
+                keel::discard(session.resetWorkspace());
             }
         }
 
@@ -306,27 +306,27 @@ void WorkspacePanel::render(
             // Core columns (Value, Size, Bytes, Class) directly at top level;
             // all 9 statistics (Min, Max, Range, Mean, Median, Mode, Var, Std, N) in Statistics submenu.
             for (keel::usize i = 0u; i < kCoreColCount; ++i) {
-                (void)menu.Checkbox(kColDefs[i].title, m_showCols[i], {.keepOpen = true});
+                keel::discard(menu.Checkbox(kColDefs[i].title, m_showCols[i], {.keepOpen = true}));
             }
             if (auto stats_sub = menu.SubMenu("Statistics")) {
                 for (keel::usize i = kCoreColCount; i < kColCount; ++i) {
-                    (void)stats_sub.Checkbox(kColDefs[i].title, m_showCols[i], {.keepOpen = true});
+                    keel::discard(stats_sub.Checkbox(kColDefs[i].title, m_showCols[i], {.keepOpen = true}));
                 }
             }
         };
 
         auto emitSortMenuItems = [&](guikit::MenuScope& menu) {
-            (void)menu.Radio("Name", m_sortKey, SortKey::Name);
+            keel::discard(menu.Radio("Name", m_sortKey, SortKey::Name));
             for (keel::usize i = 0u; i < kCoreColCount; ++i) {
-                (void)menu.Radio(kColDefs[i].title, m_sortKey, kColDefs[i].sort_key);
+                keel::discard(menu.Radio(kColDefs[i].title, m_sortKey, kColDefs[i].sort_key));
             }
             if (auto stats_sub = menu.SubMenu("Statistics")) {
                 for (keel::usize i = kCoreColCount; i < kColCount; ++i) {
-                    (void)stats_sub.Radio(kColDefs[i].title, m_sortKey, kColDefs[i].sort_key);
+                    keel::discard(stats_sub.Radio(kColDefs[i].title, m_sortKey, kColDefs[i].sort_key));
                 }
             }
             menu.Separator();
-            (void)menu.Checkbox("Ascending", m_sortAsc, {.keepOpen = true});
+            keel::discard(menu.Checkbox("Ascending", m_sortAsc, {.keepOpen = true}));
         };
 
         auto emitVarContextMenu = [&](guikit::MenuScope& menu, const WorkspaceVarEntry& entry) {
@@ -488,7 +488,7 @@ void WorkspacePanel::render(
                     .icon = guikit::Icon::Refresh(),
                     .disabled = !session.isConnected()
                 })) {
-                    (void)session.refreshWorkspace();
+                    keel::discard(session.refreshWorkspace());
                 }
                 if (auto col_sub = body_menu.SubMenu("Columns")) {
                     emitColumnsMenuItems(col_sub);
@@ -502,7 +502,7 @@ void WorkspacePanel::render(
                     .variant = guikit::UiVariant::Danger,
                     .disabled = !session.isConnected() || all_vars.empty()
                 })) {
-                    (void)session.resetWorkspace();
+                    keel::discard(session.resetWorkspace());
                 }
             }
         }
@@ -518,13 +518,13 @@ void WorkspacePanel::render(
             req.kind = MutateKind::DuplicateVar;
             req.target_name = pending_dup.clone();
             req.new_name = keel::format("{}_copy", pending_dup);
-            (void)session.mutateVar(req);
+            keel::discard(session.mutateVar(req));
         }
         if (!pending_del.empty()) {
             MutateVarRequest req;
             req.kind = MutateKind::DeleteVar;
             req.target_name = pending_del.clone();
-            (void)session.mutateVar(req);
+            keel::discard(session.mutateVar(req));
             if (on_deleted) {
                 on_deleted(pending_del.as_ref());
             }
@@ -557,7 +557,7 @@ void WorkspacePanel::render(
                         req.kind = MutateKind::RenameVar;
                         req.target_name = m_renameTarget.clone();
                         req.new_name = m_renameNewName.clone();
-                        (void)session.mutateVar(req);
+                        keel::discard(session.mutateVar(req));
                         if (on_deleted) {
                             on_deleted(m_renameTarget.as_ref());
                         }

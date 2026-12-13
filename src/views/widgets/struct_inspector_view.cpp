@@ -47,14 +47,14 @@ void StructInspectorView::issueStructMutate(
 
     keel::Arc<bool> alive = m_alive;
     StructInspectorView* self = this;
-    (void)session.mutateVar(req, [alive, self](keel::u32, MutateVarResponse mr) {
+    keel::discard(session.mutateVar(req, [alive, self](keel::u32, MutateVarResponse mr) {
         if (!*alive) return;
         if (mr.ok) {
             self->m_errorMsg.clear();
         } else {
             self->m_errorMsg = keel::move(mr.error_msg);
         }
-    });
+    }));
 }
 
 void StructInspectorView::renderStructScalar(

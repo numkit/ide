@@ -188,7 +188,7 @@ keel::Result<void> EngineSession::start(keel::StringRef numkit_exe_path, WakeFn 
 
     auto conn_res = listener.accept_timeout(5000ULL);
     if (!conn_res.is_ok()) {
-        (void)child.kill();
+        keel::discard(child.kill());
         m_lastError = keel::String::from("Timed out waiting for numkit subprocess handshake");
         return conn_res.error();
     }
@@ -198,12 +198,12 @@ keel::Result<void> EngineSession::start(keel::StringRef numkit_exe_path, WakeFn 
     attachChannel(keel::move(conn_res.value()), keel::move(ui_wake));
 
     if (!m_cwd.empty() && keel::fs_is_dir(m_cwd.as_ref())) {
-        (void)setCwd(m_cwd.as_ref());
+        keel::discard(setCwd(m_cwd.as_ref()));
     } else {
-        (void)requestCwd();
+        keel::discard(requestCwd());
     }
-    (void)refreshWorkspace();
-    (void)requestFigureList();
+    keel::discard(refreshWorkspace());
+    keel::discard(requestFigureList());
     return {};
 }
 
@@ -229,12 +229,12 @@ keel::Result<void> EngineSession::connect(keel::StringRef endpoint, WakeFn ui_wa
     attachChannel(keel::move(ch_res.value()), keel::move(ui_wake));
 
     if (!m_cwd.empty() && keel::fs_is_dir(m_cwd.as_ref())) {
-        (void)setCwd(m_cwd.as_ref());
+        keel::discard(setCwd(m_cwd.as_ref()));
     } else {
-        (void)requestCwd();
+        keel::discard(requestCwd());
     }
-    (void)refreshWorkspace();
-    (void)requestFigureList();
+    keel::discard(refreshWorkspace());
+    keel::discard(requestFigureList());
     return {};
 }
 
@@ -277,15 +277,15 @@ void EngineSession::stop() noexcept {
     if (m_channel.is_open()) {
         m_channel.set_wake_callback(nullptr, nullptr);
         if (m_ownsEngine) {
-            (void)m_channel.send(keel::to_underlying(IdeMsgType::ShutdownReq), nextReqId());
+            keel::discard(m_channel.send(keel::to_underlying(IdeMsgType::ShutdownReq), nextReqId()));
         }
         m_channel.close();
     }
     if (m_child.valid()) {
         auto wait_res = m_child.wait_for_ms(600ULL);
         if (!wait_res.is_ok()) {
-            (void)m_child.kill();
-            (void)m_child.wait_for_ms(400ULL);
+            keel::discard(m_child.kill());
+            keel::discard(m_child.wait_for_ms(400ULL));
         }
     }
     m_ownsEngine = false;
@@ -361,7 +361,7 @@ keel::u32 EngineSession::eval(
 
 void EngineSession::cancelEval() {
     if (!m_connected) return;
-    (void)m_channel.send(keel::to_underlying(IdeMsgType::CancelReq), nextReqId());
+    keel::discard(m_channel.send(keel::to_underlying(IdeMsgType::CancelReq), nextReqId()));
 }
 
 keel::u32 EngineSession::refreshWorkspace() {
@@ -464,7 +464,7 @@ keel::u32 EngineSession::requestComplete(keel::StringRef prefix, CompleteCallbac
 keel::u32 EngineSession::requestCwd() {
     if (!m_connected) return 0u;
     const keel::u32 id = nextReqId();
-    (void)m_channel.send(keel::to_underlying(IdeMsgType::GetCwdReq), id);
+    keel::discard(m_channel.send(keel::to_underlying(IdeMsgType::GetCwdReq), id));
     return id;
 }
 
@@ -473,7 +473,7 @@ keel::u32 EngineSession::setCwd(keel::StringRef path) {
     const keel::u32 id = nextReqId();
     auto frame = encode_set_cwd_req(id, path);
     if (frame.is_ok()) {
-        (void)m_channel.send(frame.value());
+        keel::discard(m_channel.send(frame.value()));
     }
     return id;
 }

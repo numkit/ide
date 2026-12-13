@@ -183,7 +183,7 @@ void drawImageOrHeatmap(
     }
 
     const guikit::PixelRef pref(abgr.as_ref(), keel::as<keel::u32>(img_c), keel::as<keel::u32>(img_r));
-    (void)canvas.DrawPixels(pref, dest_rect, 0.0f, opacity);
+    keel::discard(canvas.DrawPixels(pref, dest_rect, 0.0f, opacity));
 
     // Heatmap cell borders + numeric cell value labels
     if (s.kind == WireChartKind::Heatmap) {

@@ -201,8 +201,8 @@ void FiguresPanel::render(
                 .size = guikit::UiSize::Sm,
                 .style = guikit::ButtonStyle::Ghost
             })) {
-                (void)session.eval("figure;", true);
-                (void)session.requestFigureList();
+                keel::discard(session.eval("figure;", true));
+                keel::discard(session.requestFigureList());
             }
 
             if (guikit::Button(ui, {
@@ -213,7 +213,7 @@ void FiguresPanel::render(
                 .size = guikit::UiSize::Sm,
                 .style = guikit::ButtonStyle::Ghost
             })) {
-                (void)session.requestFigureList();
+                keel::discard(session.requestFigureList());
                 for (keel::usize i = 0u; i < m_entries.size(); ++i) {
                     m_entries[i]->synced_scene_gen = 0u;
                 }
@@ -228,8 +228,8 @@ void FiguresPanel::render(
                 .style = guikit::ButtonStyle::Ghost,
                 .variant = guikit::UiVariant::Danger
             })) {
-                (void)session.eval("close all;", true);
-                (void)session.requestFigureList();
+                keel::discard(session.eval("close all;", true));
+                keel::discard(session.requestFigureList());
             }
         }
 
@@ -291,10 +291,10 @@ void FiguresPanel::render(
                             const keel::usize fi = row_start + col;
                             if (fi >= all_figs.size()) {
                                 ui.PushId(keel::as<keel::i32>(col));
-                                (void)guikit::Box(ui, {
+                                keel::discard(guikit::Box(ui, {
                                     .width = guikit::SizeMode::Stretch,
                                     .height = 1.0f
-                                });
+                                }));
                                 ui.PopId();
                                 continue;
                             }
@@ -343,10 +343,10 @@ void FiguresPanel::render(
                                     }
 
                                     if (is_gcf && cols <= 2u) {
-                                        (void)guikit::Tag(ui, "gcf", {
+                                        keel::discard(guikit::Tag(ui, "gcf", {
                                             .size = guikit::UiSize::Xs,
                                             .variant = guikit::UiVariant::Primary
-                                        });
+                                        }));
                                     }
 
                                     const guikit::Response cls_btn = guikit::Button(ui, {
@@ -538,14 +538,14 @@ void FiguresPanel::render(
                     .icon = guikit::Icon::Plus(),
                     .disabled = !session.isConnected()
                 })) {
-                    (void)session.eval("figure;", true);
-                    (void)session.requestFigureList();
+                    keel::discard(session.eval("figure;", true));
+                    keel::discard(session.requestFigureList());
                 }
                 if (bg_menu.Item("Refresh Figures", {
                     .icon = guikit::Icon::Refresh(),
                     .disabled = !session.isConnected()
                 })) {
-                    (void)session.requestFigureList();
+                    keel::discard(session.requestFigureList());
                     for (keel::usize i = 0u; i < m_entries.size(); ++i) {
                         m_entries[i]->synced_scene_gen = 0u;
                     }
@@ -556,8 +556,8 @@ void FiguresPanel::render(
                     .variant = guikit::UiVariant::Danger,
                     .disabled = !session.isConnected() || all_figs.empty()
                 })) {
-                    (void)session.eval("close all;", true);
-                    (void)session.requestFigureList();
+                    keel::discard(session.eval("close all;", true));
+                    keel::discard(session.requestFigureList());
                 }
             }
         }
@@ -581,11 +581,11 @@ void FiguresPanel::render(
             }
             EngineSession* sp = &session;
             keel::Arc<bool> alive = m_alive;
-            (void)session.figureInteract(ireq, [alive, sp](keel::u32, FigureInteractResponse) {
+            keel::discard(session.figureInteract(ireq, [alive, sp](keel::u32, FigureInteractResponse) {
                 if (*alive) {
-                    (void)sp->requestFigureList();
+                    keel::discard(sp->requestFigureList());
                 }
-            });
+            }));
         }
         if (pending_close > 0) {
             FigureInteractRequest ireq;
@@ -593,11 +593,11 @@ void FiguresPanel::render(
             ireq.fig_node_id = pending_close;
             EngineSession* sp = &session;
             keel::Arc<bool> alive = m_alive;
-            (void)session.figureInteract(ireq, [alive, sp](keel::u32, FigureInteractResponse) {
+            keel::discard(session.figureInteract(ireq, [alive, sp](keel::u32, FigureInteractResponse) {
                 if (*alive) {
-                    (void)sp->requestFigureList();
+                    keel::discard(sp->requestFigureList());
                 }
-            });
+            }));
         }
     }
 }

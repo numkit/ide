@@ -70,13 +70,13 @@ int main(int argc, char* argv[]) {
     }
     ide.setSessionFilePath(session_path.as_ref());
 
-    (void)ide.startEngine(exe_hint.as_ref(), [&app]() {
+    keel::discard(ide.startEngine(exe_hint.as_ref(), [&app]() {
         app.WakeUp();
-    });
+    }));
 
     const keel::i32 exit_code = app.Run([&](guikit::Context& ui) {
         ide.render(ui, &app, guikit::native::GetBackendSummary());
     });
-    (void)ide.saveSessionState(&app);
+    keel::discard(ide.saveSessionState(&app));
     return exit_code;
 }

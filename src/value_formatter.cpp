@@ -30,30 +30,44 @@ template <typename T>
 }
 
 [[nodiscard]] keel::StringRef formatFixedArena(keel::f64 v, keel::i32 prec, keel::Arena& arena) {
-    switch (keel::clamp(prec, 0, 8)) {
-        case 0: return keel::format_arena(arena, "{:.0f}", v);
-        case 1: return keel::format_arena(arena, "{:.1f}", v);
-        case 2: return keel::format_arena(arena, "{:.2f}", v);
-        case 3: return keel::format_arena(arena, "{:.3f}", v);
-        case 4: return keel::format_arena(arena, "{:.4f}", v);
-        case 5: return keel::format_arena(arena, "{:.5f}", v);
-        case 6: return keel::format_arena(arena, "{:.6f}", v);
-        case 7: return keel::format_arena(arena, "{:.7f}", v);
-        default: return keel::format_arena(arena, "{:.8f}", v);
+    switch (keel::clamp(prec, 0, 15)) {
+        case 0:  return keel::format_arena(arena, "{:.0f}", v);
+        case 1:  return keel::format_arena(arena, "{:.1f}", v);
+        case 2:  return keel::format_arena(arena, "{:.2f}", v);
+        case 3:  return keel::format_arena(arena, "{:.3f}", v);
+        case 4:  return keel::format_arena(arena, "{:.4f}", v);
+        case 5:  return keel::format_arena(arena, "{:.5f}", v);
+        case 6:  return keel::format_arena(arena, "{:.6f}", v);
+        case 7:  return keel::format_arena(arena, "{:.7f}", v);
+        case 8:  return keel::format_arena(arena, "{:.8f}", v);
+        case 9:  return keel::format_arena(arena, "{:.9f}", v);
+        case 10: return keel::format_arena(arena, "{:.10f}", v);
+        case 11: return keel::format_arena(arena, "{:.11f}", v);
+        case 12: return keel::format_arena(arena, "{:.12f}", v);
+        case 13: return keel::format_arena(arena, "{:.13f}", v);
+        case 14: return keel::format_arena(arena, "{:.14f}", v);
+        default: return keel::format_arena(arena, "{:.15f}", v);
     }
 }
 
 [[nodiscard]] keel::StringRef formatExpArena(keel::f64 v, keel::i32 prec, keel::Arena& arena) {
-    switch (keel::clamp(prec, 0, 8)) {
-        case 0: return keel::format_arena(arena, "{:.0e}", v);
-        case 1: return keel::format_arena(arena, "{:.1e}", v);
-        case 2: return keel::format_arena(arena, "{:.2e}", v);
-        case 3: return keel::format_arena(arena, "{:.3e}", v);
-        case 4: return keel::format_arena(arena, "{:.4e}", v);
-        case 5: return keel::format_arena(arena, "{:.5e}", v);
-        case 6: return keel::format_arena(arena, "{:.6e}", v);
-        case 7: return keel::format_arena(arena, "{:.7e}", v);
-        default: return keel::format_arena(arena, "{:.8e}", v);
+    switch (keel::clamp(prec, 0, 15)) {
+        case 0:  return keel::format_arena(arena, "{:.0e}", v);
+        case 1:  return keel::format_arena(arena, "{:.1e}", v);
+        case 2:  return keel::format_arena(arena, "{:.2e}", v);
+        case 3:  return keel::format_arena(arena, "{:.3e}", v);
+        case 4:  return keel::format_arena(arena, "{:.4e}", v);
+        case 5:  return keel::format_arena(arena, "{:.5e}", v);
+        case 6:  return keel::format_arena(arena, "{:.6e}", v);
+        case 7:  return keel::format_arena(arena, "{:.7e}", v);
+        case 8:  return keel::format_arena(arena, "{:.8e}", v);
+        case 9:  return keel::format_arena(arena, "{:.9e}", v);
+        case 10: return keel::format_arena(arena, "{:.10e}", v);
+        case 11: return keel::format_arena(arena, "{:.11e}", v);
+        case 12: return keel::format_arena(arena, "{:.12e}", v);
+        case 13: return keel::format_arena(arena, "{:.13e}", v);
+        case 14: return keel::format_arena(arena, "{:.14e}", v);
+        default: return keel::format_arena(arena, "{:.15e}", v);
     }
 }
 
@@ -91,6 +105,15 @@ keel::StringRef notationModeLabel(NotationMode mode) noexcept {
         case NotationMode::Auto:  return "auto";
     }
     return "fixed";
+}
+
+keel::StringRef matrixCopyFormatLabel(MatrixCopyFormat fmt) noexcept {
+    switch (fmt) {
+        case MatrixCopyFormat::Csv:  return "CSV";
+        case MatrixCopyFormat::Tsv:  return "TSV";
+        case MatrixCopyFormat::Json: return "JSON";
+    }
+    return "CSV";
 }
 
 keel::StringRef formatDims(keel::ArrayRef<keel::u64> dims, keel::Arena& arena) {

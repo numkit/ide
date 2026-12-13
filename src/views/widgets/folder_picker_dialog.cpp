@@ -21,7 +21,7 @@ void FolderPickerDialog::open(keel::StringRef initial_dir) {
     m_error.clear();
     const keel::StringRef start_dir = initial_dir.empty() ? keel::StringRef("/") : initial_dir;
     if (!navigate(start_dir) && start_dir != "/") {
-        (void)navigate("/");
+        keel::discard(navigate("/"));
     }
 }
 
@@ -42,13 +42,13 @@ bool FolderPickerDialog::navigate(keel::StringRef dir_path) {
     m_error.clear();
     m_subdirs.clear();
 
-    (void)keel::fs_read_dir(m_dir.as_ref(), [&](const keel::DirEntry& ent) -> bool {
+    keel::discard(keel::fs_read_dir(m_dir.as_ref(), [&](const keel::DirEntry& ent) -> bool {
         if (!ent.is_dir || ent.name == "." || ent.name == "..") {
             return true;
         }
         m_subdirs.push_back(keel::String::from(ent.name));
         return true;
-    });
+    }));
     keel::sort(m_subdirs.begin(), m_subdirs.end(), [](const keel::String& a, const keel::String& b) {
         return a < b;
     });
@@ -223,7 +223,7 @@ void FolderPickerDialog::render(guikit::Context& ui, SelectCallback on_selected)
     }
 
     if (!pending_nav.empty()) {
-        (void)navigate(pending_nav.as_ref());
+        keel::discard(navigate(pending_nav.as_ref()));
     }
     if (!pending_select.empty()) {
         m_open = false;

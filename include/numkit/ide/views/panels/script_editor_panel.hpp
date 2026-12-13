@@ -122,9 +122,12 @@ public:
     [[nodiscard]] bool stopOnError() const noexcept { return m_stopOnError; }
     [[nodiscard]] bool& stopOnErrorRef() noexcept { return m_stopOnError; }
     void setStopOnError(bool enabled) noexcept { m_stopOnError = enabled; }
+    [[nodiscard]] keel::f32 editorZoom() const noexcept { return m_editorZoom; }
+    void setEditorZoom(keel::f32 zoom_factor) noexcept;
     [[nodiscard]] keel::StringRef lastError() const noexcept { return m_ioError.as_ref(); }
 
 private:
+    void syncEditorZoom(keel::f32 zoom_factor, const ScriptDocument* source_doc) noexcept;
     bool saveDocumentImpl(keel::usize idx, bool force_prompt, guikit::MainWindow* window, SavedCallback on_saved);
     void dispatchDebugActionForDoc(EngineSession& session, ScriptDocument& doc, WireDebugAction action);
     [[nodiscard]] keel::Array<keel::u16> collectU16Breakpoints(const ScriptDocument& doc) const;
@@ -136,6 +139,7 @@ private:
     bool m_activationPending = false;
 
     bool m_stopOnError = false;
+    keel::f32 m_editorZoom = 1.0f;
     keel::String m_ioError{};
 
     keel::Array<keel::String> m_diagCodeOwners{};

@@ -20,7 +20,7 @@ void CommandPanel::requestCompletion(EngineSession& session, keel::StringRef inp
 
     keel::Arc<bool> alive = m_alive;
     EngineSession* sess_ptr = &session;
-    (void)session.requestComplete(
+    keel::discard(session.requestComplete(
         prefix,
         [alive, sess_ptr, start, safe_cur, expected_input_rev](keel::u32, CompleteResponse cr) {
             if (!*alive) return;
@@ -30,7 +30,7 @@ void CommandPanel::requestCompletion(EngineSession& session, keel::StringRef inp
             }
             buf.SetCompletions(cr.matches.as_ref(), start, safe_cur);
         }
-    );
+    ));
 }
 
 void CommandPanel::render(
@@ -61,14 +61,14 @@ void CommandPanel::render(
     });
 
     if (m_lastResponse.submitted) {
-        (void)session.eval(m_lastResponse.submittedCommand, false, {}, {}, /*echo_command=*/false);
+        keel::discard(session.eval(m_lastResponse.submittedCommand, false, {}, {}, /*echo_command=*/false));
     }
     if (m_lastResponse.completionRequested) {
         requestCompletion(session, m_lastResponse.completionInput, m_lastResponse.completionCursor);
     }
     if (m_lastResponse.interruptRequested) {
         if (paused) {
-            (void)session.debugStep({.action = WireDebugAction::Stop});
+            keel::discard(session.debugStep({.action = WireDebugAction::Stop}));
         } else {
             session.cancelEval();
         }

@@ -652,14 +652,14 @@ void FigureView::exportToFile(
 
     keel::Arc<bool> alive = m_alive;
     FigureView* self = this;
-    (void)session.figureExport(req, [alive, self](keel::u32, FigureExportResponse er) {
+    keel::discard(session.figureExport(req, [alive, self](keel::u32, FigureExportResponse er) {
         if (!*alive) return;
         if (er.ok) {
             self->m_statusBanner = keel::format("Exported '{}' ({}x{})", er.file_path, er.width_px, er.height_px);
         } else {
             self->m_statusBanner = keel::format("Export failed: {}", er.error_msg);
         }
-    });
+    }));
 }
 
 void FigureView::triggerSaveExportDialog(
@@ -867,8 +867,8 @@ void FigureView::render(
             requestViewRefresh(session, false);
         };
         tcb.on_new_figure = [&session]() {
-            (void)session.eval("figure;", true);
-            (void)session.requestFigureList();
+            keel::discard(session.eval("figure;", true));
+            keel::discard(session.requestFigureList());
         };
         tcb.on_select_tool = [this](FigureTool t) {
             m_tool = t;
@@ -927,9 +927,9 @@ void FigureView::render(
             keel::Arc<bool> alive = m_alive;
             FigureView* self = this;
             EngineSession* sp = &session;
-            (void)session.figureInteract(ireq, [alive, self, sp](keel::u32, FigureInteractResponse) {
+            keel::discard(session.figureInteract(ireq, [alive, self, sp](keel::u32, FigureInteractResponse) {
                 if (*alive) self->requestViewRefresh(*sp, false);
-            });
+            }));
         };
         tcb.on_toggle_legend = [this, &session]() {
             if (m_activeAxesId < 0) return;
@@ -940,9 +940,9 @@ void FigureView::render(
             keel::Arc<bool> alive = m_alive;
             FigureView* self = this;
             EngineSession* sp = &session;
-            (void)session.figureInteract(ireq, [alive, self, sp](keel::u32, FigureInteractResponse) {
+            keel::discard(session.figureInteract(ireq, [alive, self, sp](keel::u32, FigureInteractResponse) {
                 if (*alive) self->requestViewRefresh(*sp, false);
-            });
+            }));
         };
         tcb.on_toggle_colorbar = [this, &session]() {
             if (m_activeAxesId < 0) return;
@@ -953,9 +953,9 @@ void FigureView::render(
             keel::Arc<bool> alive = m_alive;
             FigureView* self = this;
             EngineSession* sp = &session;
-            (void)session.figureInteract(ireq, [alive, self, sp](keel::u32, FigureInteractResponse) {
+            keel::discard(session.figureInteract(ireq, [alive, self, sp](keel::u32, FigureInteractResponse) {
                 if (*alive) self->requestViewRefresh(*sp, false);
-            });
+            }));
         };
         tcb.on_select_colormap = [this, &session](keel::StringRef cmap) {
             FigureInteractRequest ireq;
@@ -966,9 +966,9 @@ void FigureView::render(
             keel::Arc<bool> alive = m_alive;
             FigureView* self = this;
             EngineSession* sp = &session;
-            (void)session.figureInteract(ireq, [alive, self, sp](keel::u32, FigureInteractResponse) {
+            keel::discard(session.figureInteract(ireq, [alive, self, sp](keel::u32, FigureInteractResponse) {
                 if (*alive) self->requestViewRefresh(*sp, false);
-            });
+            }));
         };
         tcb.on_clear_figure = [this, &session]() {
             if (m_targetFigId < 0) return;
@@ -980,9 +980,9 @@ void FigureView::render(
             keel::Arc<bool> alive = m_alive;
             FigureView* self = this;
             EngineSession* sp = &session;
-            (void)session.figureInteract(ireq, [alive, self, sp](keel::u32, FigureInteractResponse) {
+            keel::discard(session.figureInteract(ireq, [alive, self, sp](keel::u32, FigureInteractResponse) {
                 if (*alive) self->requestViewRefresh(*sp, false);
-            });
+            }));
         };
         tcb.on_export = [this, &ui, &session](FigureExportFormat fmt) {
             triggerSaveExportDialog(ui, session, fmt);
@@ -1090,7 +1090,7 @@ void FigureView::render(
 
                 if (!restored) {
                     for (keel::usize i = 0u; i < self->m_figData.axes.size(); ++i) {
-                        (void)self->findOrCreateAxesState(self->m_figData.axes[i]);
+                        keel::discard(self->findOrCreateAxesState(self->m_figData.axes[i]));
                     }
                     drawBaseFigureScene(
                         canvas,
@@ -1331,9 +1331,9 @@ void FigureView::render(
                             keel::Arc<bool> alive = m_alive;
                             FigureView* self_ptr = this;
                             EngineSession* sp = &session;
-                            (void)session.figureInteract(ireq, [alive, self_ptr, sp](keel::u32, FigureInteractResponse) {
+                            keel::discard(session.figureInteract(ireq, [alive, self_ptr, sp](keel::u32, FigureInteractResponse) {
                                 if (*alive) self_ptr->requestViewRefresh(*sp, false);
-                            });
+                            }));
                         }
                     }
                 }
@@ -1362,7 +1362,7 @@ void FigureView::render(
                             keel::Arc<bool> alive = m_alive;
                             FigureView* self_ptr = this;
                             const keel::i32 target_ax_id = ax.node_id;
-                            (void)session.figureHitTest(
+                            keel::discard(session.figureHitTest(
                                 hreq,
                                 [alive, self_ptr, target_ax_id, shift](keel::u32, bool ok, FigureHitTestResponse hr, keel::StringRef) {
                                     if (!*alive || !ok || !hr.found) return;
@@ -1384,7 +1384,7 @@ void FigureView::render(
                                     tip.label = keel::move(hr.series_label);
                                     self_ptr->m_pinnedTips.push_back(keel::move(tip));
                                 }
-                            );
+                            ));
                         }
                     } else if (m_tool == FigureTool::ZoomIn || m_tool == FigureTool::ZoomOut) {
                         const keel::f64 factor = (m_tool == FigureTool::ZoomIn) ? 0.68 : (1.0 / 0.68);

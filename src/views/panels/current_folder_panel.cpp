@@ -234,7 +234,7 @@ void collectEntries(keel::StringRef dir_path, keel::Array<keel::Arc<CachedDirNod
         return;
     }
 
-    (void)keel::fs_read_dir(dir_path, [&](const keel::DirEntry& ent) -> bool {
+    keel::discard(keel::fs_read_dir(dir_path, [&](const keel::DirEntry& ent) -> bool {
         if (ent.name == "." || ent.name == "..") return true;
         auto node = keel::make_arc<CachedDirNode>();
         node->name = keel::String::from(ent.name);
@@ -248,7 +248,7 @@ void collectEntries(keel::StringRef dir_path, keel::Array<keel::Arc<CachedDirNod
         }
         out.push_back(keel::move(node));
         return true;
-    });
+    }));
 
     keel::sort(out.begin(), out.end(), [](const keel::Arc<CachedDirNode>& a, const keel::Arc<CachedDirNode>& b) {
         return compareNodes(*a, *b, FolderSortKey::Name, true);
@@ -366,28 +366,28 @@ void CurrentFolderPanel::render(
 
     auto emitViewSubmenus = [&](guikit::MenuScope& menu, keel::StringRef sort_label) {
         if (auto show_sub = menu.SubMenu("Show")) {
-            (void)show_sub.Checkbox("Date Modified", m_showDateModified, {.keepOpen = true});
-            (void)show_sub.Checkbox("Type", m_showType, {.keepOpen = true});
-            (void)show_sub.Checkbox("Size", m_showSize, {.keepOpen = true});
+            keel::discard(show_sub.Checkbox("Date Modified", m_showDateModified, {.keepOpen = true}));
+            keel::discard(show_sub.Checkbox("Type", m_showType, {.keepOpen = true}));
+            keel::discard(show_sub.Checkbox("Size", m_showSize, {.keepOpen = true}));
             show_sub.Separator();
-            (void)show_sub.Checkbox("Hidden Files", m_showHiddenFiles, {.keepOpen = true});
+            keel::discard(show_sub.Checkbox("Hidden Files", m_showHiddenFiles, {.keepOpen = true}));
         }
         if (auto sort_sub = menu.SubMenu(sort_label)) {
-            (void)sort_sub.Radio("Name", m_sortKey, FolderSortKey::Name);
-            (void)sort_sub.Radio("Date Modified", m_sortKey, FolderSortKey::DateModified);
-            (void)sort_sub.Radio("Type", m_sortKey, FolderSortKey::Type);
-            (void)sort_sub.Radio("Size", m_sortKey, FolderSortKey::Size);
+            keel::discard(sort_sub.Radio("Name", m_sortKey, FolderSortKey::Name));
+            keel::discard(sort_sub.Radio("Date Modified", m_sortKey, FolderSortKey::DateModified));
+            keel::discard(sort_sub.Radio("Type", m_sortKey, FolderSortKey::Type));
+            keel::discard(sort_sub.Radio("Size", m_sortKey, FolderSortKey::Size));
             sort_sub.Separator();
-            (void)sort_sub.Radio("Ascending", m_sortAsc, true);
-            (void)sort_sub.Radio("Descending", m_sortAsc, false);
+            keel::discard(sort_sub.Radio("Ascending", m_sortAsc, true));
+            keel::discard(sort_sub.Radio("Descending", m_sortAsc, false));
         }
         if (auto grp_sub = menu.SubMenu("Group By")) {
             if (grp_sub.Item("Stop Grouping", {.disabled = (m_groupMode == FolderGroupMode::None)})) {
                 m_groupMode = FolderGroupMode::None;
             }
             grp_sub.Separator();
-            (void)grp_sub.Radio("Type", m_groupMode, FolderGroupMode::Type);
-            (void)grp_sub.Radio("Size", m_groupMode, FolderGroupMode::Size);
+            keel::discard(grp_sub.Radio("Type", m_groupMode, FolderGroupMode::Type));
+            keel::discard(grp_sub.Radio("Size", m_groupMode, FolderGroupMode::Size));
         }
     };
 
@@ -409,7 +409,7 @@ void CurrentFolderPanel::render(
             filter_opts.clearable = true;
             filter_opts.size = guikit::UiSize::Sm;
             filter_opts.width = guikit::SizeMode::Stretch;
-            (void)guikit::InputField(ui, m_filter, filter_opts);
+            keel::discard(guikit::InputField(ui, m_filter, filter_opts));
 
             const guikit::Response nf_btn = guikit::Button(ui, {
                 .icon = guikit::Icon::Plus(),
@@ -546,19 +546,19 @@ void CurrentFolderPanel::render(
                 const keel::StringRef s = (node_ptr != nullptr)
                     ? formatMtimeUtc(node_ptr->mtime_ns, arena)
                     : keel::StringRef{};
-                (void)guikit::Text(ui, s, {.variant = guikit::UiVariant::Secondary});
+                keel::discard(guikit::Text(ui, s, {.variant = guikit::UiVariant::Secondary}));
             }
             if (m_showType) {
                 const keel::StringRef s = (node_ptr != nullptr)
                     ? formatFileType(node_ptr->name.as_ref(), node_ptr->is_dir, arena)
                     : keel::StringRef{};
-                (void)guikit::Text(ui, s, {.variant = guikit::UiVariant::Secondary});
+                keel::discard(guikit::Text(ui, s, {.variant = guikit::UiVariant::Secondary}));
             }
             if (m_showSize) {
                 const keel::StringRef s = (node_ptr != nullptr)
                     ? formatFileSize(node_ptr->size_bytes, node_ptr->is_dir, arena)
                     : keel::StringRef{};
-                (void)guikit::Text(ui, s, {.variant = guikit::UiVariant::Secondary});
+                keel::discard(guikit::Text(ui, s, {.variant = guikit::UiVariant::Secondary}));
             }
         };
 
@@ -1062,7 +1062,7 @@ void CurrentFolderPanel::render(
     // Apply deferred action safely outside tree iteration
     switch (action.kind) {
         case PendingAction::Kind::SetCwd:
-            (void)session.setCwd(action.path.as_ref());
+            keel::discard(session.setCwd(action.path.as_ref()));
             m_needsReload = true;
             break;
         case PendingAction::Kind::OpenFile:
@@ -1077,7 +1077,7 @@ void CurrentFolderPanel::render(
             break;
         case PendingAction::Kind::LoadMat: {
             const keel::String esc = escapeMatlabSingleQuotes(action.path.as_ref());
-            (void)session.eval(keel::format("load('{}');", esc).as_ref(), false);
+            keel::discard(session.eval(keel::format("load('{}');", esc).as_ref(), false));
             break;
         }
         case PendingAction::Kind::StartNewFile:
@@ -1115,10 +1115,10 @@ void CurrentFolderPanel::render(
             break;
         }
         case PendingAction::Kind::OpenExplorerDir:
-            (void)guikit::RevealInFileManager(ui, action.path.as_ref(), false);
+            keel::discard(guikit::RevealInFileManager(ui, action.path.as_ref(), false));
             break;
         case PendingAction::Kind::RevealExplorerItem:
-            (void)guikit::RevealInFileManager(ui, action.path.as_ref(), true);
+            keel::discard(guikit::RevealInFileManager(ui, action.path.as_ref(), true));
             break;
         case PendingAction::Kind::CopyPath:
             ui.SetClipboardText(action.path.as_ref());

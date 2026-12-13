@@ -36,7 +36,13 @@ public:
     [[nodiscard]] keel::f32 consoleScrollX() const noexcept { return m_lastResponse.scrollX; }
     [[nodiscard]] keel::f32 consoleScrollY() const noexcept { return m_lastResponse.scrollY; }
     [[nodiscard]] keel::f32 consoleZoom() const noexcept {
-        return (m_boundBuffer != nullptr) ? m_boundBuffer->Zoom() : m_lastResponse.zoom;
+        if (m_boundBuffer != nullptr) {
+            return m_boundBuffer->Zoom();
+        }
+        if (m_pendingZoom.has_value()) {
+            return *m_pendingZoom;
+        }
+        return (m_lastResponse.zoom > 0.0f) ? m_lastResponse.zoom : 1.0f;
     }
     [[nodiscard]] guikit::Rect zoomBadgeRect() const noexcept { return m_lastResponse.zoomBadgeRect; }
     void setConsoleZoom(keel::f32 zoom_factor) noexcept {

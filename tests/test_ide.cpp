@@ -4,6 +4,7 @@
 #include <keel/core.h>
 #include <keel/fs.h>
 #include <keel/io.h>
+#include <keel/json.h>
 #include <keel/process.h>
 #include <keel/time.h>
 #include <numkit/ide/ide_app.hpp>
@@ -87,14 +88,14 @@ int main() {
     }, 2u);
 
     // ── Test 1: Evaluate setup script & verify Workspace Table ──────────────
-    (void)app.session().eval(
+    keel::discard(app.session().eval(
         "M = reshape(1:5000, 100, 50);\n"
         "V3 = reshape(1:60, 4, 5, 3);\n"
         "s.meta = 'ok';\n"
         "s.arr(1).mat = reshape(1:64, 8, 8);\n"
         "s.arr(2).mat = reshape(101:164, 8, 8);\n"
         "c = {42, 'hello'; [1 2 3], true};\n"
-    );
+    ));
     CHECK(pumpUntil(drv, app, [&]() {
         return !app.session().isBusy() && app.session().workspaceGeneration() >= 2u;
     }));
@@ -335,7 +336,7 @@ int main() {
         CHECK(title_r.Bottom() < var_r.y);
         CHECK(keel::abs(var_r.Center().y - not_r.Center().y) < 8.0f);
         CHECK(keel::abs(not_r.Center().y - prec_r.Center().y) < 8.0f);
-        CHECK(not_r.x > var_r.Right());
+        CHECK(var_r.x > prec_r.Right());
         CHECK(prec_r.x > auto_r.Right());
         CHECK((auto_r.Right() - fix_r.x) < 220.0f);
 
@@ -436,6 +437,127 @@ int main() {
         return doc && !doc->matrix_view.isEditingCell() && drv.Exists("777.0000");
     }));
 
+    // ── Test 2b: Copy SplitButton (async IPC off-screen fetch, zero trailing commas, CSV/TSV/JSON & Precision) ─
+    {
+        drv.GetContext().SetClipboardText("");
+        CHECK(drv.Exists("CSV"));
+        const guikit::Rect csv_label_r = drv.GetBounds("CSV");
+        CHECK(csv_label_r.w > 1.0f);
+
+        // 1. Primary click copies entire 100x50 matrix `M` in Full lossless CSV via async IPC
+        //    (columns > ~16 and rows > ~32 are NOT in TileCache -> must fetch cleanly with ZERO `,,` tails!).
+        drv.Click(csv_label_r.Center());
+        CHECK(pumpUntil(drv, app, [&]() {
+            const keel::String clip = drv.GetContext().GetClipboardText();
+            return !clip.empty() && clip.as_ref().ends_with(",5000");
+        }));
+        {
+            const keel::String clip = drv.GetContext().GetClipboardText();
+            const keel::StringRef s = clip.as_ref();
+            CHECK(s.starts_with("777,101,201"));
+            CHECK(s.find(",,") == keel::StringRef::npos);
+            CHECK(s.ends_with(",4900,5000"));
+            keel::usize nl_count = 0u;
+            keel::usize first_line_commas = 0u;
+            bool in_first_line = true;
+            for (keel::usize i = 0u; i < s.size(); ++i) {
+                if (s[i] == '\n') {
+                    ++nl_count;
+                    in_first_line = false;
+                } else if (in_first_line && s[i] == ',') {
+                    ++first_line_commas;
+                }
+            }
+            CHECK(nl_count == 99u);
+            CHECK(first_line_commas == 49u);
+        }
+
+        // 2. Open SplitButton dropdown chevron -> pick JSON + Match Display + Copy Now (JSON)
+        //    (menu stays open on Format/Precision radio clicks via keepOpen, closes on Copy Now)
+        const guikit::Vec2 chevron_pt{csv_label_r.Right() + 16.0f, csv_label_r.Center().y};
+        drv.Click(chevron_pt);
+        drv.Settle(2u);
+        CHECK(drv.Exists("Full (Lossless)"));
+        CHECK(drv.Exists("Match Display"));
+        CHECK(drv.Exists("JSON"));
+
+        CHECK(drv.Click("JSON"));
+        drv.Settle(2u);
+        CHECK(drv.Exists("Match Display")); // keepOpen kept dropdown open
+        CHECK(drv.Click("Match Display"));
+        drv.Settle(2u);
+        CHECK(drv.Exists("Copy Now (JSON)"));
+
+        drv.GetContext().SetClipboardText("");
+        CHECK(drv.Click("Copy Now (JSON)"));
+        CHECK(pumpUntil(drv, app, [&]() {
+            const keel::String clip = drv.GetContext().GetClipboardText();
+            return !clip.empty() && clip.as_ref().starts_with("[");
+        }));
+        {
+            const keel::String clip = drv.GetContext().GetClipboardText();
+            CHECK(clip.as_ref().find("777.0000") != keel::StringRef::npos);
+            const auto parsed = keel::json::parse(clip.as_ref());
+            CHECK(parsed.is_ok());
+            if (parsed.is_ok()) {
+                const keel::json::ValueView arr = parsed.value().root();
+                CHECK(arr.is_array() && arr.size() == 100u);
+                if (arr.size() == 100u) {
+                    CHECK(arr[0u].is_array() && arr[0u].size() == 50u);
+                    CHECK(keel::abs(arr[0u][0u].f64_or(0.0) - 777.0) < 1e-6);
+                    CHECK(keel::abs(arr[0u][1u].f64_or(0.0) - 101.0) < 1e-6);
+                    CHECK(keel::abs(arr[99u][49u].f64_or(0.0) - 5000.0) < 1e-6);
+                }
+            }
+        }
+
+        // 3. Copy settings persist across variable switches (`M` -> `P_copy`) & Custom precision (2 digits) + Full TSV work
+        keel::discard(app.session().eval("P_copy = [pi, 1/3];"));
+        CHECK(pumpUntil(drv, app, [&]() {
+            if (app.session().isBusy()) return false;
+            const auto ws = app.session().workspace();
+            for (keel::usize i = 0u; i < ws.size(); ++i) {
+                if (ws[i].name == "P_copy") return true;
+            }
+            return false;
+        }));
+        app.inspectorPanel().openVariable("P_copy");
+        CHECK(pumpUntil(drv, app, [&]() {
+            const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            return doc && doc->root_name == "P_copy" && doc->has_data && drv.Exists("3.1416");
+        }));
+        CHECK(app.inspectorPanel().view().copySettings().format == MatrixCopyFormat::Json);
+        CHECK(app.inspectorPanel().view().copySettings().precision_mode == MatrixCopyPrecisionMode::Display);
+
+        // Custom 2-digit CSV on P_copy -> "3.14,0.33"
+        app.inspectorPanel().view().setCopySettings({MatrixCopyFormat::Csv, MatrixCopyPrecisionMode::Custom, 2});
+        drv.Settle(2u);
+        drv.GetContext().SetClipboardText("");
+        CHECK(drv.Click("CSV"));
+        CHECK(pumpUntil(drv, app, [&]() {
+            return !drv.GetContext().GetClipboardText().empty();
+        }));
+        CHECK(drv.GetContext().GetClipboardText() == "3.14,0.33");
+
+        // Full lossless TSV on P_copy -> "3.14159265358979\t0.333333333333333"
+        app.inspectorPanel().view().setCopySettings({MatrixCopyFormat::Tsv, MatrixCopyPrecisionMode::Full, 6});
+        drv.Settle(2u);
+        drv.GetContext().SetClipboardText("");
+        CHECK(drv.Click("TSV"));
+        CHECK(pumpUntil(drv, app, [&]() {
+            return !drv.GetContext().GetClipboardText().empty();
+        }));
+        CHECK(drv.GetContext().GetClipboardText().as_ref().starts_with("3.14159265358979\t0.333333333333333"));
+
+        // Restore default copy settings and reopen `M` for export test below
+        app.inspectorPanel().view().setCopySettings({MatrixCopyFormat::Csv, MatrixCopyPrecisionMode::Full, 6});
+        app.inspectorPanel().openVariable("M");
+        CHECK(pumpUntil(drv, app, [&]() {
+            const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            return doc && doc->root_name == "M" && doc->has_data && drv.Exists("777.0000");
+        }));
+    }
+
     // Export current slice to CSV and NumPy .npy files and verify contents
     {
         auto exp_dir_res = keel::fs_create_temp_dir("nk_exp_test_");
@@ -467,7 +589,7 @@ int main() {
                 CHECK(b.size() >= 10u + 5000u * 8u);
                 CHECK(b[0u] == 0x93u && b[1u] == 'N' && b[2u] == 'U' && b[3u] == 'M' && b[4u] == 'P' && b[5u] == 'Y');
             }
-            (void)keel::fs_remove_all(exp_dir.as_ref());
+            keel::discard(keel::fs_remove_all(exp_dir.as_ref()));
         }
     }
 
@@ -505,13 +627,13 @@ int main() {
         bool ep_done = false;
         bool ep_ok = false;
         keel::String client_ep;
-        (void)app.session().requestClientEndpoint(
+        keel::discard(app.session().requestClientEndpoint(
             [&](keel::u32, bool ok, keel::StringRef ep, keel::StringRef) {
                 ep_done = true;
                 ep_ok = ok;
                 client_ep = keel::String::from(ep);
             }
-        );
+        ));
         CHECK(pumpUntil(drv, app, [&]() { return ep_done; }));
         CHECK(ep_ok);
         CHECK(!client_ep.empty());
@@ -601,9 +723,9 @@ int main() {
             aux_mut.col = 0u;
             aux_mut.new_name = keel::String::from("888");
             bool aux_mut_done = false;
-            (void)aux_session.mutateVar(aux_mut, [&](keel::u32, MutateVarResponse mr) {
+            keel::discard(aux_session.mutateVar(aux_mut, [&](keel::u32, MutateVarResponse mr) {
                 aux_mut_done = mr.ok;
-            });
+            }));
             CHECK(pumpUntil(drv, app, [&]() {
                 aux_drv.StepFrame();
                 return aux_mut_done && app.session().workspaceGeneration() > ide_gen_before;
@@ -665,10 +787,10 @@ int main() {
     add_field.new_name = keel::String::from("extra");
     bool add_done = false;
     bool add_ok = false;
-    (void)app.session().mutateVar(add_field, [&](keel::u32, MutateVarResponse mr) {
+    keel::discard(app.session().mutateVar(add_field, [&](keel::u32, MutateVarResponse mr) {
         add_done = true;
         add_ok = mr.ok;
-    });
+    }));
     CHECK(pumpUntil(drv, app, [&]() {
         return add_done && drv.ContainsText("extra");
     }));
@@ -707,7 +829,7 @@ int main() {
     CHECK(!app.inspectorPanel().isOpen());
 
     // ── Test 5: Live Cancel of Infinite Loop & Clean Recovery ───────────────
-    (void)app.session().eval("while true; end");
+    keel::discard(app.session().eval("while true; end"));
     CHECK(app.session().isBusy());
     keel::sleep_ms(20ULL);
     app.session().cancelEval();
@@ -715,7 +837,7 @@ int main() {
         return !app.session().isBusy();
     }));
 
-    (void)app.session().eval("ok_after = 99;");
+    keel::discard(app.session().eval("ok_after = 99;"));
     CHECK(pumpUntil(drv, app, [&]() {
         return !app.session().isBusy() && drv.ContainsText("ok_after");
     }));
@@ -750,7 +872,7 @@ int main() {
                 escaped_dir.append(ch);
             }
         }
-        (void)app.session().eval(keel::format("cd('{}');", escaped_dir), true);
+        keel::discard(app.session().eval(keel::format("cd('{}');", escaped_dir), true));
         CHECK(pumpUntil(drv, app, [&]() {
             return keel::path_normalize(app.session().cwd()) == tmp_dir &&
                    drv.Exists("run_demo.m") && drv.Exists("helper_scale.m");
@@ -798,7 +920,7 @@ int main() {
         }));
 
         // Select caller frame (index 1) -> auto-focuses run_demo.m & sees A = 10
-        (void)app.session().debugSelectFrame(1u);
+        keel::discard(app.session().debugSelectFrame(1u));
         CHECK(pumpUntil(drv, app, [&]() {
             const ScriptDocument* active = app.editorPanel().activeDocument();
             return app.session().isDebugPaused() &&
@@ -849,7 +971,7 @@ int main() {
         CHECK(app.session().consoleBuffer().Input().empty());
 
         // Multi-line console output auto-scrolls unified console to the bottom
-        (void)app.session().eval("for k_scr = 1:40, disp(k_scr); end");
+        keel::discard(app.session().eval("for k_scr = 1:40, disp(k_scr); end"));
         CHECK(pumpUntil(drv, app, [&]() {
             return !app.session().isBusy() &&
                    app.commandPanel().consoleScrollY() > 0.0f;
@@ -910,7 +1032,7 @@ int main() {
         // Error output in Light themes (`Pulse Light`): `Error: ...` renders with high-contrast visible ink (>= 4.5:1)
         app.setThemePreset(guikit::ThemePreset::PulseLight);
         drv.Settle(2u);
-        (void)app.session().eval("notfunc_undefined_sym");
+        keel::discard(app.session().eval("notfunc_undefined_sym"));
         CHECK(pumpUntil(drv, app, [&]() {
             return !app.session().isBusy() && drv.ContainsText("Error:");
         }));
@@ -929,7 +1051,7 @@ int main() {
         drv.Settle(2u);
 
         app.session().stop();
-        (void)keel::fs_remove_all(tmp_dir.as_ref());
+        keel::discard(keel::fs_remove_all(tmp_dir.as_ref()));
     } else {
         app.session().stop();
     }
@@ -1312,7 +1434,7 @@ int main() {
         // single-clicking the preview card opens the interactive FigurePanel modal!
         CHECK(!app.autoOpenFigures());
         CHECK(app.figureMode() == IdeSurfaceMode::ModalDialog);
-        (void)app.session().eval(
+        keel::discard(app.session().eval(
             "close all;\n"
             "N_big = 1000000;\n"
             "x_big = linspace(0, 100, N_big);\n"
@@ -1321,7 +1443,7 @@ int main() {
             "figure('Name', 'Million Signal');\n"
             "plot(x_big, y_big, 'DisplayName', 'Carrier');\n"
             "grid on; title('Big Signal Title'); xlabel('Time (s)'); ylabel('Amp'); legend('show');\n"
-        );
+        ));
         CHECK(pumpUntil(drv, app, [&]() {
             if (app.session().isBusy() || app.session().figures().size() != 1u) {
                 return false;
@@ -1349,6 +1471,25 @@ int main() {
         CHECK(drv.ContainsText("Time (s)"));
         CHECK(drv.ContainsText("Carrier"));
         CHECK(drv.ContainsText("LOD"));
+
+        // Verify Figure Switcher combo sits flush right on the FigureToolbar row (to the right of Pan and Export)
+        {
+            const guikit::Rect pan_r = drv.GetBounds("Pan");
+            const guikit::Rect exp_r = drv.GetBounds("Export");
+            CHECK(pan_r.w > 1.0f && exp_r.w > 1.0f);
+            CHECK(keel::abs(pan_r.Center().y - exp_r.Center().y) < 8.0f);
+            CHECK(exp_r.x > pan_r.Right());
+            bool found_right_switcher = false;
+            for (const guikit::FoundText& ft : drv.RenderedTexts()) {
+                if (ft.Text().starts_with("Figure 1") &&
+                    keel::abs(ft.bounds.Center().y - pan_r.Center().y) < 10.0f &&
+                    ft.bounds.x > exp_r.Right()) {
+                    found_right_switcher = true;
+                    break;
+                }
+            }
+            CHECK(found_right_switcher);
+        }
 
         // Verify 1M points were decimated to compact M4 LOD while preserving the exact 42.5 needle spike!
         {
@@ -1443,12 +1584,12 @@ int main() {
                 }
                 const auto svg_txt = keel::fs_read_text(svg_path.as_ref());
                 CHECK(svg_txt.is_ok() && svg_txt.value().as_ref().contains("<svg"));
-                (void)keel::fs_remove_all(fig_dir.as_ref());
+                keel::discard(keel::fs_remove_all(fig_dir.as_ref()));
             }
         }
 
         // 9e. Multi-chart Subplot Showcase: Statistical (bar, histogram, boxchart), Matrix/Contour (imagesc, contourf, quiver)
-        (void)app.session().eval(
+        keel::discard(app.session().eval(
             "clf;\n"
             "subplot(2, 3, 1); bar([3 7 5; 2 6 4]); title('Grouped Bar');\n"
             "subplot(2, 3, 2); histogram(randn(500, 1), 15); title('Hist');\n"
@@ -1457,7 +1598,7 @@ int main() {
             "subplot(2, 3, 5); [XC, YC] = meshgrid(linspace(-2, 2, 25)); contourf(XC, YC, XC.*exp(-XC.^2 - YC.^2)); title('Contourf');\n"
             "subplot(2, 3, 6); [XQ, YQ] = meshgrid(-2:1:2); quiver(XQ, YQ, -YQ, XQ); title('Quiver');\n"
             "sgtitle('2D Chart Suite');\n"
-        );
+        ));
         CHECK(pumpUntil(drv, app, [&]() {
             return !app.session().isBusy() &&
                    fv.figureData().axes.size() == 6u &&
@@ -1470,9 +1611,9 @@ int main() {
         CHECK(drv.ContainsText("Quiver"));
 
         // 9f. Polar Chart (`polarplot`) & Heatmap (`heatmap`)
-        (void)app.session().eval(
+        keel::discard(app.session().eval(
             "clf; th = linspace(0, 2*pi, 200); polarplot(th, abs(sin(3*th))); title('Polar Rose');\n"
-        );
+        ));
         CHECK(pumpUntil(drv, app, [&]() {
             return !app.session().isBusy() &&
                    !fv.figureData().axes.empty() &&
@@ -1480,9 +1621,9 @@ int main() {
                    drv.ContainsText("Polar Rose");
         }));
 
-        (void)app.session().eval(
+        keel::discard(app.session().eval(
             "clf; heatmap(magic(4));\n"
-        );
+        ));
         CHECK(pumpUntil(drv, app, [&]() {
             return !app.session().isBusy() &&
                    !fv.figureData().axes.empty() &&
@@ -1491,13 +1632,13 @@ int main() {
         }));
 
         // 9g. 3D Surface (`surfc`) + Interactive 3D Camera Orbit Drag
-        (void)app.session().eval(
+        keel::discard(app.session().eval(
             "clf;\n"
             "[XS, YS] = meshgrid(linspace(-3, 3, 30));\n"
             "ZS = sin(XS) .* cos(YS);\n"
             "surfc(XS, YS, ZS);\n"
             "xlabel('X3'); ylabel('Y3'); zlabel('Z3'); title('3D Surface');\n"
-        );
+        ));
         CHECK(pumpUntil(drv, app, [&]() {
             return !app.session().isBusy() &&
                    !fv.figureData().axes.empty() &&
@@ -1533,7 +1674,7 @@ int main() {
 
         app.figuresPanel().setColumns(2u);
         app.figuresPanel().setAspectRatio(FigurePreviewAspect::Standard4x3);
-        (void)app.session().eval("figure('Name', 'Second Signal'); plot(1:20, (1:20).^2);\n");
+        keel::discard(app.session().eval("figure('Name', 'Second Signal'); plot(1:20, (1:20).^2);\n"));
         CHECK(pumpUntil(drv, app, [&]() {
             if (app.session().isBusy() || app.session().figures().size() != 2u) {
                 return false;
@@ -1562,7 +1703,7 @@ int main() {
 
         // Enabling "Open Window" auto-opens FigurePanel modal when a new figure is plotted
         app.setAutoOpenFigures(true);
-        (void)app.session().eval("figure('Name', 'Auto Modal'); plot(1:10);\n");
+        keel::discard(app.session().eval("figure('Name', 'Auto Modal'); plot(1:10);\n"));
         CHECK(pumpUntil(drv, app, [&]() {
             return !app.session().isBusy() &&
                    app.session().figures().size() == 3u &&
@@ -1571,8 +1712,8 @@ int main() {
         }));
 
         // Closing all figures closes FigurePanel modal and clears preview cache
-        (void)app.session().eval("close all;", true);
-        (void)app.session().requestFigureList();
+        keel::discard(app.session().eval("close all;", true));
+        keel::discard(app.session().requestFigureList());
         CHECK(pumpUntil(drv, app, [&]() {
             return app.session().figures().empty() &&
                    !app.figurePanel().isOpen() &&
@@ -1583,10 +1724,10 @@ int main() {
         if (auto tmp_res = keel::fs_create_temp_dir("nk_cf_"); tmp_res.is_ok()) {
             const keel::String orig_cwd = keel::String::from(app.session().cwd());
             const keel::String tmp_root = keel::path_normalize(tmp_res.value().as_ref());
-            (void)keel::fs_write_text(keel::path_join(tmp_root.as_ref(), "alpha.m").as_ref(), "x = 1;\n");
-            (void)keel::fs_write_text(keel::path_join(tmp_root.as_ref(), "notes.txt").as_ref(), "hello\n");
+            keel::discard(keel::fs_write_text(keel::path_join(tmp_root.as_ref(), "alpha.m").as_ref(), "x = 1;\n"));
+            keel::discard(keel::fs_write_text(keel::path_join(tmp_root.as_ref(), "notes.txt").as_ref(), "hello\n"));
 
-            (void)app.session().setCwd(tmp_root.as_ref());
+            keel::discard(app.session().setCwd(tmp_root.as_ref()));
             CHECK(pumpUntil(drv, app, [&]() {
                 return app.folderPanel().displayedPath() == tmp_root.as_ref() &&
                        drv.Exists("alpha.m") &&
@@ -1718,12 +1859,12 @@ int main() {
             app.folderPanel().setShowType(false);
             app.folderPanel().setShowSize(false);
             if (!orig_cwd.empty()) {
-                (void)app.session().setCwd(orig_cwd.as_ref());
-                (void)pumpUntil(drv, app, [&]() {
+                keel::discard(app.session().setCwd(orig_cwd.as_ref()));
+                keel::discard(pumpUntil(drv, app, [&]() {
                     return app.folderPanel().displayedPath() == orig_cwd.as_ref();
-                });
+                }));
             }
-            (void)keel::fs_remove_all(tmp_root.as_ref());
+            keel::discard(keel::fs_remove_all(tmp_root.as_ref()));
         }
 
         // Empty `Enter` in Command Window commits a new `>> ` line without busy IPC eval,
@@ -1823,7 +1964,7 @@ int main() {
 
                 // Evaluating a quick REPL inspection expression (`1 + 1`) succeeds (`lastEvalResponse().ok == true`)
                 // WITHOUT wiping `lastScriptErrorResponse()` so opening `e2e_callee_fn.m` still highlights the runtime error!
-                (void)app.session().eval("1 + 1");
+                keel::discard(app.session().eval("1 + 1"));
                 CHECK(pumpUntil(drv, app, [&]() {
                     return !app.session().isBusy() && app.session().lastEvalResponse().ok;
                 }));
@@ -1832,7 +1973,7 @@ int main() {
                 // Clicking the abbreviated header `Error: e2e_callee_fn.m (line 4, ...)` in Command Window
                 // un-expands a maximized Command Window, opens `e2e_callee_fn.m` in its own dedicated tab, and jumps to line 4!
                 const keel::usize docs_before_click = app.editorPanel().documentCount();
-                (void)app.dockLayout().ExpandPanel("command");
+                keel::discard(app.dockLayout().ExpandPanel("command"));
                 drv.Settle(2u);
                 CHECK(app.dockLayout().IsPanelExpanded("command"));
 
@@ -1965,7 +2106,7 @@ int main() {
                 }
                 guikit::ClearToasts(drv.GetContext());
 
-                (void)keel::fs_remove_all(err_dir.as_ref());
+                keel::discard(keel::fs_remove_all(err_dir.as_ref()));
             }
         }
 
@@ -2032,7 +2173,7 @@ int main() {
                     CHECK(!drv.Exists("Aa"));
                 }
 
-                (void)keel::fs_remove_all(sr_dir.as_ref());
+                keel::discard(keel::fs_remove_all(sr_dir.as_ref()));
             }
         }
 
@@ -2098,7 +2239,7 @@ int main() {
                 CHECK(app.openScriptLocation(alt_rel.as_ref(), 2u, 1u));
                 CHECK(app.editorPanel().documentCount() == count_after_open);
 
-                (void)keel::fs_remove_all(dedup_dir.as_ref());
+                keel::discard(keel::fs_remove_all(dedup_dir.as_ref()));
             }
         }
 
@@ -2132,7 +2273,7 @@ int main() {
                         return app1.session().isConnected() && app1.session().cwdRevision() >= 1u;
                     }));
 
-                    (void)app1.session().setCwd(sub_cwd.as_ref());
+                    keel::discard(app1.session().setCwd(sub_cwd.as_ref()));
                     CHECK(pumpUntil(drv1, app1, [&]() {
                         return keel::fs_same_file(app1.session().cwd(), sub_cwd.as_ref());
                     }));
@@ -2151,7 +2292,6 @@ int main() {
                     doc_b_id = docs1[1u]->dock_id.clone();
                     docs1[1u]->breakpoints.push_back(2u);
                     docs1[1u]->breakpoints.push_back(4u);
-                    docs1[1u]->controller.SetZoom(1.25f);
                     docs1[1u]->controller.NavigateTo(3u, 3u);
                     app1.editorPanel().setActiveIndex(1); // beta.m active
 
@@ -2161,10 +2301,29 @@ int main() {
                     CHECK(app1.dockLayout().SetSplitRatio(root_idx1, 0.31f));
                     CHECK(app1.dockLayout().ClosePanel("figures"));
 
+                    // Zooming one editor tab (beta.m) MUST synchronize across all open editor tabs (incl. split alpha.m),
+                    // while Command Window Console keeps its own independent zoom!
+                    docs1[1u]->controller.SetZoom(1.30f);
+                    drv1.Settle(3u);
+                    CHECK(keel::abs(app1.editorPanel().editorZoom() - 1.30f) < 0.01f);
+                    CHECK(keel::abs(docs1[0u]->controller.Zoom() - 1.30f) < 0.01f);
+                    CHECK(keel::abs(docs1[1u]->controller.Zoom() - 1.30f) < 0.01f);
+                    CHECK(keel::abs(app1.commandPanel().consoleZoom() - 1.00f) < 0.01f);
+
+                    app1.commandPanel().setConsoleZoom(1.45f);
+                    drv1.Settle(2u);
+                    CHECK(keel::abs(app1.commandPanel().consoleZoom() - 1.45f) < 0.01f);
+                    CHECK(keel::abs(app1.editorPanel().editorZoom() - 1.30f) < 0.01f);
+
                     app1.setThemePreset(guikit::ThemePreset::Nord);
                     app1.setSyntaxPreset(guikit::SyntaxPreset::MatlabClassic);
                     app1.setInspectMode(IdeSurfaceMode::SeparateWindow);
                     app1.editorPanel().setStopOnError(true);
+                    app1.inspectorPanel().view().setCopySettings({
+                        MatrixCopyFormat::Json,
+                        MatrixCopyPrecisionMode::Custom,
+                        3
+                    });
                     drv1.Settle(2u);
 
                     IdeSessionState snap = app1.captureSessionState(nullptr);
@@ -2178,7 +2337,7 @@ int main() {
                 }
 
                 // Delete `vanish.m` before restarting IDE to verify resilient pruning without breaking dock splits!
-                (void)keel::fs_remove(file_vanish.as_ref());
+                keel::discard(keel::fs_remove(file_vanish.as_ref()));
 
                 {
                     IdeSessionState disk_loaded{};
@@ -2191,8 +2350,13 @@ int main() {
                     CHECK(app2.enableSessionPersistence(session_json.as_ref()));
                     CHECK(app2.themePreset() == guikit::ThemePreset::Nord);
                     CHECK(app2.syntaxPreset() == guikit::SyntaxPreset::MatlabClassic);
+                    CHECK(keel::abs(app2.editorPanel().editorZoom() - 1.30f) < 0.01f);
+                    CHECK(keel::abs(app2.commandPanel().consoleZoom() - 1.45f) < 0.01f);
                     CHECK(app2.inspectMode() == IdeSurfaceMode::SeparateWindow);
                     CHECK(app2.editorPanel().stopOnError());
+                    CHECK(app2.inspectorPanel().view().copySettings().format == MatrixCopyFormat::Json);
+                    CHECK(app2.inspectorPanel().view().copySettings().precision_mode == MatrixCopyPrecisionMode::Custom);
+                    CHECK(app2.inspectorPanel().view().copySettings().custom_precision == 3);
                     CHECK(keel::fs_same_file(app2.session().cwd(), sub_cwd.as_ref()));
 
                     // Only alpha.m and beta.m exist -> restored without boilerplate Untitled1.m or deleted vanish.m!
@@ -2206,7 +2370,8 @@ int main() {
                         CHECK(docs2[1u]->breakpoints.size() == 2u &&
                               docs2[1u]->breakpoints[0u] == 2u &&
                               docs2[1u]->breakpoints[1u] == 4u);
-                        CHECK(keel::abs(docs2[1u]->controller.Zoom() - 1.25f) < 0.01f);
+                        CHECK(keel::abs(docs2[0u]->controller.Zoom() - 1.30f) < 0.01f);
+                        CHECK(keel::abs(docs2[1u]->controller.Zoom() - 1.30f) < 0.01f);
                         CHECK(docs2[1u]->cursor_line == 3u);
                     }
                     CHECK(app2.editorPanel().activeDocument() != nullptr &&
@@ -2245,7 +2410,7 @@ int main() {
                 CHECK(flushed_on_exit.syntax_preset == guikit::SyntaxPreset::MatlabClassic);
                 CHECK(flushed_on_exit.open_files.size() == 2u);
 
-                (void)keel::fs_remove_all(sess_root.as_ref());
+                keel::discard(keel::fs_remove_all(sess_root.as_ref()));
             }
         }
 

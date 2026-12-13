@@ -41,6 +41,7 @@ void VariableInspectorView::openVariable(keel::StringRef root_name, keel::ArrayR
     for (keel::usize s = 0u; s < path.size(); ++s) {
         doc->path.push_back(path[s].clone());
     }
+    doc->matrix_view.setCopySettings(m_copySettings);
     m_doc = keel::move(doc);
 }
 
@@ -135,7 +136,7 @@ void VariableInspectorView::render(
             !ui.WantsTextInput() &&
             !ui.GetOpenPopupId().IsValid() &&
             ui.ConsumeKey(guikit::Key::Escape)) {
-            (void)goBack(session);
+            keel::discard(goBack(session));
         }
 
         if (doc.has_data &&
@@ -250,7 +251,7 @@ void VariableInspectorView::render(
             }
         }
 
-        // ── 2. Unified Single-Row Toolbar (Variable Switcher | Notation | Precision | Tools) ─
+        // ── 2. Unified Single-Row Toolbar (Tools | Spacer | Variable Switcher flush right) ─
         const keel::f32 avail_w = opts.width.IsFixed() ? opts.width.Dp() : ui.GetLogicalViewport().x;
         const bool compact_labels = (avail_w < 860.0f);
         const guikit::Border tb_border = opts.show_title_bar
@@ -265,6 +266,42 @@ void VariableInspectorView::render(
             .border = tb_border,
             .size = guikit::UiSize::Sm
         })) {
+            if (is_matrix_doc && m_doc->matrix_view.hasToolbarControls(m_doc->inspect_data.self_meta)) {
+                m_doc->matrix_view.renderToolbarControls(
+                    ui,
+                    session,
+                    m_doc->root_name.as_ref(),
+                    m_doc->path.as_ref(),
+                    m_doc->inspect_data.self_meta,
+                    compact_labels
+                );
+                m_copySettings = m_doc->matrix_view.copySettings();
+            }
+
+            tb.Spacer();
+
+            if (!session.isConnected()) {
+                guikit::Tag(ui, "Engine disconnected", {
+                    .size = guikit::UiSize::Sm,
+                    .variant = guikit::UiVariant::Danger
+                });
+            }
+
+            if (!opts.show_title_bar && opts.show_popout_button && m_doc != nullptr) {
+                if (guikit::Button(ui, {
+                    .icon = guikit::Icon::ExternalLink(),
+                    .square = true,
+                    .tooltip = "Open in separate window",
+                    .disabled = !session.isConnected(),
+                    .size = guikit::UiSize::Sm,
+                    .style = guikit::ButtonStyle::Ghost
+                })) {
+                    if (opts.on_popout) {
+                        opts.on_popout();
+                    }
+                }
+            }
+
             guikit::Text(ui, "Variable:", {
                 .role = guikit::TextRole::LabelMedium,
                 .variant = guikit::UiVariant::Secondary
@@ -303,42 +340,6 @@ void VariableInspectorView::render(
                 guikit::Text(ui, m_doc->root_name.as_ref(), {
                     .role = guikit::TextRole::CodeMedium,
                     .variant = guikit::UiVariant::Default
-                });
-            }
-
-            if (is_matrix_doc && m_doc->matrix_view.hasToolbarControls(m_doc->inspect_data.self_meta)) {
-                tb.Separator();
-                m_doc->matrix_view.renderToolbarControls(
-                    ui,
-                    session,
-                    m_doc->root_name.as_ref(),
-                    m_doc->path.as_ref(),
-                    m_doc->inspect_data.self_meta,
-                    compact_labels
-                );
-            }
-
-            tb.Spacer();
-
-            if (!opts.show_title_bar && opts.show_popout_button && m_doc != nullptr) {
-                if (guikit::Button(ui, {
-                    .icon = guikit::Icon::ExternalLink(),
-                    .square = true,
-                    .tooltip = "Open in separate window",
-                    .disabled = !session.isConnected(),
-                    .size = guikit::UiSize::Sm,
-                    .style = guikit::ButtonStyle::Ghost
-                })) {
-                    if (opts.on_popout) {
-                        opts.on_popout();
-                    }
-                }
-            }
-
-            if (!session.isConnected()) {
-                guikit::Tag(ui, "Engine disconnected", {
-                    .size = guikit::UiSize::Sm,
-                    .variant = guikit::UiVariant::Danger
                 });
             }
         }
@@ -506,6 +507,9 @@ void VariableInspectorView::render(
         }
     }
 
+    if (m_doc != nullptr) {
+        m_copySettings = m_doc->matrix_view.copySettings();
+    }
     if (!pending_switch_var.empty()) {
         openVariable(pending_switch_var.as_ref());
     }

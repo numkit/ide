@@ -101,7 +101,7 @@ void WorkingDirBar::render(
     }
 
     if (!pending_cwd.empty()) {
-        (void)session.setCwd(pending_cwd.as_ref());
+        keel::discard(session.setCwd(pending_cwd.as_ref()));
         if (on_cwd_changed) {
             on_cwd_changed(pending_cwd.as_ref());
         }
