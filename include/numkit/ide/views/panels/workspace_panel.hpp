@@ -5,10 +5,11 @@
 #include <keel/array.h>
 #include <keel/core.h>
 #include <keel/function.h>
-#include <keel/static_array.h>
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
 #include <numkit/ide/ide_protocol.hpp>
+#include <numkit/ide/value_formatter.hpp>
+#include <numkit/ide/views/widgets/var_table_columns.hpp>
 
 namespace numkit::ide {
 
@@ -16,22 +17,7 @@ namespace numkit::ide {
 /// and right-click header/table context menus for columns & workspace actions.
 class WorkspacePanel {
 public:
-    enum class SortKey : keel::u8 {
-        Name = 0,
-        Value = 1,
-        Size = 2,
-        Bytes = 3,
-        Type = 4,
-        Min = 5,
-        Max = 6,
-        Range = 7,
-        Mean = 8,
-        Median = 9,
-        Mode = 10,
-        Var = 11,
-        Std = 12,
-        Count = 13
-    };
+    using SortKey = VarTableSortKey;
 
     using InspectCallback = keel::Function<void(keel::StringRef var_name)>;
     using DeleteNotifyCallback = keel::Function<void(keel::StringRef var_name)>;
@@ -52,6 +38,12 @@ public:
     [[nodiscard]] bool sortAscending() const noexcept { return m_sortAsc; }
     void setSortAscending(bool asc) noexcept { m_sortAsc = asc; }
 
+    [[nodiscard]] keel::u32 columnsMask() const noexcept { return m_colsMask; }
+    void setColumnsMask(keel::u32 mask) noexcept { m_colsMask = (mask & kAllVarTableColMask); }
+    [[nodiscard]] VarStatsScope requiredStatsScope() const noexcept {
+        return requiredVarTableStatsScope(m_colsMask, m_sortKey);
+    }
+
     void resetDefaultColumns() noexcept;
 
 private:
@@ -64,8 +56,8 @@ private:
     SortKey m_sortKey = SortKey::Name;
     bool m_sortAsc = true;
 
-    // Toggleable optional columns: Value, Size, Bytes, Class, Min, Max, Range, Mean, Median, Mode, Var, Std, N
-    keel::StaticArray<bool, 13> m_showCols{};
+    keel::u32 m_colsMask = kDefaultWorkspaceColMask;
+    keel::u64 m_tableResetRev = 0u;
     guikit::TableViewState m_tableState{};
 
     bool m_renameOpen = false;

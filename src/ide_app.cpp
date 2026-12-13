@@ -103,6 +103,11 @@ keel::u64 IdeApp::computeSessionDirtyHash() const noexcept {
         m_inspector.view().copySettings().custom_precision,
         m_inspector.view().statsSettings().visible,
         m_inspector.view().statsSettings().mask,
+        m_inspector.view().columnWidthSettings().numeric_chars,
+        m_inspector.view().columnWidthSettings().cell_chars,
+        keel::to_underlying(m_inspector.view().cellViewMode()),
+        m_workspace.columnsMask(),
+        m_inspector.view().listColumnsMask(),
         keel::to_underlying(m_inspectMode),
         keel::to_underlying(m_figureMode),
         m_autoOpenFigures,
@@ -159,6 +164,10 @@ IdeSessionState IdeApp::captureSessionState(const guikit::MainWindow* window) co
     st.console_zoom = m_command.consoleZoom();
     st.inspector_copy = m_inspector.view().copySettings();
     st.inspector_stats = m_inspector.view().statsSettings();
+    st.inspector_col_widths = m_inspector.view().columnWidthSettings();
+    st.inspector_cell_view_mode = m_inspector.view().cellViewMode();
+    st.workspace_columns_mask = m_workspace.columnsMask();
+    st.inspector_list_columns_mask = m_inspector.view().listColumnsMask();
     st.inspect_mode = m_inspectMode;
     st.figure_mode = m_figureMode;
     st.auto_open_figures = m_autoOpenFigures;
@@ -226,6 +235,10 @@ void IdeApp::applySessionState(const IdeSessionState& state) {
     m_command.setConsoleZoom(state.console_zoom);
     m_inspector.view().setCopySettings(state.inspector_copy);
     m_inspector.view().setStatsSettings(state.inspector_stats);
+    m_inspector.view().setColumnWidthSettings(state.inspector_col_widths);
+    m_inspector.view().setCellViewMode(state.inspector_cell_view_mode);
+    m_workspace.setColumnsMask(state.workspace_columns_mask);
+    m_inspector.view().setListColumnsMask(state.inspector_list_columns_mask);
 
     m_inspectMode = state.inspect_mode;
     m_figureMode = state.figure_mode;
@@ -329,6 +342,7 @@ void IdeApp::applySessionState(const IdeSessionState& state) {
     m_lastSavedSessionHash = computeSessionDirtyHash();
     m_hasSessionHashBaseline = true;
     m_sessionSavePending = false;
+    m_session.setWorkspaceStatsScope(m_showWorkspace ? m_workspace.requiredStatsScope() : VarStatsScope::None);
 }
 
 void IdeApp::setSessionFilePath(keel::StringRef file_path) {
@@ -336,6 +350,7 @@ void IdeApp::setSessionFilePath(keel::StringRef file_path) {
     m_lastSavedSessionHash = computeSessionDirtyHash();
     m_hasSessionHashBaseline = true;
     m_sessionSavePending = false;
+    m_session.setWorkspaceStatsScope(m_showWorkspace ? m_workspace.requiredStatsScope() : VarStatsScope::None);
 }
 
 bool IdeApp::enableSessionPersistence(keel::StringRef custom_path) {
@@ -744,6 +759,7 @@ void IdeApp::render(
         if (rh >= 240) m_lastWindowHeight = rh;
         m_lastWindowMaximized = window->IsMaximized();
     }
+    m_session.setWorkspaceStatsScope(m_showWorkspace ? m_workspace.requiredStatsScope() : VarStatsScope::None);
     m_session.poll();
     reapFinishedInspectors();
     autoOpenPausedDebugFile();

@@ -134,6 +134,42 @@ namespace {
     return 0u;
 }
 
+[[nodiscard]] keel::u32 parseVarTableColBit(keel::StringRef key) noexcept {
+    for (keel::usize i = 0u; i < kVarTableColCount; ++i) {
+        if (keel::ascii_equals_ignore_case(key, kVarTableCols[i].json_key)) {
+            return keel::to_underlying(kVarTableCols[i].flag);
+        }
+    }
+    if (keel::ascii_equals_ignore_case(key, "count")) {
+        return keel::to_underlying(VarTableColFlag::Count);
+    }
+    return 0u;
+}
+
+void writeVarTableColArray(keel::json::Writer& w, keel::StringRef field_name, keel::u32 mask) {
+    w.key(field_name);
+    w.begin_array();
+    for (keel::usize i = 0u; i < kVarTableColCount; ++i) {
+        if ((mask & keel::to_underlying(kVarTableCols[i].flag)) != 0u) {
+            w.value(kVarTableCols[i].json_key);
+        }
+    }
+    w.end_array();
+}
+
+void parseVarTableColArray(const keel::json::ValueView& arr, keel::u32& out_mask) noexcept {
+    if (!arr.is_array()) {
+        return;
+    }
+    keel::u32 mask = 0u;
+    for (keel::usize i = 0u; i < arr.size(); ++i) {
+        if (const auto k = arr[i].as_str(); k.has_value()) {
+            mask |= parseVarTableColBit(*k);
+        }
+    }
+    out_mask = mask;
+}
+
 } // namespace
 
 keel::String defaultIdeSessionFilePath() {
@@ -198,6 +234,20 @@ keel::String serializeIdeSessionJson(const IdeSessionState& state) {
     }
     w.end_array();
     w.end_object();
+
+    w.key("inspectorColumnWidths");
+    w.begin_object();
+    w.field("numericChars", keel::clamp(state.inspector_col_widths.numeric_chars, kMinInspectorColChars, kMaxInspectorColChars));
+    w.field("cellChars", keel::clamp(state.inspector_col_widths.cell_chars, kMinInspectorColChars, kMaxInspectorColChars));
+    w.end_object();
+
+    w.field(
+        "inspectorCellViewMode",
+        (state.inspector_cell_view_mode == InspectorCellViewMode::List) ? "List" : "Grid"
+    );
+
+    writeVarTableColArray(w, "workspaceColumns", state.workspace_columns_mask & kAllVarTableColMask);
+    writeVarTableColArray(w, "inspectorListColumns", state.inspector_list_columns_mask & kAllVarTableColMask);
 
     w.field("workingDirectory", state.working_directory.as_ref());
     if (!state.recent_working_dirs.empty()) {
@@ -330,6 +380,28 @@ bool parseIdeSessionJson(keel::StringRef json_text, IdeSessionState& out_state) 
             st.inspector_stats.mask = mask;
         }
     }
+
+    if (const keel::json::ValueView icw = root["inspectorColumnWidths"]; icw.is_object()) {
+        st.inspector_col_widths.numeric_chars = keel::clamp(
+            icw["numericChars"].i32_or(st.inspector_col_widths.numeric_chars),
+            kMinInspectorColChars,
+            kMaxInspectorColChars
+        );
+        st.inspector_col_widths.cell_chars = keel::clamp(
+            icw["cellChars"].i32_or(st.inspector_col_widths.cell_chars),
+            kMinInspectorColChars,
+            kMaxInspectorColChars
+        );
+    }
+    if (const auto cvm = root["inspectorCellViewMode"].as_str(); cvm.has_value()) {
+        if (keel::ascii_equals_ignore_case(*cvm, "List")) {
+            st.inspector_cell_view_mode = InspectorCellViewMode::List;
+        } else if (keel::ascii_equals_ignore_case(*cvm, "Grid")) {
+            st.inspector_cell_view_mode = InspectorCellViewMode::Grid;
+        }
+    }
+    parseVarTableColArray(root["workspaceColumns"], st.workspace_columns_mask);
+    parseVarTableColArray(root["inspectorListColumns"], st.inspector_list_columns_mask);
 
     if (const auto wd = root["workingDirectory"].as_str(); wd.has_value() && !wd->empty()) {
         st.working_directory = keel::path_normalize(*wd);

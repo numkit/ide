@@ -54,6 +54,7 @@ struct InspectorDocument {
     bool has_data = false;
     bool inspect_pending = false;
     keel::u64 synced_generation = 0u;
+    VarStatsScope synced_child_stats_scope = VarStatsScope::None;
     keel::String error_msg{};
 
     MatrixGridView matrix_view{};
@@ -67,6 +68,7 @@ struct InspectorDocument {
     void invalidateInspect() noexcept {
         inspect_pending = false;
         synced_generation = 0u;
+        synced_child_stats_scope = VarStatsScope::None;
     }
 };
 
@@ -153,6 +155,26 @@ public:
         }
     }
 
+    [[nodiscard]] const InspectorColumnWidthSettings& columnWidthSettings() const noexcept {
+        return m_colWidthSettings;
+    }
+    void setColumnWidthSettings(InspectorColumnWidthSettings settings) noexcept {
+        settings.numeric_chars = keel::clamp(settings.numeric_chars, kMinInspectorColChars, kMaxInspectorColChars);
+        settings.cell_chars = keel::clamp(settings.cell_chars, kMinInspectorColChars, kMaxInspectorColChars);
+        m_colWidthSettings = settings;
+        if (m_doc != nullptr) {
+            m_doc->matrix_view.setColumnWidthSettings(m_colWidthSettings);
+        }
+    }
+
+    [[nodiscard]] InspectorCellViewMode cellViewMode() const noexcept { return m_cellViewMode; }
+    void setCellViewMode(InspectorCellViewMode mode) noexcept { m_cellViewMode = mode; }
+
+    [[nodiscard]] keel::u32 listColumnsMask() const noexcept { return m_listColsMask; }
+    void setListColumnsMask(keel::u32 mask) noexcept {
+        m_listColsMask = (mask & kAllVarTableColMask);
+    }
+
     /// Builds window/header title such as `"Inspector V"` or `"Inspector s.arr(2).mat"`.
     [[nodiscard]] keel::String buildWindowTitle() const;
 
@@ -164,6 +186,11 @@ private:
         bool record_history
     );
     void requestDocumentInspect(EngineSession& session, InspectorDocument& doc);
+    void computeDesiredChildStats(
+        const InspectorDocument& doc,
+        InspectStatsTarget& out_target,
+        VarStatsScope& out_scope
+    ) const noexcept;
     void prefetchMissingAncestors(EngineSession& session, InspectorDocument& doc);
     void populatePathCompletions(
         EngineSession& session,
@@ -182,6 +209,10 @@ private:
     NavigationHistory m_navHistory{};
     MatrixCopySettings m_copySettings{};
     MatrixStatsSettings m_statsSettings{};
+    InspectorColumnWidthSettings m_colWidthSettings{};
+    InspectorCellViewMode m_cellViewMode = InspectorCellViewMode::Grid;
+    keel::u32 m_listColsMask = kDefaultInspectorListColMask;
+    keel::u32 m_savedListStatsMask = 0u;
 };
 
 } // namespace numkit::ide

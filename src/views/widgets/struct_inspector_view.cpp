@@ -1,10 +1,10 @@
 #include <numkit/ide/views/widgets/struct_inspector_view.hpp>
 
 #include <guikit/actions/button.hpp>
+#include <guikit/actions/menu_button.hpp>
 #include <guikit/actions/segmented.hpp>
 #include <guikit/display/heading.hpp>
 #include <guikit/display/tag.hpp>
-#include <guikit/display/text.hpp>
 #include <guikit/fields/input_field.hpp>
 #include <guikit/layout/column.hpp>
 #include <guikit/layout/row.hpp>
@@ -12,7 +12,9 @@
 #include <guikit/overlays/modal.hpp>
 #include <guikit/surfaces/card.hpp>
 #include <keel/format.h>
+#include <keel/math.h>
 #include <numkit/ide/value_formatter.hpp>
+#include <numkit/ide/views/widgets/matrix_grid_view.hpp>
 
 namespace numkit::ide {
 
@@ -23,8 +25,231 @@ StructInspectorView::~StructInspectorView() noexcept {
 }
 
 void StructInspectorView::resetForTarget() noexcept {
-    m_cellGridView.resetForTarget();
+    m_sortKey = VarTableSortKey::Name;
+    m_sortAsc = true;
     m_errorMsg.clear();
+    m_structArrayAutoWidths.clear();
+    m_structArrayHiddenFields.clear();
+    m_tableState.columnOrder.clear();
+    ++m_structArrayColRev;
+    ++m_tableResetRev;
+}
+
+bool StructInspectorView::isStructArrayFieldHidden(keel::StringRef field_name) const noexcept {
+    for (keel::usize i = 0u; i < m_structArrayHiddenFields.size(); ++i) {
+        if (m_structArrayHiddenFields[i].as_ref() == field_name) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void StructInspectorView::setStructArrayFieldHidden(keel::StringRef field_name, bool hidden) {
+    for (keel::usize i = 0u; i < m_structArrayHiddenFields.size(); ++i) {
+        if (m_structArrayHiddenFields[i].as_ref() == field_name) {
+            if (!hidden) {
+                m_structArrayHiddenFields.erase(i);
+            }
+            return;
+        }
+    }
+    if (hidden) {
+        m_structArrayHiddenFields.push_back(keel::String::from(field_name));
+    }
+}
+
+void StructInspectorView::autoFitStructArrayColumns(guikit::Context& ui, const InspectPathResponse& inspect) {
+    const keel::usize n_fields = inspect.fields.size();
+    const keel::usize n_elems = (n_fields > 0u) ? (inspect.children.size() / n_fields) : 0u;
+    const keel::usize total_cols = 1u + n_fields;
+
+    guikit::ICanvas* canvas = ui.GetCanvas();
+    m_monoCharPx = measureInspectorMonoCharPx(canvas, m_monoCharPx);
+    const keel::f32 min_fit_px = inspectorCharsToPx(kMinInspectorColChars, m_monoCharPx);
+    const guikit::UiTheme& theme = ui.GetTheme();
+    const keel::f32 hdr_fs = theme.ResolveFontSize(
+        guikit::UiText{}, guikit::TextRole::LabelMedium, guikit::UiSize::Sm
+    );
+    const keel::f32 body_fs = theme.ResolveFontSize(
+        guikit::UiText{}, guikit::TextRole::BodySmall, guikit::UiSize::Sm
+    );
+    auto measureTextWidth = [canvas](keel::StringRef text, keel::f32 font_size, guikit::FontStyle style) -> keel::f32 {
+        if (text.empty()) {
+            return 0.0f;
+        }
+        if (canvas != nullptr) {
+            return canvas->MeasureTextStyled(text, font_size, style).x;
+        }
+        return keel::as<keel::f32>(text.size()) * (font_size * 0.62f);
+    };
+
+    m_structArrayAutoWidths.clear();
+    m_structArrayAutoWidths.reserve(total_cols);
+
+    keel::Arena scratch(4096u);
+    const keel::usize scan_elems = keel::min<keel::usize>(n_elems, 256u);
+
+    // Column 0: Element index `(1)` .. `(N)`
+    keel::f32 elem_w = measureTextWidth("Element", hdr_fs, guikit::FontStyle::Bold) + 22.0f;
+    if (n_elems > 0u) {
+        scratch.reset();
+        const keel::StringRef last_idx = keel::format_arena(scratch, "({})", n_elems);
+        elem_w = keel::max(elem_w, measureTextWidth(last_idx, body_fs, guikit::FontStyle::Regular) + 20.0f);
+    }
+    m_structArrayAutoWidths.push_back(keel::clamp(keel::ceil(elem_w), 64.0f, 180.0f));
+
+    for (keel::usize f = 0u; f < n_fields; ++f) {
+        keel::f32 best_w = measureTextWidth(inspect.fields[f].as_ref(), hdr_fs, guikit::FontStyle::Bold) + 24.0f;
+        for (keel::usize e = 0u; e < scan_elems; ++e) {
+            const keel::usize ci = e * n_fields + f;
+            if (ci < inspect.children.size()) {
+                const keel::f32 cw = measureTextWidth(
+                    inspect.children[ci].preview.as_ref(), body_fs, guikit::FontStyle::Regular
+                ) + 20.0f;
+                best_w = keel::max(best_w, cw);
+            }
+        }
+        m_structArrayAutoWidths.push_back(keel::clamp(
+            keel::ceil(best_w),
+            min_fit_px,
+            480.0f
+        ));
+    }
+    ++m_structArrayColRev;
+    ui.RequestRepaint(2);
+}
+
+keel::f32 StructInspectorView::structArrayColumnWidthFor(
+    keel::usize col,
+    const InspectorColumnWidthSettings& col_widths
+) const noexcept {
+    if (col < m_structArrayAutoWidths.size()) {
+        return m_structArrayAutoWidths[col];
+    }
+    if (col == 0u) {
+        return 88.0f;
+    }
+    return inspectorCharsToPx(col_widths.cell_chars, m_monoCharPx);
+}
+
+void StructInspectorView::emitStructArrayColumnsMenuItems(
+    guikit::Context& ui,
+    guikit::MenuScope& menu,
+    const InspectPathResponse& inspect
+) {
+    const keel::usize n_fields = inspect.fields.size();
+    for (keel::usize f = 0u; f < n_fields; ++f) {
+        bool shown = !isStructArrayFieldHidden(inspect.fields[f].as_ref());
+        if (menu.Checkbox(inspect.fields[f].as_ref(), shown, {.keepOpen = true})) {
+            setStructArrayFieldHidden(inspect.fields[f].as_ref(), !shown);
+            ++m_structArrayColRev;
+        }
+    }
+    if (n_fields > 0u) {
+        menu.Separator();
+    }
+    if (menu.Item("Show All Fields", {.disabled = m_structArrayHiddenFields.empty()})) {
+        m_structArrayHiddenFields.clear();
+        ++m_structArrayColRev;
+    }
+    if (menu.Item("Auto-Fit Columns", {.disabled = (n_fields == 0u)})) {
+        autoFitStructArrayColumns(ui, inspect);
+    }
+    menu.Separator();
+    if (menu.Item("Reset Default Columns")) {
+        m_structArrayHiddenFields.clear();
+        m_structArrayAutoWidths.clear();
+        m_tableState.columnOrder.clear();
+        ++m_structArrayColRev;
+    }
+}
+
+void StructInspectorView::renderToolbarControls(
+    guikit::Context& ui,
+    const InspectPathResponse& inspect,
+    InspectorColumnWidthSettings& col_widths,
+    InspectorCellViewMode& cell_view_mode,
+    keel::u32& list_cols_mask,
+    keel::u32& saved_list_stats_mask,
+    bool compact_labels
+) {
+    switch (inspect.node_kind) {
+        case InspectNodeKind::StructScalar: {
+            if (renderVarTableToolbarControls(
+                ui, "Field", list_cols_mask, saved_list_stats_mask, m_sortKey, m_sortAsc, kDefaultInspectorListColMask
+            )) {
+                m_tableState.columnOrder.clear();
+                ++m_tableResetRev;
+            }
+            if (!m_errorMsg.empty()) {
+                guikit::Tag(ui, m_errorMsg.as_ref(), {
+                    .size = guikit::UiSize::Sm,
+                    .variant = guikit::UiVariant::Danger
+                });
+            }
+            break;
+        }
+        case InspectNodeKind::StructArray: {
+            const keel::usize n_fields = inspect.fields.size();
+            m_monoCharPx = measureInspectorMonoCharPx(ui.GetCanvas(), m_monoCharPx);
+            const InspectorColWidthToolbarResult cw_res = renderInspectorColWidthControls(
+                ui,
+                col_widths.cell_chars,
+                compact_labels,
+                (n_fields == 0u),
+                "Default field column width in characters (6..48)",
+                "Auto-fit field columns to content"
+            );
+            if (cw_res.width_changed) {
+                m_structArrayAutoWidths.clear();
+                ++m_structArrayColRev;
+                ui.RequestRepaint(2);
+            }
+            if (cw_res.fit_clicked) {
+                autoFitStructArrayColumns(ui, inspect);
+            }
+            if (auto cmenu = guikit::MenuButton(ui, {
+                .text = "Columns",
+                .trailingIcon = guikit::Icon::ChevronDown(),
+                .tooltip = "Show or hide struct fields",
+                .disabled = (n_fields == 0u),
+                .size = guikit::UiSize::Sm,
+                .style = guikit::ButtonStyle::Outline
+            })) {
+                emitStructArrayColumnsMenuItems(ui, cmenu, inspect);
+            }
+            if (inspect.truncated) {
+                guikit::Tag(ui, "Truncated", {
+                    .size = guikit::UiSize::Sm,
+                    .variant = guikit::UiVariant::Warning
+                });
+            }
+            break;
+        }
+        case InspectNodeKind::CellArray: {
+            const keel::StringRef modes[2] = {"Grid", "List"};
+            keel::i32 mode_idx = (cell_view_mode == InspectorCellViewMode::List) ? 1 : 0;
+            keel::discard(guikit::Segmented(
+                ui,
+                mode_idx,
+                keel::ArrayRef<keel::StringRef>(modes, 2u),
+                {.equalWidth = false, .size = guikit::UiSize::Sm, .width = guikit::SizeMode::Fit}
+            ));
+            cell_view_mode = (mode_idx == 1) ? InspectorCellViewMode::List : InspectorCellViewMode::Grid;
+            if (cell_view_mode == InspectorCellViewMode::List) {
+                if (renderVarTableToolbarControls(
+                    ui, "Index", list_cols_mask, saved_list_stats_mask, m_sortKey, m_sortAsc, kDefaultInspectorListColMask
+                )) {
+                    m_tableState.columnOrder.clear();
+                    ++m_tableResetRev;
+                }
+            }
+            break;
+        }
+        case InspectNodeKind::MatrixOrScalar:
+        default:
+            break;
+    }
 }
 
 void StructInspectorView::issueStructMutate(
@@ -63,106 +288,105 @@ void StructInspectorView::renderStructScalar(
     keel::StringRef root_name,
     keel::ArrayRef<InspectStep> path,
     const InspectPathResponse& inspect,
+    keel::u32& list_cols_mask,
     const DrillStepCallback& on_drill
 ) {
-    // ── Toolbar ─────────────────────────────────────────────────────────────
-    if (auto tb = guikit::Row(ui, {
-        .gap = 6.0f,
-        .padding = guikit::Padding::Symmetric(6.0f, 4.0f),
-        .align = guikit::Alignment::Center
-    })) {
-        guikit::Tag(ui, ui.Format("1x1 struct ({} fields)", inspect.children.size()), {
-            .size = guikit::UiSize::Sm,
-            .variant = guikit::UiVariant::Info
-        });
+    // ── Fields Table (shared Workspace-style columns, sorting, and header RMB menu) ─
+    VarTableBuiltColumns built{};
+    buildVarTableColumns(
+        {.title = "Field", .width = 160.0f, .minWidth = 80.0f, .sortable = true},
+        list_cols_mask,
+        true,
+        built
+    );
+    syncVarTableSortState(m_tableState, built.sort_keys.as_ref(), m_sortKey, m_sortAsc);
 
-        guikit::InputFieldOptions f_opts;
-        f_opts.placeholder = "New field name...";
-        f_opts.size = guikit::UiSize::Sm;
-        f_opts.width = 160.0f;
-        const guikit::Response nf_res = guikit::InputField(ui, m_addFieldName, f_opts);
-        const bool add_click = guikit::Button(ui, {
-            .text = "Add Field",
-            .icon = guikit::Icon::Plus(),
-            .disabled = m_addFieldName.empty(),
-            .size = guikit::UiSize::Sm,
-            .style = guikit::ButtonStyle::Soft,
-            .variant = guikit::UiVariant::Primary
-        });
-        if ((nf_res.submitted || add_click) && !m_addFieldName.empty()) {
-            issueStructMutate(session, MutateKind::StructAddField, root_name, path, {}, m_addFieldName.as_ref());
-            m_addFieldName.clear();
-        }
-
-        if (!m_errorMsg.empty()) {
-            guikit::Tag(ui, m_errorMsg.as_ref(), {.size = guikit::UiSize::Sm, .variant = guikit::UiVariant::Danger});
-        }
+    keel::Array<keel::usize> row_order;
+    row_order.reserve(inspect.children.size());
+    for (keel::usize i = 0u; i < inspect.children.size(); ++i) {
+        row_order.push_back(i);
     }
-
-    // ── Fields Table ────────────────────────────────────────────────────────
-    const guikit::TableColumn cols[] = {
-        {.title = "Field", .width = 160.0f, .minWidth = 80.0f},
-        {.title = "Value", .width = 0.0f, .flex = 1.6f, .minWidth = 100.0f},
-        {.title = "Size", .width = 92.0f, .minWidth = 64.0f},
-        {.title = "Bytes", .width = 82.0f, .minWidth = 56.0f, .align = guikit::Alignment::End},
-        {.title = "Class", .width = 96.0f, .minWidth = 64.0f},
-        {.title = "Min", .width = 84.0f, .minWidth = 56.0f, .align = guikit::Alignment::End},
-        {.title = "Max", .width = 84.0f, .minWidth = 56.0f, .align = guikit::Alignment::End},
-        {.title = "Mean", .width = 84.0f, .minWidth = 56.0f, .align = guikit::Alignment::End},
-    };
+    sortVarEntryIndices(inspect.children.as_ref(), row_order, m_sortKey, m_sortAsc, false);
 
     guikit::TableOptions topts;
-    topts.totalRows = inspect.children.size();
+    topts.totalRows = row_order.size();
+    topts.headerHeight = kVarTableHeaderHeight;
     topts.size = guikit::UiSize::Sm;
     topts.stickyHeader = true;
     topts.striped = true;
     topts.gridLines = true;
     topts.hoverableRows = true;
     topts.emptyText = "(struct with 0 fields)";
+    topts.border = {.width = 0.0f, .radius = 0.0f};
 
     keel::Arena& arena = ui.GetArena();
     keel::Optional<InspectStep> pending_drill;
     keel::Optional<MutateKind> pending_mut;
     keel::String pending_target;
 
-    if (auto tbl = guikit::Table(ui, m_tableState, cols, topts)) {
-        while (auto row = tbl.NextRow()) {
-            const keel::usize idx = row.RowIndex();
-            const WorkspaceVarEntry& entry = inspect.children[idx];
+    guikit::Rect tbl_rect{};
+    guikit::Id tbl_id{guikit::Id::Null()};
+    bool row_right_clicked = false;
 
-            tbl.TextCellAt(0u, entry.name.as_ref(), {});
-            tbl.TextCellAt(1u, entry.preview.as_ref(), {});
-            tbl.TextCellAt(2u, formatDims(entry.dims, arena), {});
-            tbl.TextCellAt(3u, formatBytes(entry.bytes, arena), {});
-            tbl.TextCellAt(4u, entry.class_name.as_ref(), {});
-            tbl.TextCellAt(5u, formatStat(entry.stats.min_val, entry.stats.has_basic, arena), {});
-            tbl.TextCellAt(6u, formatStat(entry.stats.max_val, entry.stats.has_basic, arena), {});
-            tbl.TextCellAt(7u, formatStat(entry.stats.mean_val, entry.stats.has_basic, arena), {});
+    {
+        auto rev_scope = ui.IdScope(m_tableResetRev);
+        if (auto tbl = guikit::Table(ui, m_tableState, built.columns.as_ref(), topts)) {
+            tbl_rect = tbl.GetResponse().rect;
+            tbl_id = tbl.GetResponse().id;
 
-            if (row.DoubleClicked() && entry.can_drill) {
-                pending_drill = InspectStep{StepKind::Field, 0u, entry.name.clone()};
+            if (tbl.SortChanged() &&
+                tbl.SortedColumn() >= 0 &&
+                keel::as<keel::usize>(tbl.SortedColumn()) < built.sort_keys.size()) {
+                m_sortKey = built.sort_keys[keel::as<keel::usize>(tbl.SortedColumn())];
+                m_sortAsc = (tbl.SortDirection() != guikit::TableSortDirection::Descending);
             }
 
-            if (auto menu = guikit::ContextMenuOnRightClick(ui, row.GetResponse(), {.size = guikit::UiSize::Sm})) {
-                if (entry.can_drill && menu.Item("Inspect Field", {.icon = guikit::Icon::ArrowRight()})) {
+            while (auto row = tbl.NextRow()) {
+                const keel::usize orig_idx = row_order[row.RowIndex()];
+                const WorkspaceVarEntry& entry = inspect.children[orig_idx];
+
+                tbl.TextCellAt(0u, entry.name.as_ref(), {});
+                for (keel::usize c = 0u; c < built.active_col_indices.size(); ++c) {
+                    tbl.TextCellAt(1u + c, formatVarTableCell(entry, built.active_col_indices[c], arena), {});
+                }
+
+                if (row.DoubleClicked() && entry.can_drill) {
                     pending_drill = InspectStep{StepKind::Field, 0u, entry.name.clone()};
                 }
-                if (menu.Item("Rename Field...", {.icon = guikit::Icon::Edit()})) {
-                    m_renameTargetField = entry.name.clone();
-                    m_renameNewField = entry.name.clone();
-                    m_renameFieldOpen = true;
+
+                const guikit::Response row_res = row.GetResponse();
+                if (row_res.rightClicked) {
+                    row_right_clicked = true;
                 }
-                if (menu.Item("Duplicate Field", {.icon = guikit::Icon::Copy()})) {
-                    pending_mut = MutateKind::StructDuplicateField;
-                    pending_target = entry.name.clone();
-                }
-                menu.Separator();
-                if (menu.Item("Delete Field", {.icon = guikit::Icon::Trash(), .variant = guikit::UiVariant::Danger})) {
-                    pending_mut = MutateKind::StructDeleteField;
-                    pending_target = entry.name.clone();
+                if (auto menu = guikit::ContextMenuOnRightClick(ui, row_res, {.size = guikit::UiSize::Sm})) {
+                    if (entry.can_drill && menu.Item("Inspect Field", {.icon = guikit::Icon::ArrowRight()})) {
+                        pending_drill = InspectStep{StepKind::Field, 0u, entry.name.clone()};
+                    }
+                    if (menu.Item("Rename Field...", {.icon = guikit::Icon::Edit()})) {
+                        m_renameTargetField = entry.name.clone();
+                        m_renameNewField = entry.name.clone();
+                        m_renameFieldOpen = true;
+                    }
+                    if (menu.Item("Duplicate Field", {.icon = guikit::Icon::Copy()})) {
+                        pending_mut = MutateKind::StructDuplicateField;
+                        pending_target = entry.name.clone();
+                    }
+                    menu.Separator();
+                    if (menu.Item("Delete Field", {.icon = guikit::Icon::Trash(), .variant = guikit::UiVariant::Danger})) {
+                        pending_mut = MutateKind::StructDeleteField;
+                        pending_target = entry.name.clone();
+                    }
                 }
             }
         }
+    }
+
+    if (renderVarTableHeaderContextMenu(
+        ui, tbl_id, tbl_rect, kVarTableHeaderHeight, row_right_clicked,
+        "Field", list_cols_mask, m_sortKey, m_sortAsc, kDefaultInspectorListColMask
+    )) {
+        m_tableState.columnOrder.clear();
+        ++m_tableResetRev;
     }
 
     if (pending_mut.has_value()) {
@@ -213,58 +437,80 @@ void StructInspectorView::renderStructScalar(
 void StructInspectorView::renderStructArray(
     guikit::Context& ui,
     const InspectPathResponse& inspect,
+    const InspectorColumnWidthSettings& col_widths,
     const DrillStepCallback& on_drill
 ) {
-    keel::Arena& arena = ui.GetArena();
     const keel::usize n_fields = inspect.fields.size();
     const keel::usize n_elems = (n_fields > 0u) ? (inspect.children.size() / n_fields) : 0u;
 
-    if (auto tb = guikit::Row(ui, {
-        .gap = 6.0f,
-        .padding = guikit::Padding::Symmetric(6.0f, 4.0f),
-        .align = guikit::Alignment::Center
-    })) {
-        guikit::Tag(ui, ui.Format("{} struct array ({} elems, {} fields)",
-                                  formatDims(inspect.self_meta.dims, arena), n_elems, n_fields), {
-            .size = guikit::UiSize::Sm,
-            .variant = guikit::UiVariant::Info
-        });
-        if (inspect.truncated) {
-            guikit::Tag(ui, "Truncated preview", {.size = guikit::UiSize::Sm, .variant = guikit::UiVariant::Warning});
-        }
-    }
-
     keel::Array<guikit::TableColumn> cols;
+    keel::Array<keel::usize> visible_field_indices;
     cols.reserve(1u + n_fields);
-    cols.push_back({.title = "Element", .width = 88.0f, .minWidth = 64.0f});
+    visible_field_indices.reserve(n_fields);
+    cols.push_back({
+        .title = "Element",
+        .width = structArrayColumnWidthFor(0u, col_widths),
+        .minWidth = 64.0f
+    });
     for (keel::usize f = 0u; f < n_fields; ++f) {
-        cols.push_back({.title = inspect.fields[f].as_ref(), .width = 130.0f, .minWidth = 72.0f});
+        if (isStructArrayFieldHidden(inspect.fields[f].as_ref())) {
+            continue;
+        }
+        visible_field_indices.push_back(f);
+        cols.push_back({
+            .title = inspect.fields[f].as_ref(),
+            .width = structArrayColumnWidthFor(1u + f, col_widths),
+            .minWidth = inspectorCharsToPx(kMinInspectorColChars, m_monoCharPx)
+        });
     }
 
     guikit::TableOptions topts;
     topts.totalRows = n_elems;
+    topts.headerHeight = kVarTableHeaderHeight;
     topts.size = guikit::UiSize::Sm;
     topts.stickyHeader = true;
     topts.striped = true;
     topts.gridLines = true;
     topts.hoverableRows = true;
     topts.emptyText = "(empty struct array)";
+    topts.border = {.width = 0.0f, .radius = 0.0f};
 
+    guikit::Rect tbl_rect{};
+    guikit::Id tbl_id{guikit::Id::Null()};
     keel::Optional<InspectStep> pending_drill;
-    if (auto tbl = guikit::Table(ui, m_tableState, cols.as_ref(), topts)) {
-        while (auto row = tbl.NextRow()) {
-            const keel::usize e = row.RowIndex();
-            tbl.TextCellAt(0u, ui.Format("({})", e + 1u), {});
-            for (keel::usize f = 0u; f < n_fields; ++f) {
-                const keel::usize ci = e * n_fields + f;
-                if (ci < inspect.children.size()) {
-                    tbl.TextCellAt(1u + f, inspect.children[ci].preview.as_ref(), {});
+    {
+        auto rev_scope = ui.IdScope(m_structArrayColRev);
+        if (auto tbl = guikit::Table(ui, m_tableState, cols.as_ref(), topts)) {
+            tbl_rect = tbl.GetResponse().rect;
+            tbl_id = tbl.GetResponse().id;
+            while (auto row = tbl.NextRow()) {
+                const keel::usize e = row.RowIndex();
+                tbl.TextCellAt(0u, ui.Format("({})", e + 1u), {});
+                for (keel::usize vc = 0u; vc < visible_field_indices.size(); ++vc) {
+                    const keel::usize f = visible_field_indices[vc];
+                    const keel::usize ci = e * n_fields + f;
+                    if (ci < inspect.children.size()) {
+                        tbl.TextCellAt(1u + vc, inspect.children[ci].preview.as_ref(), {});
+                    }
+                }
+                if (row.DoubleClicked()) {
+                    pending_drill = InspectStep{StepKind::StructElem, keel::as<keel::u64>(e), {}};
                 }
             }
-            if (row.DoubleClicked()) {
-                pending_drill = InspectStep{StepKind::StructElem, keel::as<keel::u64>(e), {}};
-            }
         }
+    }
+
+    // Header right-click context menu: toggle individual struct fields, Auto-Fit, or Reset Default Columns.
+    const keel::f32 hdr_h = keel::min(kVarTableHeaderHeight, tbl_rect.h);
+    const guikit::Rect hdr_rect{tbl_rect.x, tbl_rect.y, tbl_rect.w, hdr_h};
+    guikit::Response hdr_res{};
+    hdr_res.rect = hdr_rect;
+    hdr_res.rightClicked = hdr_rect.w > 1.0f &&
+                           hdr_rect.h > 1.0f &&
+                           ui.IsRectHovered(tbl_id, hdr_rect) &&
+                           ui.IsRightMouseClicked();
+    if (auto hdr_menu = guikit::ContextMenuOnRightClick(ui, hdr_res, {.size = guikit::UiSize::Sm})) {
+        emitStructArrayColumnsMenuItems(ui, hdr_menu, inspect);
     }
 
     if (pending_drill.has_value() && on_drill) {
@@ -272,82 +518,84 @@ void StructInspectorView::renderStructArray(
     }
 }
 
-void StructInspectorView::renderCellArray(
+void StructInspectorView::renderCellElementList(
     guikit::Context& ui,
-    EngineSession& session,
-    keel::StringRef root_name,
-    keel::ArrayRef<InspectStep> path,
     const InspectPathResponse& inspect,
+    keel::u32& list_cols_mask,
     const DrillStepCallback& on_drill
 ) {
     keel::Arena& arena = ui.GetArena();
-    if (auto hdr = guikit::Row(ui, {
-        .gap = 8.0f,
-        .padding = guikit::Padding::Symmetric(6.0f, 2.0f),
-        .align = guikit::Alignment::Center
-    })) {
-        const keel::StringRef modes[] = {"2D Grid", "Element List"};
-        guikit::Segmented(ui, m_cellViewMode, modes, {.size = guikit::UiSize::Sm});
-        guikit::Text(
-            ui,
-            ui.Format("Double-click any cell to drill in ({})", formatDims(inspect.self_meta.dims, arena)),
-            {.role = guikit::TextRole::BodySmall, .variant = guikit::UiVariant::Muted}
-        );
-    }
 
-    if (m_cellViewMode == 0) {
-        m_cellGridView.render(
-            ui,
-            session,
-            root_name,
-            path,
-            inspect.self_meta,
-            [on_drill_ref = &on_drill](keel::u64 lin) {
-                if (*on_drill_ref) {
-                    (*on_drill_ref)(InspectStep{StepKind::CellElem, lin, {}});
-                }
-            }
-        );
-        return;
-    }
+    VarTableBuiltColumns built{};
+    buildVarTableColumns(
+        {.title = "Index", .width = 88.0f, .minWidth = 60.0f, .sortable = true},
+        list_cols_mask,
+        true,
+        built
+    );
+    syncVarTableSortState(m_tableState, built.sort_keys.as_ref(), m_sortKey, m_sortAsc);
 
-    const guikit::TableColumn cols[] = {
-        {.title = "Index", .width = 88.0f, .minWidth = 60.0f},
-        {.title = "Value", .width = 0.0f, .flex = 1.6f, .minWidth = 100.0f},
-        {.title = "Size", .width = 92.0f, .minWidth = 64.0f},
-        {.title = "Bytes", .width = 82.0f, .minWidth = 56.0f, .align = guikit::Alignment::End},
-        {.title = "Class", .width = 96.0f, .minWidth = 64.0f},
-    };
+    keel::Array<keel::usize> row_order;
+    row_order.reserve(inspect.children.size());
+    for (keel::usize i = 0u; i < inspect.children.size(); ++i) {
+        row_order.push_back(i);
+    }
+    sortVarEntryIndices(inspect.children.as_ref(), row_order, m_sortKey, m_sortAsc, true);
+
     guikit::TableOptions topts;
-    topts.totalRows = inspect.children.size();
+    topts.totalRows = row_order.size();
+    topts.headerHeight = kVarTableHeaderHeight;
     topts.size = guikit::UiSize::Sm;
     topts.stickyHeader = true;
     topts.striped = true;
     topts.gridLines = true;
     topts.hoverableRows = true;
+    topts.border = {.width = 0.0f, .radius = 0.0f};
 
     const keel::u64 rows_dim = (!inspect.self_meta.dims.empty() && inspect.self_meta.dims[0u] > 0u)
         ? inspect.self_meta.dims[0u]
         : 1u;
 
+    guikit::Rect tbl_rect{};
+    guikit::Id tbl_id{guikit::Id::Null()};
     keel::Optional<InspectStep> pending_drill;
-    if (auto tbl = guikit::Table(ui, m_tableState, cols, topts)) {
-        while (auto row = tbl.NextRow()) {
-            const keel::usize idx = row.RowIndex();
-            const WorkspaceVarEntry& entry = inspect.children[idx];
-            const keel::u64 r = (keel::as<keel::u64>(idx) % rows_dim) + 1u;
-            const keel::u64 c = (keel::as<keel::u64>(idx) / rows_dim) + 1u;
+    {
+        auto rev_scope = ui.IdScope(m_tableResetRev);
+        if (auto tbl = guikit::Table(ui, m_tableState, built.columns.as_ref(), topts)) {
+            tbl_rect = tbl.GetResponse().rect;
+            tbl_id = tbl.GetResponse().id;
 
-            tbl.TextCellAt(0u, ui.Format("{{{},{}}}", r, c), {});
-            tbl.TextCellAt(1u, entry.preview.as_ref(), {});
-            tbl.TextCellAt(2u, formatDims(entry.dims, arena), {});
-            tbl.TextCellAt(3u, formatBytes(entry.bytes, arena), {});
-            tbl.TextCellAt(4u, entry.class_name.as_ref(), {});
+            if (tbl.SortChanged() &&
+                tbl.SortedColumn() >= 0 &&
+                keel::as<keel::usize>(tbl.SortedColumn()) < built.sort_keys.size()) {
+                m_sortKey = built.sort_keys[keel::as<keel::usize>(tbl.SortedColumn())];
+                m_sortAsc = (tbl.SortDirection() != guikit::TableSortDirection::Descending);
+            }
 
-            if (row.DoubleClicked() && entry.can_drill) {
-                pending_drill = InspectStep{StepKind::CellElem, keel::as<keel::u64>(idx), {}};
+            while (auto row = tbl.NextRow()) {
+                const keel::usize orig_idx = row_order[row.RowIndex()];
+                const WorkspaceVarEntry& entry = inspect.children[orig_idx];
+                const keel::u64 r = (keel::as<keel::u64>(orig_idx) % rows_dim) + 1u;
+                const keel::u64 c = (keel::as<keel::u64>(orig_idx) / rows_dim) + 1u;
+
+                tbl.TextCellAt(0u, ui.Format("{{{},{}}}", r, c), {});
+                for (keel::usize col = 0u; col < built.active_col_indices.size(); ++col) {
+                    tbl.TextCellAt(1u + col, formatVarTableCell(entry, built.active_col_indices[col], arena), {});
+                }
+
+                if (row.DoubleClicked() && entry.can_drill) {
+                    pending_drill = InspectStep{StepKind::CellElem, keel::as<keel::u64>(orig_idx), {}};
+                }
             }
         }
+    }
+
+    if (renderVarTableHeaderContextMenu(
+        ui, tbl_id, tbl_rect, kVarTableHeaderHeight, false,
+        "Index", list_cols_mask, m_sortKey, m_sortAsc, kDefaultInspectorListColMask
+    )) {
+        m_tableState.columnOrder.clear();
+        ++m_tableResetRev;
     }
 
     if (pending_drill.has_value() && on_drill) {
@@ -361,23 +609,25 @@ void StructInspectorView::render(
     keel::StringRef root_name,
     keel::ArrayRef<InspectStep> path,
     const InspectPathResponse& inspect,
+    const InspectorColumnWidthSettings& col_widths,
+    keel::u32& list_cols_mask,
     DrillStepCallback on_drill
 ) {
     if (auto root = guikit::Column(ui, {
-        .gap = 4.0f,
+        .gap = 0.0f,
         .padding = guikit::Padding::All(0.0f),
         .width = guikit::SizeMode::Stretch,
         .height = guikit::SizeMode::Stretch
     })) {
         switch (inspect.node_kind) {
             case InspectNodeKind::StructScalar:
-                renderStructScalar(ui, session, root_name, path, inspect, on_drill);
+                renderStructScalar(ui, session, root_name, path, inspect, list_cols_mask, on_drill);
                 break;
             case InspectNodeKind::StructArray:
-                renderStructArray(ui, inspect, on_drill);
+                renderStructArray(ui, inspect, col_widths, on_drill);
                 break;
             case InspectNodeKind::CellArray:
-                renderCellArray(ui, session, root_name, path, inspect, on_drill);
+                renderCellElementList(ui, inspect, list_cols_mask, on_drill);
                 break;
             case InspectNodeKind::MatrixOrScalar:
             default:

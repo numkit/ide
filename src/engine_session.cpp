@@ -367,10 +367,22 @@ void EngineSession::cancelEval() {
 keel::u32 EngineSession::refreshWorkspace() {
     if (!m_connected) return 0u;
     const keel::u32 id = nextReqId();
-    if (!m_channel.send(keel::to_underlying(IdeMsgType::GetWorkspaceReq), id).is_ok()) {
+    auto frame = encode_get_workspace_req(id, m_workspaceStatsScope);
+    if (!frame.is_ok()) return 0u;
+    if (!m_channel.send(frame.value()).is_ok()) {
         m_connected = false;
     }
     return id;
+}
+
+void EngineSession::setWorkspaceStatsScope(VarStatsScope scope) {
+    if (m_workspaceStatsScope == scope) {
+        return;
+    }
+    m_workspaceStatsScope = scope;
+    if (m_connected) {
+        keel::discard(refreshWorkspace());
+    }
 }
 
 keel::u32 EngineSession::resetWorkspace() {

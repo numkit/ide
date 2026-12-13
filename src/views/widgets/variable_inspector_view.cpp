@@ -266,6 +266,7 @@ void VariableInspectorView::navigateToTarget(
         }
         doc->matrix_view.setCopySettings(m_copySettings);
         doc->matrix_view.setStatsSettings(m_statsSettings);
+        doc->matrix_view.setColumnWidthSettings(m_colWidthSettings);
         m_doc = keel::move(doc);
     }
 
@@ -282,7 +283,7 @@ void VariableInspectorView::openVariable(keel::StringRef root_name, keel::ArrayR
     if (root_name.empty()) {
         return;
     }
-    if (m_doc != nullptr && m_doc->root_name == root_name && path.empty()) {
+    if (m_doc != nullptr && m_doc->root_name == root_name && m_doc->path.empty() && path.empty()) {
         return;
     }
     navigateToTarget(nullptr, root_name, path, /*record_history=*/true);
@@ -323,6 +324,41 @@ keel::String VariableInspectorView::buildWindowTitle() const {
     return keel::format("Inspector {}", target);
 }
 
+void VariableInspectorView::computeDesiredChildStats(
+    const InspectorDocument& doc,
+    InspectStatsTarget& out_target,
+    VarStatsScope& out_scope
+) const noexcept {
+    const VarStatsScope list_scope = requiredVarTableStatsScope(m_listColsMask, doc.struct_view.sortKey());
+    if (list_scope == VarStatsScope::None) {
+        out_target = InspectStatsTarget::None;
+        out_scope = VarStatsScope::None;
+        return;
+    }
+    if (!doc.has_data) {
+        // Initial open before node kind is known: request cell stats too only if user is in List mode,
+        // so opening a CellArray in Grid mode never computes unused child statistics.
+        out_target = (m_cellViewMode == InspectorCellViewMode::List)
+            ? InspectStatsTarget::StructAndCell
+            : InspectStatsTarget::StructOnly;
+        out_scope = list_scope;
+        return;
+    }
+    if (doc.inspect_data.node_kind == InspectNodeKind::StructScalar) {
+        out_target = InspectStatsTarget::StructOnly;
+        out_scope = list_scope;
+        return;
+    }
+    if (doc.inspect_data.node_kind == InspectNodeKind::CellArray &&
+        m_cellViewMode == InspectorCellViewMode::List) {
+        out_target = InspectStatsTarget::StructAndCell;
+        out_scope = list_scope;
+        return;
+    }
+    out_target = InspectStatsTarget::None;
+    out_scope = VarStatsScope::None;
+}
+
 void VariableInspectorView::requestDocumentInspect(EngineSession& session, InspectorDocument& doc) {
     if (!session.isConnected() || doc.inspect_pending) {
         return;
@@ -333,6 +369,10 @@ void VariableInspectorView::requestDocumentInspect(EngineSession& session, Inspe
     const keel::usize req_depth = doc.path.size();
     keel::String req_key = formatInspectTargetTitle(doc.root_name.as_ref(), doc.path.as_ref());
 
+    InspectStatsTarget req_stats_target = InspectStatsTarget::None;
+    VarStatsScope req_stats_scope = VarStatsScope::None;
+    computeDesiredChildStats(doc, req_stats_target, req_stats_scope);
+
     InspectPathRequest req;
     req.root_name = doc.root_name.clone();
     req.path.reserve(doc.path.size());
@@ -340,12 +380,14 @@ void VariableInspectorView::requestDocumentInspect(EngineSession& session, Inspe
         req.path.push_back(doc.path[i].clone());
     }
     req.page = 0u;
+    req.stats_target = req_stats_target;
+    req.stats_scope = req_stats_scope;
 
     keel::Arc<bool> alive = doc.alive;
     InspectorDocument* doc_ptr = &doc;
     const keel::u32 req_id = session.requestInspect(
         req,
-        [alive, doc_ptr, req_gen, req_depth, req_key = keel::move(req_key)](
+        [alive, doc_ptr, req_gen, req_depth, req_stats_target, req_stats_scope, req_key = keel::move(req_key)](
             keel::u32,
             bool ok,
             InspectPathResponse ir,
@@ -363,6 +405,13 @@ void VariableInspectorView::requestDocumentInspect(EngineSession& session, Inspe
             doc_ptr->synced_generation = req_gen;
             if (ok) {
                 updateDepthCacheFromResponse(*doc_ptr, req_depth, req_key.as_ref(), req_gen, ir);
+                const bool computed_for_kind =
+                    (req_stats_scope != VarStatsScope::None) &&
+                    ((ir.node_kind == InspectNodeKind::StructScalar &&
+                      req_stats_target != InspectStatsTarget::None) ||
+                     (ir.node_kind == InspectNodeKind::CellArray &&
+                      req_stats_target == InspectStatsTarget::StructAndCell));
+                doc_ptr->synced_child_stats_scope = computed_for_kind ? req_stats_scope : VarStatsScope::None;
                 doc_ptr->inspect_data = keel::move(ir);
                 doc_ptr->has_data = true;
                 doc_ptr->error_msg.clear();
@@ -691,9 +740,12 @@ void VariableInspectorView::render(
             keel::discard(goBack(session));
         }
 
-        if (doc.has_data &&
+        const bool uses_matrix_view_pre = doc.has_data &&
             doc.error_msg.empty() &&
-            doc.inspect_data.node_kind == InspectNodeKind::MatrixOrScalar) {
+            (doc.inspect_data.node_kind == InspectNodeKind::MatrixOrScalar ||
+             (doc.inspect_data.node_kind == InspectNodeKind::CellArray &&
+              m_cellViewMode == InspectorCellViewMode::Grid));
+        if (uses_matrix_view_pre) {
             doc.matrix_view.prepareFrame(
                 session,
                 doc.root_name.as_ref(),
@@ -1109,17 +1161,15 @@ void VariableInspectorView::render(
 
         guikit::Separator(ui);
 
-        // ── 2b. Matrix Formatting & Actions Toolbar (shown only when current node has tools) ─
-        const bool has_matrix_tools = is_matrix_doc &&
-            doc.matrix_view.hasToolbarControls(doc.inspect_data.self_meta);
-        const bool has_slice = is_matrix_doc &&
-            doc.matrix_view.hasSliceControls(doc.inspect_data.self_meta);
-        const bool has_stats = is_matrix_doc &&
-            doc.matrix_view.hasVisibleStats(doc.inspect_data.self_meta);
+        // ── 2b. Unified Inspector Toolbar (always shown for every loaded variable type) ─
+        const bool has_toolbar = doc.has_data && doc.error_msg.empty();
+        const bool was_cell_grid = has_toolbar &&
+            doc.inspect_data.node_kind == InspectNodeKind::CellArray &&
+            m_cellViewMode == InspectorCellViewMode::Grid;
 
-        if (has_matrix_tools) {
+        if (has_toolbar) {
             const keel::f32 avail_w = opts.width.IsFixed() ? opts.width.Dp() : ui.GetLogicalViewport().x;
-            const bool compact_labels = (avail_w < 680.0f);
+            const bool compact_labels = is_matrix_doc ? (avail_w < 840.0f) : (avail_w < 580.0f);
             const guikit::Border tb_border = guikit::Border{.width = 1.0f, .radius = 0.0f};
 
             if (auto tb = guikit::Toolbar(ui, {
@@ -1130,19 +1180,72 @@ void VariableInspectorView::render(
                 .border = tb_border,
                 .size = guikit::UiSize::Sm
             })) {
-                doc.matrix_view.renderToolbarControls(
-                    ui,
-                    session,
-                    doc.root_name.as_ref(),
-                    doc.path.as_ref(),
-                    doc.inspect_data.self_meta,
-                    compact_labels
-                );
-                m_copySettings = doc.matrix_view.copySettings();
-                m_statsSettings = doc.matrix_view.statsSettings();
+                if (doc.inspect_data.node_kind == InspectNodeKind::MatrixOrScalar) {
+                    doc.matrix_view.renderToolbarControls(
+                        ui,
+                        session,
+                        doc.root_name.as_ref(),
+                        doc.path.as_ref(),
+                        doc.inspect_data.self_meta,
+                        compact_labels
+                    );
+                    m_copySettings = doc.matrix_view.copySettings();
+                    m_statsSettings = doc.matrix_view.statsSettings();
+                    m_colWidthSettings = doc.matrix_view.columnWidthSettings();
+                } else if (doc.inspect_data.node_kind == InspectNodeKind::CellArray) {
+                    doc.struct_view.renderToolbarControls(
+                        ui,
+                        doc.inspect_data,
+                        m_colWidthSettings,
+                        m_cellViewMode,
+                        m_listColsMask,
+                        m_savedListStatsMask,
+                        compact_labels
+                    );
+                    if (m_cellViewMode == InspectorCellViewMode::Grid) {
+                        if (!was_cell_grid) {
+                            doc.matrix_view.prepareFrame(
+                                session,
+                                doc.root_name.as_ref(),
+                                doc.path.as_ref(),
+                                doc.inspect_data.self_meta
+                            );
+                        }
+                        doc.matrix_view.setColumnWidthSettings(m_colWidthSettings);
+                        doc.matrix_view.renderToolbarControls(
+                            ui,
+                            session,
+                            doc.root_name.as_ref(),
+                            doc.path.as_ref(),
+                            doc.inspect_data.self_meta,
+                            compact_labels
+                        );
+                        m_colWidthSettings = doc.matrix_view.columnWidthSettings();
+                    }
+                } else {
+                    doc.struct_view.renderToolbarControls(
+                        ui,
+                        doc.inspect_data,
+                        m_colWidthSettings,
+                        m_cellViewMode,
+                        m_listColsMask,
+                        m_savedListStatsMask,
+                        compact_labels
+                    );
+                    doc.matrix_view.setColumnWidthSettings(m_colWidthSettings);
+                }
                 tb.Spacer();
             }
         }
+
+        const bool uses_matrix_view = has_toolbar &&
+            (is_matrix_doc ||
+             (doc.inspect_data.node_kind == InspectNodeKind::CellArray &&
+              m_cellViewMode == InspectorCellViewMode::Grid));
+        const bool has_slice = uses_matrix_view &&
+            doc.matrix_view.hasSliceControls(doc.inspect_data.self_meta);
+        const bool has_stats = is_matrix_doc &&
+            doc.matrix_view.hasVisibleStats(doc.inspect_data.self_meta);
 
         // ── 2c. Dedicated N-D Slice Toolbar (3D+ arrays only) ────────────────
         if (has_slice) {
@@ -1229,11 +1332,26 @@ void VariableInspectorView::render(
                     !session.isConnected(),
                     false
                 );
+            } else if (doc.inspect_data.node_kind == InspectNodeKind::CellArray &&
+                       m_cellViewMode == InspectorCellViewMode::Grid) {
+                doc.matrix_view.render(
+                    ui,
+                    session,
+                    doc.root_name.as_ref(),
+                    doc.path.as_ref(),
+                    doc.inspect_data.self_meta,
+                    [&pushDrillStep](keel::u64 lin) {
+                        pushDrillStep(InspectStep{StepKind::CellElem, lin, {}});
+                    },
+                    !doc.path.empty() || !opts.can_escape_close,
+                    true,
+                    false
+                );
             } else {
                 if (auto struct_box = guikit::Box(ui, {
                     .direction = guikit::FlexDirection::Column,
-                    .gap = 4.0f,
-                    .padding = guikit::Padding::All(6.0f),
+                    .gap = 0.0f,
+                    .padding = guikit::Padding::All(0.0f),
                     .width = guikit::SizeMode::Stretch,
                     .height = guikit::SizeMode::Stretch,
                     .background = guikit::StateColor{pal.background}
@@ -1244,6 +1362,8 @@ void VariableInspectorView::render(
                         doc.root_name.as_ref(),
                         doc.path.as_ref(),
                         doc.inspect_data,
+                        m_colWidthSettings,
+                        m_listColsMask,
                         pushDrillStep
                     );
                 }
@@ -1254,6 +1374,23 @@ void VariableInspectorView::render(
     if (m_doc != nullptr) {
         m_copySettings = m_doc->matrix_view.copySettings();
         m_statsSettings = m_doc->matrix_view.statsSettings();
+        m_colWidthSettings = m_doc->matrix_view.columnWidthSettings();
+
+        // On-demand child stats fetch: if the user switched CellArray Grid -> List or checked a
+        // statistics column / sort key whose scope exceeds what was fetched, request an updated inspect.
+        if (!has_pending_nav &&
+            session.isConnected() &&
+            m_doc->has_data &&
+            m_doc->error_msg.empty() &&
+            !m_doc->inspect_pending) {
+            InspectStatsTarget want_target = InspectStatsTarget::None;
+            VarStatsScope want_scope = VarStatsScope::None;
+            computeDesiredChildStats(*m_doc, want_target, want_scope);
+            if (want_target != InspectStatsTarget::None &&
+                keel::to_underlying(want_scope) > keel::to_underlying(m_doc->synced_child_stats_scope)) {
+                requestDocumentInspect(session, *m_doc);
+            }
+        }
     }
     if (has_pending_nav) {
         navigateToTarget(&session, pending_nav_root.as_ref(), pending_nav_path.as_ref(), pending_nav_record_history);

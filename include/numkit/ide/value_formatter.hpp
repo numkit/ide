@@ -67,6 +67,10 @@ inline constexpr keel::u32 kDefaultStatBarMask =
     keel::to_underlying(StatBarFlag::Mean) |
     keel::to_underlying(StatBarFlag::Count);
 
+inline constexpr keel::u32 kOrderStatBarMask =
+    keel::to_underlying(StatBarFlag::Median) |
+    keel::to_underlying(StatBarFlag::Mode);
+
 inline constexpr keel::u32 kAllStatBarMask =
     keel::to_underlying(StatBarFlag::Min) |
     keel::to_underlying(StatBarFlag::Max) |
@@ -107,6 +111,104 @@ struct MatrixStatsSettings {
     [[nodiscard]] bool operator!=(const MatrixStatsSettings& other) const noexcept {
         return !(*this == other);
     }
+};
+
+inline constexpr keel::i32 kMinInspectorColChars = 6;
+inline constexpr keel::i32 kMaxInspectorColChars = 48;
+inline constexpr keel::i32 kDefaultNumericColChars = 10;
+inline constexpr keel::i32 kDefaultCellColChars = 18;
+
+/// Active display mode for `CellArray` variables in the Variable Inspector (`Grid` vs `List`).
+enum class InspectorCellViewMode : keel::u8 {
+    Grid = 0,
+    List = 1
+};
+
+/// Persisted global column widths (in monospace characters) configured via the inspector toolbar slider
+/// (manual per-column drags and auto-fit overrides remain transient).
+struct InspectorColumnWidthSettings {
+    keel::i32 numeric_chars = kDefaultNumericColChars;
+    keel::i32 cell_chars = kDefaultCellColChars;
+
+    [[nodiscard]] bool operator==(const InspectorColumnWidthSettings& other) const noexcept {
+        return numeric_chars == other.numeric_chars && cell_chars == other.cell_chars;
+    }
+    [[nodiscard]] bool operator!=(const InspectorColumnWidthSettings& other) const noexcept {
+        return !(*this == other);
+    }
+};
+
+/// Converts a column width in monospace characters into logical pixels (`chars * mono_char_px + cell_padding`).
+[[nodiscard]] keel::f32 inspectorCharsToPx(keel::i32 chars, keel::f32 mono_char_px) noexcept;
+
+/// Bitmask flags controlling optional columns in `WorkspacePanel`, `StructScalar`, and `CellArray (List)`.
+enum class VarTableColFlag : keel::u32 {
+    None   = 0u,
+    Value  = 1u << 0u,
+    Size   = 1u << 1u,
+    Bytes  = 1u << 2u,
+    Class  = 1u << 3u,
+    Min    = 1u << 4u,
+    Max    = 1u << 5u,
+    Range  = 1u << 6u,
+    Mean   = 1u << 7u,
+    Median = 1u << 8u,
+    Mode   = 1u << 9u,
+    Var    = 1u << 10u,
+    Std    = 1u << 11u,
+    Count  = 1u << 12u,
+};
+
+inline constexpr keel::usize kVarTableColCount = 13u;
+inline constexpr keel::usize kVarTableCoreColCount = 4u;
+inline constexpr keel::u32 kAllVarTableColMask = (1u << 13u) - 1u;
+
+inline constexpr keel::u32 kVarTableOrderStatsColMask =
+    keel::to_underlying(VarTableColFlag::Median) |
+    keel::to_underlying(VarTableColFlag::Mode);
+
+inline constexpr keel::u32 kVarTableStatsColMask =
+    kAllVarTableColMask & ~(
+        keel::to_underlying(VarTableColFlag::Value) |
+        keel::to_underlying(VarTableColFlag::Size) |
+        keel::to_underlying(VarTableColFlag::Bytes) |
+        keel::to_underlying(VarTableColFlag::Class)
+    );
+
+inline constexpr keel::u32 kDefaultWorkspaceColMask =
+    keel::to_underlying(VarTableColFlag::Value) |
+    keel::to_underlying(VarTableColFlag::Size) |
+    keel::to_underlying(VarTableColFlag::Class) |
+    keel::to_underlying(VarTableColFlag::Min) |
+    keel::to_underlying(VarTableColFlag::Max);
+
+inline constexpr keel::u32 kDefaultInspectorListColMask =
+    keel::to_underlying(VarTableColFlag::Value) |
+    keel::to_underlying(VarTableColFlag::Size) |
+    keel::to_underlying(VarTableColFlag::Bytes) |
+    keel::to_underlying(VarTableColFlag::Class);
+
+/// Canonical descriptor for an optional column in variable/struct/cell-list tables.
+struct VarTableColSpec {
+    VarTableColFlag flag;
+    keel::StringRef title;
+    keel::StringRef json_key;
+};
+
+inline constexpr VarTableColSpec kVarTableCols[kVarTableColCount] = {
+    {VarTableColFlag::Value,  "Value",  "Value"},
+    {VarTableColFlag::Size,   "Size",   "Size"},
+    {VarTableColFlag::Bytes,  "Bytes",  "Bytes"},
+    {VarTableColFlag::Class,  "Class",  "Class"},
+    {VarTableColFlag::Min,    "Min",    "Min"},
+    {VarTableColFlag::Max,    "Max",    "Max"},
+    {VarTableColFlag::Range,  "Range",  "Range"},
+    {VarTableColFlag::Mean,   "Mean",   "Mean"},
+    {VarTableColFlag::Median, "Median", "Median"},
+    {VarTableColFlag::Mode,   "Mode",   "Mode"},
+    {VarTableColFlag::Var,    "Var",    "Var"},
+    {VarTableColFlag::Std,    "Std",    "Std"},
+    {VarTableColFlag::Count,  "N",      "N"},
 };
 
 /// Returns lowercase segmented label for a `NotationMode` (`"fixed"`, `"exp"`, `"auto"`).

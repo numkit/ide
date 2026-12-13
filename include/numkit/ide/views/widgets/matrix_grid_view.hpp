@@ -18,6 +18,25 @@
 
 namespace numkit::ide {
 
+/// Measures the advance width of a single 12dp monospace digit (returns `fallback` when canvas is unavailable).
+[[nodiscard]] keel::f32 measureInspectorMonoCharPx(guikit::ICanvas* canvas, keel::f32 fallback = 7.2f) noexcept;
+
+/// Result returned by `renderInspectorColWidthControls`.
+struct InspectorColWidthToolbarResult {
+    bool width_changed = false;
+    bool fit_clicked = false;
+};
+
+/// Renders the shared inspector toolbar `WIDTH [slider] <chars> [Fit]` controls.
+[[nodiscard]] InspectorColWidthToolbarResult renderInspectorColWidthControls(
+    guikit::Context& ui,
+    keel::i32& width_chars,
+    bool compact_labels,
+    bool fit_disabled,
+    keel::StringRef slider_tooltip = "Default column width in characters (6..48)",
+    keel::StringRef fit_tooltip = "Auto-fit visible columns to content"
+);
+
 /// Specialized virtualized 2D/N-D matrix/cell grid widget:
 /// scientific toolbar (N-D slice nav, notation, precision, stats chooser, heatmap, inline-plot stub,
 /// copy CSV, export), dynamic StatsBar, inline cell editor, and bottom status bar.
@@ -47,6 +66,8 @@ public:
         keel::u64 stats_fetched_key = kInvalidSliceKey;
         keel::u64 stats_pending_key = kInvalidSliceKey;
         keel::u64 stats_fetched_page = kInvalidPage;
+        VarStatsScope stats_fetched_scope = VarStatsScope::None;
+        VarStatsScope stats_pending_scope = VarStatsScope::None;
         keel::u64 synced_generation = 0u;
 
         bool has_selection = false;
@@ -83,6 +104,9 @@ public:
 
         VarStatsData active_stats{};
 
+        InspectorColumnWidthSettings col_width_settings{};
+        bool current_is_cell_width_bucket = false;
+        keel::f32 mono_char_px = 7.2f;
         keel::HashMap<keel::u64, keel::f32> col_widths{};
         bool resizing_col = false;
         keel::u64 resize_col_idx = 0u;
@@ -203,6 +227,7 @@ public:
 
     [[nodiscard]] keel::u64 statsFetchedPage() const noexcept { return m_state.stats_fetched_page; }
     [[nodiscard]] keel::u64 statsFetchedSliceKey() const noexcept { return m_state.stats_fetched_key; }
+    [[nodiscard]] VarStatsScope statsFetchedScope() const noexcept { return m_state.stats_fetched_scope; }
 
     [[nodiscard]] NotationMode notation() const noexcept { return m_state.notation; }
     void setNotation(NotationMode mode) noexcept { m_state.notation = mode; }
@@ -220,6 +245,28 @@ public:
     void setStatsSettings(MatrixStatsSettings settings) noexcept {
         settings.mask &= kAllStatBarMask;
         m_state.stats_settings = settings;
+    }
+
+    /// Auto-fits each currently visible column to its measured header and cell contents
+    /// (transient per-column override; does not modify persisted slider widths).
+    void autoFitVisibleColumns(guikit::Context& ui, const WorkspaceVarEntry& meta);
+
+    [[nodiscard]] const InspectorColumnWidthSettings& columnWidthSettings() const noexcept {
+        return m_state.col_width_settings;
+    }
+    void setColumnWidthSettings(InspectorColumnWidthSettings settings) noexcept {
+        settings.numeric_chars = keel::clamp(settings.numeric_chars, kMinInspectorColChars, kMaxInspectorColChars);
+        settings.cell_chars = keel::clamp(settings.cell_chars, kMinInspectorColChars, kMaxInspectorColChars);
+        m_state.col_width_settings = settings;
+    }
+    [[nodiscard]] keel::f32 columnWidthFor(keel::u64 col) const noexcept {
+        if (const keel::f32* found = m_state.col_widths.get(col)) {
+            return *found;
+        }
+        const keel::i32 base_chars = m_state.current_is_cell_width_bucket
+            ? m_state.col_width_settings.cell_chars
+            : m_state.col_width_settings.numeric_chars;
+        return inspectorCharsToPx(base_chars, m_state.mono_char_px);
     }
 
     [[nodiscard]] const MatrixCopySettings& copySettings() const noexcept { return m_state.copy_settings; }

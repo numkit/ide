@@ -3163,11 +3163,455 @@ int main() {
             drv.Settle(2u);
         }
 
+        // ── Scenario 13: Unified Inspector Toolbar, Cell Grid/List Toggle, Character Column Width & Auto-Fit ─
+        {
+            // 13a. IdeSessionState JSON round-trip & clamping for `inspectorColumnWidths`,
+            // `workspaceColumns`, and `inspectorListColumns`
+            IdeSessionState cw_st{};
+            CHECK(cw_st.inspector_col_widths.numeric_chars == kDefaultNumericColChars);
+            CHECK(cw_st.inspector_col_widths.cell_chars == kDefaultCellColChars);
+            CHECK(cw_st.inspector_cell_view_mode == InspectorCellViewMode::Grid);
+            CHECK(cw_st.workspace_columns_mask == kDefaultWorkspaceColMask);
+            CHECK(cw_st.inspector_list_columns_mask == kDefaultInspectorListColMask);
+            cw_st.inspector_col_widths.numeric_chars = 14;
+            cw_st.inspector_col_widths.cell_chars = 24;
+            cw_st.inspector_cell_view_mode = InspectorCellViewMode::List;
+            cw_st.workspace_columns_mask =
+                keel::to_underlying(VarTableColFlag::Value) |
+                keel::to_underlying(VarTableColFlag::Bytes) |
+                keel::to_underlying(VarTableColFlag::Std);
+            cw_st.inspector_list_columns_mask =
+                keel::to_underlying(VarTableColFlag::Value) |
+                keel::to_underlying(VarTableColFlag::Class) |
+                keel::to_underlying(VarTableColFlag::Min) |
+                keel::to_underlying(VarTableColFlag::Count);
+            const keel::String cw_json = serializeIdeSessionJson(cw_st);
+            IdeSessionState cw_parsed{};
+            CHECK(parseIdeSessionJson(cw_json.as_ref(), cw_parsed));
+            CHECK(cw_parsed.inspector_col_widths.numeric_chars == 14);
+            CHECK(cw_parsed.inspector_col_widths.cell_chars == 24);
+            CHECK(cw_parsed.inspector_cell_view_mode == InspectorCellViewMode::List);
+            CHECK(cw_parsed.workspace_columns_mask == cw_st.workspace_columns_mask);
+            CHECK(cw_parsed.inspector_list_columns_mask == cw_st.inspector_list_columns_mask);
+
+            // Clamping out-of-range values & empty column arrays
+            IdeSessionState cw_clamped{};
+            CHECK(parseIdeSessionJson(
+                "{\"inspectorColumnWidths\":{\"numericChars\":1,\"cellChars\":999},"
+                "\"workspaceColumns\":[],\"inspectorListColumns\":[]}",
+                cw_clamped
+            ));
+            CHECK(cw_clamped.inspector_col_widths.numeric_chars == kMinInspectorColChars);
+            CHECK(cw_clamped.inspector_col_widths.cell_chars == kMaxInspectorColChars);
+            CHECK(cw_clamped.workspace_columns_mask == 0u);
+            CHECK(cw_clamped.inspector_list_columns_mask == 0u);
+
+            // 13b. Live CellArray unified toolbar (`Grid | List`, `WIDTH` in chars, `Fit`, no legacy hint row)
+            keel::discard(app.session().eval(
+                "c_tb = {1, ones(12, 34); 'short', 'a_very_long_cell_preview_string_for_autofit'}; "
+                "m_tb = [1.25 123456.789; 2.5 987654.321];",
+                true
+            ));
+            CHECK(pumpUntil(drv, app, [&]() {
+                const auto ws = app.session().workspace();
+                bool has_c = false;
+                bool has_m = false;
+                for (keel::usize i = 0u; i < ws.size(); ++i) {
+                    if (ws[i].name == "c_tb") has_c = true;
+                    if (ws[i].name == "m_tb") has_m = true;
+                }
+                return has_c && has_m;
+            }));
+
+            app.inspectorPanel().view().setColumnWidthSettings({kDefaultNumericColChars, kDefaultCellColChars});
+            app.inspectorPanel().openVariable("c_tb");
+            CHECK(pumpUntil(drv, app, [&]() {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                return doc && doc->has_data && doc->root_name == "c_tb" &&
+                       doc->inspect_data.node_kind == InspectNodeKind::CellArray &&
+                       drv.Exists("Grid") && drv.Exists("List") &&
+                       drv.Exists("Fit") && drv.ContainsText("a_very_long");
+            }));
+            // Legacy separate hint row is gone, and `Grid` + `Fit` live on the exact same toolbar row
+            CHECK(!drv.ContainsText("Double-click any cell"));
+            const guikit::Rect grid_btn_r = drv.GetBounds("Grid");
+            const guikit::Rect fit_btn_r = drv.GetBounds("Fit");
+            CHECK(grid_btn_r.w > 1.0f && fit_btn_r.w > 1.0f);
+            CHECK(keel::abs(grid_btn_r.Center().y - fit_btn_r.Center().y) < 6.0f);
+
+            // Default cell column width matches `kDefaultCellColChars` (18 chars -> ~146px),
+            // and in `Grid` mode NO child statistics are computed on the engine!
+            keel::f32 default_cell_px = 0.0f;
+            {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                CHECK(doc != nullptr);
+                if (doc != nullptr) {
+                    default_cell_px = doc->matrix_view.columnWidthFor(0u);
+                    CHECK(default_cell_px >= 120.0f && default_cell_px <= 220.0f);
+                    CHECK(keel::abs(doc->matrix_view.columnWidthFor(1u) - default_cell_px) < 0.5f);
+                    CHECK(doc->synced_child_stats_scope == VarStatsScope::None);
+                    if (!doc->inspect_data.children.empty()) {
+                        CHECK(!doc->inspect_data.children[0u].stats.has_basic);
+                    }
+                }
+            }
+
+            // Clicking `Fit` auto-fits col 0 (short) and col 1 (long) individually WITHOUT modifying saved `cell_chars`!
+            CHECK(drv.Click("Fit"));
+            drv.Settle(2u);
+            {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                CHECK(doc != nullptr);
+                if (doc != nullptr) {
+                    const keel::f32 w0 = doc->matrix_view.columnWidthFor(0u);
+                    const keel::f32 w1 = doc->matrix_view.columnWidthFor(1u);
+                    CHECK(w1 > w0 + 40.0f);
+                    CHECK(w1 > default_cell_px);
+                }
+                CHECK(app.inspectorPanel().view().columnWidthSettings().cell_chars == kDefaultCellColChars);
+                CHECK(app.inspectorPanel().view().columnWidthSettings().numeric_chars == kDefaultNumericColChars);
+            }
+
+            // Switch to `List` via toolbar segmented control -> shows Element List columns, hides `Fit` and info badge.
+            // With default list columns (`Value|Size|Bytes|Class`, no stats checked), child stats remain uncomputed!
+            CHECK(drv.Click("List"));
+            drv.Settle(2u);
+            CHECK(drv.Exists("Index") && drv.Exists("Class") && drv.Exists("Bytes") && !drv.Exists("Fit"));
+            {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                CHECK(doc != nullptr && doc->inspect_data.children.size() == 4u);
+                if (doc != nullptr && doc->inspect_data.children.size() == 4u) {
+                    CHECK(doc->synced_child_stats_scope == VarStatsScope::None);
+                    CHECK(!doc->inspect_data.children[0u].stats.has_basic);
+                }
+            }
+            // Verify no `2x2 cell` badge exists on the inspector toolbar row
+            {
+                bool badge_in_toolbar = false;
+                const keel::usize n_cell_txt = drv.CountText("2x2 cell");
+                for (keel::usize ti = 0u; ti < n_cell_txt; ++ti) {
+                    const guikit::Rect r = drv.GetBounds("2x2 cell", ti);
+                    if (keel::abs(r.Center().y - grid_btn_r.Center().y) < 12.0f) {
+                        badge_in_toolbar = true;
+                    }
+                }
+                CHECK(!badge_in_toolbar);
+            }
+
+            // Toolbar in `Cell (List)` exposes `Columns`, toggleable `Statistics` SplitButton, and `Sort: Index`,
+            // and `Value` uses a compact fixed width (not flex-stretched across the whole dialog)
+            CHECK(drv.Exists("Columns") && drv.Exists("Statistics") && drv.Exists("Sort: Index"));
+            {
+                const guikit::Rect idx_hdr_r = drv.GetBounds("Index");
+                guikit::Rect val_hdr_r{};
+                guikit::Rect size_hdr_r{};
+                const keel::usize vc = drv.CountText("Value");
+                for (keel::usize i = 0u; i < vc; ++i) {
+                    const guikit::Rect r = drv.GetBounds("Value", i);
+                    if (keel::abs(r.Center().y - idx_hdr_r.Center().y) < 8.0f && r.x > idx_hdr_r.x) {
+                        val_hdr_r = r;
+                        break;
+                    }
+                }
+                const keel::usize sc = drv.CountText("Size");
+                for (keel::usize i = 0u; i < sc; ++i) {
+                    const guikit::Rect r = drv.GetBounds("Size", i);
+                    if (keel::abs(r.Center().y - idx_hdr_r.Center().y) < 8.0f && r.x > idx_hdr_r.x) {
+                        size_hdr_r = r;
+                        break;
+                    }
+                }
+                CHECK(val_hdr_r.w > 1.0f && size_hdr_r.w > 1.0f);
+                CHECK((size_hdr_r.x - val_hdr_r.x) < 280.0f);
+            }
+            {
+                const guikit::Rect tb_stats_r = drv.GetBounds("Statistics");
+                CHECK(tb_stats_r.w > 1.0f && keel::abs(tb_stats_r.Center().y - grid_btn_r.Center().y) < 6.0f);
+                // Click left body of `Statistics` SplitButton -> toggles default stats ON (BasicOnly lazy fetch!)
+                drv.Click(tb_stats_r.Center());
+                CHECK(pumpUntil(drv, app, [&]() {
+                    const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                    return doc && doc->synced_child_stats_scope == VarStatsScope::BasicOnly &&
+                           (app.inspectorPanel().view().listColumnsMask() & kVarTableStatsColMask) != 0u &&
+                           doc->inspect_data.children.size() == 4u &&
+                           doc->inspect_data.children[0u].stats.has_basic &&
+                           !doc->inspect_data.children[2u].stats.has_order;
+                }));
+                // Sort by `Max` (visible stat column) -> then toggle Statistics OFF -> sort automatically resets to `Sort: Index`!
+                const guikit::Rect max_hdr_r = drv.GetBounds("Max");
+                CHECK(max_hdr_r.w > 1.0f);
+                drv.Click(max_hdr_r.Center());
+                drv.Settle(2u);
+                CHECK(drv.Exists("Sort: Max"));
+                // Click Statistics toggle again -> turns stats OFF and resets hidden sort column back to `Index`
+                drv.Click(tb_stats_r.Center());
+                drv.Settle(2u);
+                CHECK((app.inspectorPanel().view().listColumnsMask() & kVarTableStatsColMask) == 0u);
+                CHECK(drv.Exists("Sort: Index"));
+
+                // Picking a hidden column in `Sort: Index` (`Statistics -> Median`) auto-enables it and keeps sort active!
+                CHECK(drv.Click("Sort: Index"));
+                drv.Settle(2u);
+                {
+                    guikit::Rect sort_stats_r{};
+                    const keel::usize sc = drv.CountText("Statistics");
+                    for (keel::usize si = sc; si > 0u; --si) {
+                        const guikit::Rect r = drv.GetBounds("Statistics", si - 1u);
+                        if (r.y > grid_btn_r.Bottom()) {
+                            sort_stats_r = r;
+                            break;
+                        }
+                    }
+                    CHECK(sort_stats_r.w > 1.0f);
+                    drv.MoveTo(sort_stats_r.Center());
+                    drv.Settle(2u);
+                }
+                CHECK(drv.Click("Median"));
+                CHECK(pumpUntil(drv, app, [&]() {
+                    const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                    return doc && doc->synced_child_stats_scope == VarStatsScope::Full &&
+                           (app.inspectorPanel().view().listColumnsMask() & keel::to_underlying(VarTableColFlag::Median)) != 0u &&
+                           drv.Exists("Sort: Median");
+                }));
+                // Toggle Statistics OFF again -> turns Median off and resets sort cleanly back to `Sort: Index`
+                drv.Click(tb_stats_r.Center());
+                drv.Settle(2u);
+                CHECK((app.inspectorPanel().view().listColumnsMask() & kVarTableStatsColMask) == 0u);
+                CHECK(drv.Exists("Sort: Index"));
+            }
+
+            // Right-click sticky `Index` header -> open `Statistics` submenu -> verify `Select all` & `Clear all`
+            // and lazy on-demand Full stats computation of CellArray children!
+            const guikit::Rect cell_idx_hdr = drv.GetBounds("Index");
+            CHECK(cell_idx_hdr.w > 1.0f);
+            drv.RightClick(cell_idx_hdr.Center());
+            drv.Settle(2u);
+            CHECK(drv.Exists("Sort By") && drv.Exists("Reset Default Columns"));
+            {
+                guikit::Rect stats_sub_r{};
+                const keel::usize sc = drv.CountText("Statistics");
+                for (keel::usize si = sc; si > 0u; --si) {
+                    const guikit::Rect r = drv.GetBounds("Statistics", si - 1u);
+                    if (r.y > cell_idx_hdr.Bottom()) {
+                        stats_sub_r = r;
+                        break;
+                    }
+                }
+                CHECK(stats_sub_r.w > 1.0f);
+                drv.MoveTo(stats_sub_r.Center());
+                drv.Settle(2u);
+            }
+            CHECK(drv.Exists("Select all") && drv.Exists("Clear all"));
+            CHECK(drv.Click("Select all"));
+            CHECK(pumpUntil(drv, app, [&]() {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                return doc && doc->synced_child_stats_scope == VarStatsScope::Full &&
+                       doc->inspect_data.children.size() == 4u &&
+                       doc->inspect_data.children[0u].stats.has_basic &&
+                       doc->inspect_data.children[2u].stats.has_order;
+            }));
+            {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                CHECK(doc != nullptr && doc->inspect_data.children.size() == 4u);
+                if (doc != nullptr && doc->inspect_data.children.size() == 4u) {
+                    const WorkspaceVarEntry& e0 = doc->inspect_data.children[0u]; // {1,1} = 1
+                    const WorkspaceVarEntry& e2 = doc->inspect_data.children[2u]; // {1,2} = ones(12,34)
+                    CHECK(keel::abs(e0.stats.min_val - 1.0) < 1e-9 && keel::abs(e0.stats.max_val - 1.0) < 1e-9);
+                    CHECK(e2.stats.finite_count == 408u && keel::abs(e2.stats.mean_val - 1.0) < 1e-9);
+                }
+                CHECK((app.inspectorPanel().view().listColumnsMask() & kVarTableStatsColMask) == kVarTableStatsColMask);
+            }
+            CHECK(drv.Click("Clear all"));
+            drv.Settle(2u);
+            CHECK((app.inspectorPanel().view().listColumnsMask() & kVarTableStatsColMask) == 0u);
+            CHECK((app.inspectorPanel().view().listColumnsMask() & keel::to_underlying(VarTableColFlag::Bytes)) != 0u);
+            {
+                // Click `Bytes` checkbox inside the overlay context menu (below the header row)
+                guikit::Rect bytes_item{};
+                const keel::usize bc = drv.CountText("Bytes");
+                for (keel::usize bi = bc; bi > 0u; --bi) {
+                    const guikit::Rect r = drv.GetBounds("Bytes", bi - 1u);
+                    if (r.y > cell_idx_hdr.Bottom()) {
+                        bytes_item = r;
+                        break;
+                    }
+                }
+                CHECK(bytes_item.w > 1.0f);
+                drv.Click(bytes_item.Center());
+                drv.Settle(2u);
+            }
+            CHECK((app.inspectorPanel().view().listColumnsMask() & keel::to_underlying(VarTableColFlag::Bytes)) == 0u);
+            CHECK(drv.Click("Reset Default Columns"));
+            drv.Settle(2u);
+            CHECK(app.inspectorPanel().view().listColumnsMask() == kDefaultInspectorListColMask);
+
+            // `Grid | List` selection persists across closing/reopening inspector and switching variables!
+            CHECK(app.inspectorPanel().view().cellViewMode() == InspectorCellViewMode::List);
+            app.inspectorPanel().close();
+            drv.Settle(2u);
+            app.inspectorPanel().openVariable("c_tb");
+            CHECK(pumpUntil(drv, app, [&]() {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                return doc && doc->has_data && doc->root_name == "c_tb" &&
+                       drv.Exists("Index") && drv.Exists("Columns") && !drv.Exists("Fit");
+            }));
+            CHECK(app.captureSessionState(nullptr).inspector_cell_view_mode == InspectorCellViewMode::List);
+
+            // Switch back to `Grid` -> restores grid & `Fit`
+            CHECK(drv.Click("Grid"));
+            drv.Settle(2u);
+            CHECK(drv.Exists("Fit"));
+            CHECK(app.inspectorPanel().view().cellViewMode() == InspectorCellViewMode::Grid);
+
+            // 13c. Numeric matrix uses independent `numeric_chars` bucket, lazy stats (OFF = zero VarStatsReq), & transient `Fit`
+            app.inspectorPanel().view().setStatsSettings({false, kDefaultStatBarMask});
+            app.inspectorPanel().view().setColumnWidthSettings({14, 22});
+            app.inspectorPanel().openVariable("m_tb");
+            CHECK(pumpUntil(drv, app, [&]() {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                return doc && doc->has_data && doc->root_name == "m_tb" &&
+                       doc->inspect_data.node_kind == InspectNodeKind::MatrixOrScalar &&
+                       drv.Exists("1.2500") && drv.Exists("Fit");
+            }));
+            {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                CHECK(doc != nullptr);
+                if (doc != nullptr) {
+                    const keel::f32 w0_14 = doc->matrix_view.columnWidthFor(0u);
+                    CHECK(w0_14 >= 100.0f && w0_14 <= 180.0f);
+                    // With stats bar OFF & heatmap OFF, NO stats request is sent!
+                    CHECK(doc->matrix_view.statsFetchedScope() == VarStatsScope::None);
+                }
+            }
+            // Clicking Σ ON triggers on-demand BasicOnly stats fetch (`min/max/mean/n`)
+            CHECK(drv.Click("\xCE\xA3"));
+            CHECK(pumpUntil(drv, app, [&]() {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                return doc && doc->matrix_view.statsFetchedScope() == VarStatsScope::BasicOnly && drv.Exists("min");
+            }));
+            app.inspectorPanel().view().setStatsSettings({false, kDefaultStatBarMask});
+            drv.Settle(2u);
+            CHECK(drv.Click("Fit"));
+            drv.Settle(2u);
+            {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                CHECK(doc != nullptr);
+                if (doc != nullptr) {
+                    CHECK(doc->matrix_view.columnWidthFor(1u) > doc->matrix_view.columnWidthFor(0u));
+                }
+                // Persisted slider settings remain untouched by Auto-Fit!
+                CHECK(app.inspectorPanel().view().columnWidthSettings().numeric_chars == 14);
+                CHECK(app.inspectorPanel().view().columnWidthSettings().cell_chars == 22);
+            }
+
+            // 13d. StructArray unified toolbar has `Fit` & header RMB field toggles (no info badge)
+            InspectStep arr_step[1];
+            arr_step[0u].kind = StepKind::Field;
+            arr_step[0u].field_name = keel::String::from("arr");
+            app.inspectorPanel().openVariable("b_nav", keel::ArrayRef<InspectStep>(arr_step, 1u));
+            CHECK(pumpUntil(drv, app, [&]() {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                return doc && doc->has_data && doc->inspect_data.node_kind == InspectNodeKind::StructArray &&
+                       drv.Exists("Element") && drv.Exists("Fit") && drv.Exists("mat");
+            }));
+            CHECK(!drv.ContainsText("elems,"));
+            CHECK(drv.Click("Fit"));
+            drv.Settle(2u);
+            CHECK(app.inspectorPanel().view().columnWidthSettings().cell_chars == 22);
+
+            // Right-click StructArray `Element` header -> uncheck `mat` field -> click `Show All Fields`
+            const guikit::Rect elem_hdr = drv.GetBounds("Element");
+            CHECK(elem_hdr.w > 1.0f);
+            drv.RightClick(elem_hdr.Center());
+            drv.Settle(2u);
+            CHECK(drv.Exists("Show All Fields") && drv.Exists("Auto-Fit Columns") && drv.Exists("Reset Default Columns"));
+            {
+                const guikit::Rect show_all_r = drv.GetBounds("Show All Fields");
+                guikit::Rect mat_item{};
+                const keel::usize mc = drv.CountText("mat");
+                for (keel::usize mi = mc; mi > 0u; --mi) {
+                    const guikit::Rect r = drv.GetBounds("mat", mi - 1u);
+                    if (r.y < show_all_r.y && keel::abs(r.x - show_all_r.x) < 48.0f) {
+                        mat_item = r;
+                        break;
+                    }
+                }
+                CHECK(mat_item.w > 1.0f);
+                drv.Click(mat_item.Center());
+                drv.Settle(2u);
+            }
+            CHECK(drv.Click("Show All Fields"));
+            drv.Settle(2u);
+            CHECK(drv.Exists("mat"));
+
+            // StructArray toolbar has `Fit` AND `Columns` dropdown
+            CHECK(drv.Exists("Columns"));
+
+            // StructScalar toolbar has `Columns`, `Statistics`, `Sort: Field` (no `Add Field` and no `1x1 struct` badge)
+            app.inspectorPanel().openVariable("b_nav");
+            CHECK(pumpUntil(drv, app, [&]() {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                return doc && doc->has_data && doc->inspect_data.node_kind == InspectNodeKind::StructScalar &&
+                       drv.Exists("Columns") && drv.Exists("Statistics") && drv.Exists("Sort: Field") &&
+                       drv.Exists("Field");
+            }));
+            CHECK(!drv.ContainsText("Add Field"));
+            CHECK(!drv.ContainsText("1x1 struct ("));
+            const guikit::Rect field_hdr = drv.GetBounds("Field");
+            CHECK(field_hdr.w > 1.0f);
+            drv.RightClick(field_hdr.Center());
+            drv.Settle(2u);
+            CHECK(drv.Exists("Sort By") && drv.Exists("Reset Default Columns"));
+            drv.PressKey(guikit::Key::Escape);
+            drv.Settle(2u);
+
+            // Capture/restore IdeSessionState preserves column widths and both Workspace & Inspector column masks cleanly.
+            // Also verify Workspace lazy stats: with only `Value|Bytes` enabled, engine skips workspace stats completely!
+            app.workspacePanel().setColumnsMask(
+                keel::to_underlying(VarTableColFlag::Value) | keel::to_underlying(VarTableColFlag::Bytes)
+            );
+            app.inspectorPanel().view().setListColumnsMask(
+                keel::to_underlying(VarTableColFlag::Value) | keel::to_underlying(VarTableColFlag::Mean)
+            );
+            CHECK(pumpUntil(drv, app, [&]() {
+                if (app.session().workspaceStatsScope() != VarStatsScope::None) return false;
+                const auto ws = app.session().workspace();
+                for (keel::usize i = 0u; i < ws.size(); ++i) {
+                    if (ws[i].name == "m_tb") {
+                        return !ws[i].stats.has_basic;
+                    }
+                }
+                return false;
+            }));
+            const IdeSessionState snap = app.captureSessionState(nullptr);
+            CHECK(snap.inspector_col_widths.numeric_chars == 14);
+            CHECK(snap.inspector_col_widths.cell_chars == 22);
+            CHECK(snap.workspace_columns_mask ==
+                  (keel::to_underlying(VarTableColFlag::Value) | keel::to_underlying(VarTableColFlag::Bytes)));
+            CHECK(snap.inspector_list_columns_mask ==
+                  (keel::to_underlying(VarTableColFlag::Value) | keel::to_underlying(VarTableColFlag::Mean)));
+            app.workspacePanel().resetDefaultColumns();
+            app.inspectorPanel().view().setListColumnsMask(kDefaultInspectorListColMask);
+            CHECK(pumpUntil(drv, app, [&]() {
+                if (app.session().workspaceStatsScope() != VarStatsScope::BasicOnly) return false;
+                const auto ws = app.session().workspace();
+                for (keel::usize i = 0u; i < ws.size(); ++i) {
+                    if (ws[i].name == "m_tb") {
+                        return ws[i].stats.has_basic && !ws[i].stats.has_order;
+                    }
+                }
+                return false;
+            }));
+
+            app.inspectorPanel().close();
+            drv.Settle(2u);
+        }
+
         app.session().stop();
     }
 
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 12 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 13 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

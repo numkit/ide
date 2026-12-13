@@ -709,4 +709,10 @@ bool parseInspectExpressionPath(
     return true;
 }
 
+keel::f32 inspectorCharsToPx(keel::i32 chars, keel::f32 mono_char_px) noexcept {
+    const keel::i32 clamped = keel::clamp(chars, kMinInspectorColChars, kMaxInspectorColChars);
+    const keel::f32 cw = (mono_char_px > 2.0f) ? mono_char_px : 7.2f;
+    return keel::ceil(keel::as<keel::f32>(clamped) * cw + 16.0f);
+}
+
 } // namespace numkit::ide

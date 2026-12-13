@@ -402,11 +402,26 @@ inline void resolve_slice_shape(
     return h;
 }
 
+/// Precision/cost level for statistics computation on `ide_worker`.
+enum class VarStatsScope : keel::u8 {
+    None = 0u,      ///< Skip all statistics computation
+    BasicOnly = 1u, ///< Single-pass O(N) min/max/range/mean/var/std/n (zero sort, zero allocation)
+    Full = 2u       ///< Basic + O(N log N) median/mode
+};
+
+/// Which container children should receive inline statistics during `InspectPathReq`.
+enum class InspectStatsTarget : keel::u8 {
+    None = 0u,         ///< Never compute child statistics
+    StructOnly = 1u,   ///< Compute child statistics only for `StructScalar`
+    StructAndCell = 2u ///< Compute child statistics for both `StructScalar` and `CellArray`
+};
+
 struct VarStatsRequest {
     keel::String root_name{};
     keel::Array<InspectStep> path{};
     keel::i64 page = -1; // -1 = whole array (when slice.isDefault()), >= 0 = legacy 2D slice page
     SliceSpec slice{};
+    VarStatsScope scope = VarStatsScope::Full;
 };
 
 struct VarStatsResponse {
@@ -444,6 +459,8 @@ struct InspectPathRequest {
     keel::String root_name{};
     keel::Array<InspectStep> path{};
     keel::u64 page = 0u;
+    InspectStatsTarget stats_target = InspectStatsTarget::None;
+    VarStatsScope stats_scope = VarStatsScope::None;
 };
 
 struct InspectPathResponse {
@@ -857,7 +874,33 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
     return out;
 }
 
-// ── WorkspaceSnapResp ────────────────────────────────────────────────────────
+// ── GetWorkspaceReq / WorkspaceSnapResp ──────────────────────────────────────
+
+[[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_get_workspace_req(
+    keel::u32 req_id,
+    VarStatsScope stats_scope,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireWriter w(alloc);
+    w.write_u8(keel::to_underlying(stats_scope));
+    return w.finish_frame(keel::to_underlying(IdeMsgType::GetWorkspaceReq), req_id);
+}
+
+[[nodiscard]] inline bool decode_get_workspace_req(
+    keel::ByteRef payload,
+    VarStatsScope& out_scope
+) noexcept {
+    keel::ipc::WireReader r(payload);
+    if (r.eof()) {
+        return false;
+    }
+    const auto raw = r.read_u8();
+    if (!raw.is_ok() || raw.value() > keel::to_underlying(VarStatsScope::Full)) {
+        return false;
+    }
+    out_scope = static_cast<VarStatsScope>(raw.value());
+    return true;
+}
 
 [[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_workspace_snap(
     keel::u32 req_id,
@@ -941,8 +984,9 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
     w.write_str(req.root_name.as_ref());
     detail::write_path(w, req.path.as_ref());
     w.write_i64(req.page);
-    if (!req.slice.isDefault()) {
+    if (!req.slice.isDefault() || req.scope != VarStatsScope::Full) {
         detail::write_slice_spec(w, req.slice);
+        w.write_u8(keel::to_underlying(req.scope));
     }
     return w.finish_frame(keel::to_underlying(IdeMsgType::GetVarStatsReq), req_id);
 }
@@ -956,10 +1000,17 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
     KEEL_TRY_ASSIGN(keel::Array<InspectStep> path, detail::read_path(r, alloc));
     KEEL_TRY_ASSIGN(const keel::i64 page, r.read_i64());
     SliceSpec slice;
+    VarStatsScope scope = VarStatsScope::Full;
     if (!r.eof()) {
         KEEL_TRY_ASSIGN(slice, detail::read_slice_spec(r, alloc));
     }
-    return VarStatsRequest{keel::String::from(root, alloc), keel::move(path), page, keel::move(slice)};
+    if (!r.eof()) {
+        KEEL_TRY_ASSIGN(const keel::u8 raw_scope, r.read_u8());
+        if (raw_scope <= keel::to_underlying(VarStatsScope::Full)) {
+            scope = static_cast<VarStatsScope>(raw_scope);
+        }
+    }
+    return VarStatsRequest{keel::String::from(root, alloc), keel::move(path), page, keel::move(slice), scope};
 }
 
 [[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_var_stats_resp(
@@ -1093,6 +1144,8 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
     w.write_str(req.root_name.as_ref());
     detail::write_path(w, req.path.as_ref());
     w.write_u64(req.page);
+    w.write_u8(keel::to_underlying(req.stats_target));
+    w.write_u8(keel::to_underlying(req.stats_scope));
     return w.finish_frame(keel::to_underlying(IdeMsgType::InspectPathReq), req_id);
 }
 
@@ -1104,7 +1157,21 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
     KEEL_TRY_ASSIGN(const keel::StringRef root, r.read_str());
     KEEL_TRY_ASSIGN(keel::Array<InspectStep> path, detail::read_path(r, alloc));
     KEEL_TRY_ASSIGN(const keel::u64 page, r.read_u64());
-    return InspectPathRequest{keel::String::from(root, alloc), keel::move(path), page};
+    InspectStatsTarget target = InspectStatsTarget::None;
+    VarStatsScope scope = VarStatsScope::None;
+    if (!r.eof()) {
+        KEEL_TRY_ASSIGN(const keel::u8 raw_target, r.read_u8());
+        if (raw_target <= keel::to_underlying(InspectStatsTarget::StructAndCell)) {
+            target = static_cast<InspectStatsTarget>(raw_target);
+        }
+    }
+    if (!r.eof()) {
+        KEEL_TRY_ASSIGN(const keel::u8 raw_scope, r.read_u8());
+        if (raw_scope <= keel::to_underlying(VarStatsScope::Full)) {
+            scope = static_cast<VarStatsScope>(raw_scope);
+        }
+    }
+    return InspectPathRequest{keel::String::from(root, alloc), keel::move(path), page, target, scope};
 }
 
 [[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_inspect_path_resp(

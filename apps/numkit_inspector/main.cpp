@@ -69,6 +69,7 @@ int main(int argc, char* argv[]) {
     });
 
     numkit::ide::EngineSession session;
+    session.setWorkspaceStatsScope(numkit::ide::VarStatsScope::None);
     if (!connect_endpoint.empty()) {
         keel::discard(session.connect(connect_endpoint.as_ref(), [&app]() {
             app.WakeUp();
@@ -82,6 +83,9 @@ int main(int argc, char* argv[]) {
         if (numkit::ide::loadIdeSessionFromFile(session_path.as_ref(), saved_session)) {
             inspector.setCopySettings(saved_session.inspector_copy);
             inspector.setStatsSettings(saved_session.inspector_stats);
+            inspector.setColumnWidthSettings(saved_session.inspector_col_widths);
+            inspector.setCellViewMode(saved_session.inspector_cell_view_mode);
+            inspector.setListColumnsMask(saved_session.inspector_list_columns_mask);
         }
     }
     if (!initial_var.empty()) {

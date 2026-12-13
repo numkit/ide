@@ -70,6 +70,10 @@ public:
     void cancelEval();
     keel::u32 refreshWorkspace();
     keel::u32 resetWorkspace();
+    /// Configures whether the engine computes statistics in workspace snapshots (`None`, `BasicOnly`, `Full`).
+    /// If already connected and the scope changes, sends an updated `GetWorkspaceReq`.
+    void setWorkspaceStatsScope(VarStatsScope scope);
+    [[nodiscard]] VarStatsScope workspaceStatsScope() const noexcept { return m_workspaceStatsScope; }
     keel::u32 requestTile(const VarTileRequest& req, TileCallback on_done);
     keel::u32 requestStats(const VarStatsRequest& req, StatsCallback on_done);
     keel::u32 requestInspect(const InspectPathRequest& req, InspectCallback on_done);
@@ -184,6 +188,7 @@ private:
     keel::u32 m_nextReqId = 1u;
     keel::u32 m_activeEvalReqId = 0u;
     keel::u64 m_workspaceGen = 0u;
+    VarStatsScope m_workspaceStatsScope = VarStatsScope::BasicOnly;
     keel::u64 m_cwdRev = 0u;
     keel::u64 m_debugRev = 0u;
     keel::u64 m_evalErrorRev = 0u;
