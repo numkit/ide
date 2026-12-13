@@ -14,29 +14,29 @@ public:
 
     struct TileKey {
         keel::u64 generation = 0u;
-        keel::u64 page = 0u;
+        keel::u64 slice_key = 0u;
         keel::u64 row0 = 0u;
         keel::u64 col0 = 0u;
 
         [[nodiscard]] bool operator==(const TileKey& other) const noexcept {
             return generation == other.generation &&
-                   page == other.page &&
+                   slice_key == other.slice_key &&
                    row0 == other.row0 &&
                    col0 == other.col0;
         }
     };
 
-    /// Looks up cached tile covering `(page, tile_row0, tile_col0)` for current generation.
+    /// Looks up cached tile covering `(slice_key, tile_row0, tile_col0)` for current generation.
     /// Marks hit entries as recently used.
     [[nodiscard]] const VarTileResponse* findTile(
-        keel::u64 page,
+        keel::u64 slice_key,
         keel::u64 tile_row0,
         keel::u64 tile_col0
     ) noexcept;
 
-    /// Returns true if a request for `(page, tile_row0, tile_col0)` at the current generation is already in flight.
+    /// Returns true if a request for `(slice_key, tile_row0, tile_col0)` at the current generation is already in flight.
     [[nodiscard]] bool isPending(
-        keel::u64 page,
+        keel::u64 slice_key,
         keel::u64 tile_row0,
         keel::u64 tile_col0
     ) const noexcept;
@@ -49,7 +49,7 @@ public:
     /// Registers an in-flight tile request ID; caller returns true if `TileKey` matches when completed.
     void markPending(
         keel::u32 req_id,
-        keel::u64 page,
+        keel::u64 slice_key,
         keel::u64 tile_row0,
         keel::u64 tile_col0
     );

@@ -3,11 +3,11 @@
 namespace numkit::ide {
 
 const VarTileResponse* TileCache::findTile(
-    keel::u64 page,
+    keel::u64 slice_key,
     keel::u64 tile_row0,
     keel::u64 tile_col0
 ) noexcept {
-    const TileKey target{m_generation, page, tile_row0, tile_col0};
+    const TileKey target{m_generation, slice_key, tile_row0, tile_col0};
     for (keel::usize i = 0u; i < m_entries.size(); ++i) {
         if (m_entries[i].key == target) {
             m_entries[i].stamp = ++m_lruStamp;
@@ -18,11 +18,11 @@ const VarTileResponse* TileCache::findTile(
 }
 
 bool TileCache::isPending(
-    keel::u64 page,
+    keel::u64 slice_key,
     keel::u64 tile_row0,
     keel::u64 tile_col0
 ) const noexcept {
-    const TileKey target{m_generation, page, tile_row0, tile_col0};
+    const TileKey target{m_generation, slice_key, tile_row0, tile_col0};
     for (keel::usize i = 0u; i < m_pending.size(); ++i) {
         if (m_pending[i].key == target) {
             return true;
@@ -33,13 +33,13 @@ bool TileCache::isPending(
 
 void TileCache::markPending(
     keel::u32 req_id,
-    keel::u64 page,
+    keel::u64 slice_key,
     keel::u64 tile_row0,
     keel::u64 tile_col0
 ) {
     PendingEntry pe;
     pe.req_id = req_id;
-    pe.key = TileKey{m_generation, page, tile_row0, tile_col0};
+    pe.key = TileKey{m_generation, slice_key, tile_row0, tile_col0};
     m_pending.push_back(pe);
 }
 

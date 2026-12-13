@@ -263,10 +263,150 @@ struct VarShapeResponse {
     WorkspaceVarEntry meta{};
 };
 
+/// Selects a 2D viewing/editing plane from an N-D array:
+/// `row_dim` and `col_dim` are 0-based dimension indices mapped to grid rows and columns.
+/// `indices` holds 0-based fixed coordinates across dimensions (`indices.empty()` with
+/// `row_dim == 0 && col_dim == 1` represents legacy/default `(0, 1, page)` mode).
+struct SliceSpec {
+    keel::u32 row_dim = 0u;
+    keel::u32 col_dim = 1u;
+    keel::SmallArray<keel::u64, 4> indices{};
+
+    [[nodiscard]] bool isDefault() const noexcept {
+        return row_dim == 0u && col_dim == 1u && indices.empty();
+    }
+
+    [[nodiscard]] bool operator==(const SliceSpec& other) const noexcept {
+        if (row_dim != other.row_dim || col_dim != other.col_dim || indices.size() != other.indices.size()) {
+            return false;
+        }
+        for (keel::usize i = 0u; i < indices.size(); ++i) {
+            if (indices[i] != other.indices[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    [[nodiscard]] bool operator!=(const SliceSpec& other) const noexcept {
+        return !(*this == other);
+    }
+
+    [[nodiscard]] SliceSpec clone(keel::Allocator* alloc = nullptr) const {
+        SliceSpec out;
+        out.row_dim = row_dim;
+        out.col_dim = col_dim;
+        out.indices = indices.clone(alloc);
+        return out;
+    }
+};
+
+/// Canonicalizes `spec` against `dims` (and optional legacy `fallback_page` when `spec.isDefault()`).
+/// For `dims.size() >= 2`, guarantees `row_dim < ndim`, `col_dim < ndim`, `row_dim != col_dim`,
+/// `indices.size() == ndim`, `indices[d] < max(1, dims[d])`, and `indices[row_dim] == indices[col_dim] == 0`.
+[[nodiscard]] inline SliceSpec normalize_slice_spec(
+    const SliceSpec& spec,
+    keel::ArrayRef<keel::u64> dims,
+    keel::u64 fallback_page = 0u,
+    keel::Allocator* alloc = nullptr
+) {
+    SliceSpec out;
+    const keel::usize ndim = dims.size();
+    if (ndim < 2u) {
+        out.row_dim = 0u;
+        out.col_dim = 1u;
+        return out;
+    }
+
+    const keel::u32 nd32 = keel::as<keel::u32>(ndim);
+    out.row_dim = (spec.row_dim < nd32) ? spec.row_dim : 0u;
+    out.col_dim = (spec.col_dim < nd32) ? spec.col_dim : 1u;
+    if (out.col_dim == out.row_dim) {
+        out.col_dim = (out.row_dim == 0u) ? 1u : 0u;
+    }
+
+    out.indices = keel::SmallArray<keel::u64, 4>(alloc);
+    out.indices.resize(ndim, 0u);
+
+    if (spec.isDefault() && fallback_page > 0u && ndim > 2u) {
+        keel::u64 rem = fallback_page;
+        for (keel::usize d = 2u; d < ndim; ++d) {
+            const keel::u64 len = (dims[d] > 0u) ? dims[d] : 1u;
+            out.indices[d] = rem % len;
+            rem /= len;
+        }
+    } else {
+        const keel::usize copy_n = keel::min(ndim, spec.indices.size());
+        for (keel::usize d = 0u; d < copy_n; ++d) {
+            const keel::u64 len = (dims[d] > 0u) ? dims[d] : 1u;
+            out.indices[d] = keel::min(spec.indices[d], len - 1u);
+        }
+    }
+    out.indices[out.row_dim] = 0u;
+    out.indices[out.col_dim] = 0u;
+    return out;
+}
+
+/// Computes the 2D plane dimensions `(out_rows, out_cols)` and number of fixed slices `(out_total_slices)`
+/// for a normalized `SliceSpec` on `dims`.
+inline void resolve_slice_shape(
+    const SliceSpec& norm_spec,
+    keel::ArrayRef<keel::u64> dims,
+    keel::u64& out_rows,
+    keel::u64& out_cols,
+    keel::u64& out_total_slices
+) noexcept {
+    if (dims.empty()) {
+        out_rows = 0u;
+        out_cols = 0u;
+        out_total_slices = 1u;
+        return;
+    }
+    if (dims.size() == 1u) {
+        out_rows = dims[0u];
+        out_cols = 1u;
+        out_total_slices = 1u;
+        return;
+    }
+    const keel::usize rd = keel::min<keel::usize>(norm_spec.row_dim, dims.size() - 1u);
+    const keel::usize cd = keel::min<keel::usize>(norm_spec.col_dim, dims.size() - 1u);
+    out_rows = dims[rd];
+    out_cols = dims[cd];
+    keel::u64 slices = 1u;
+    for (keel::usize d = 0u; d < dims.size(); ++d) {
+        if (d == rd || d == cd) {
+            continue;
+        }
+        if (dims[d] == 0u) {
+            slices = 0u;
+            break;
+        }
+        slices *= dims[d];
+    }
+    out_total_slices = slices;
+}
+
+/// Computes a stable 64-bit hash for a normalized `SliceSpec` (suitable for LRU cache keys & stats dedup).
+[[nodiscard]] inline keel::u64 hash_slice_spec(const SliceSpec& norm_spec) noexcept {
+    keel::u64 h = 14695981039346656037ULL;
+    auto mix = [&](keel::u64 v) noexcept {
+        h ^= v;
+        h *= 1099511628211ULL;
+    };
+    mix(norm_spec.row_dim);
+    mix(norm_spec.col_dim);
+    mix(norm_spec.indices.size());
+    for (keel::usize i = 0u; i < norm_spec.indices.size(); ++i) {
+        mix(norm_spec.indices[i]);
+    }
+    return h;
+}
+
 struct VarStatsRequest {
     keel::String root_name{};
     keel::Array<InspectStep> path{};
-    keel::i64 page = -1; // -1 = whole array, >= 0 = 2D slice page
+    keel::i64 page = -1; // -1 = whole array (when slice.isDefault()), >= 0 = legacy 2D slice page
+    SliceSpec slice{};
 };
 
 struct VarStatsResponse {
@@ -281,6 +421,7 @@ struct VarTileRequest {
     keel::u64 col0 = 0u;
     keel::u32 rows = kDefaultTileSize;
     keel::u32 cols = kDefaultTileSize;
+    SliceSpec slice{};
 };
 
 struct VarTileResponse {
@@ -324,6 +465,7 @@ struct MutateVarRequest {
     keel::u64 col = 0u;
     keel::String target_name{};
     keel::String new_name{};
+    SliceSpec slice{};
 };
 
 struct MutateVarResponse {
@@ -533,6 +675,23 @@ inline void write_dims(keel::ipc::WireWriter& w, const keel::SmallArray<keel::u6
         dims.push_back(d);
     }
     return dims;
+}
+
+inline void write_slice_spec(keel::ipc::WireWriter& w, const SliceSpec& spec) {
+    w.write_u32(spec.row_dim);
+    w.write_u32(spec.col_dim);
+    write_dims(w, spec.indices);
+}
+
+[[nodiscard]] inline keel::Result<SliceSpec> read_slice_spec(
+    keel::ipc::WireReader& r,
+    keel::Allocator* alloc = nullptr
+) {
+    SliceSpec spec;
+    KEEL_TRY_ASSIGN(spec.row_dim, r.read_u32());
+    KEEL_TRY_ASSIGN(spec.col_dim, r.read_u32());
+    KEEL_TRY_ASSIGN(spec.indices, read_dims(r, alloc));
+    return spec;
 }
 
 inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e) {
@@ -782,6 +941,9 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
     w.write_str(req.root_name.as_ref());
     detail::write_path(w, req.path.as_ref());
     w.write_i64(req.page);
+    if (!req.slice.isDefault()) {
+        detail::write_slice_spec(w, req.slice);
+    }
     return w.finish_frame(keel::to_underlying(IdeMsgType::GetVarStatsReq), req_id);
 }
 
@@ -793,7 +955,11 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
     KEEL_TRY_ASSIGN(const keel::StringRef root, r.read_str());
     KEEL_TRY_ASSIGN(keel::Array<InspectStep> path, detail::read_path(r, alloc));
     KEEL_TRY_ASSIGN(const keel::i64 page, r.read_i64());
-    return VarStatsRequest{keel::String::from(root, alloc), keel::move(path), page};
+    SliceSpec slice;
+    if (!r.eof()) {
+        KEEL_TRY_ASSIGN(slice, detail::read_slice_spec(r, alloc));
+    }
+    return VarStatsRequest{keel::String::from(root, alloc), keel::move(path), page, keel::move(slice)};
 }
 
 [[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_var_stats_resp(
@@ -827,6 +993,9 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
     w.write_u64(req.col0);
     w.write_u32(req.rows);
     w.write_u32(req.cols);
+    if (!req.slice.isDefault()) {
+        detail::write_slice_spec(w, req.slice);
+    }
     return w.finish_frame(keel::to_underlying(IdeMsgType::GetVarTileReq), req_id);
 }
 
@@ -843,6 +1012,9 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
     KEEL_TRY_ASSIGN(req.col0, r.read_u64());
     KEEL_TRY_ASSIGN(req.rows, r.read_u32());
     KEEL_TRY_ASSIGN(req.cols, r.read_u32());
+    if (!r.eof()) {
+        KEEL_TRY_ASSIGN(req.slice, detail::read_slice_spec(r, alloc));
+    }
     req.root_name = keel::String::from(root, alloc);
     return req;
 }
@@ -1007,6 +1179,9 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
     w.write_u64(req.col);
     w.write_str(req.target_name.as_ref());
     w.write_str(req.new_name.as_ref());
+    if (!req.slice.isDefault()) {
+        detail::write_slice_spec(w, req.slice);
+    }
     return w.finish_frame(keel::to_underlying(IdeMsgType::MutateVarReq), req_id);
 }
 
@@ -1028,6 +1203,9 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
     KEEL_TRY_ASSIGN(req.col, r.read_u64());
     KEEL_TRY_ASSIGN(const keel::StringRef tgt, r.read_str());
     KEEL_TRY_ASSIGN(const keel::StringRef nn, r.read_str());
+    if (!r.eof()) {
+        KEEL_TRY_ASSIGN(req.slice, detail::read_slice_spec(r, alloc));
+    }
     req.root_name = keel::String::from(root, alloc);
     req.target_name = keel::String::from(tgt, alloc);
     req.new_name = keel::String::from(nn, alloc);

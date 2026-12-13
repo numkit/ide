@@ -55,6 +55,7 @@ inline constexpr keel::u32 kAllStatBarMask =
 class MatrixGridView {
 public:
     static constexpr keel::u64 kInvalidPage = 0xFFFFFFFFFFFFFFFFULL;
+    static constexpr keel::u64 kInvalidSliceKey = 0xFFFFFFFFFFFFFFFFULL;
     static constexpr keel::u64 kMaxExportCells = 250000ULL;
     static constexpr keel::u64 kMaxClipboardCells = kMaxExportCells;
     using DrillCallback = keel::Function<void(keel::u64 linear_cell_index)>;
@@ -62,6 +63,7 @@ public:
     /// Internal persistent state owned by `MatrixGridView`.
     struct State {
         static constexpr keel::u64 kInvalidPage = MatrixGridView::kInvalidPage;
+        static constexpr keel::u64 kInvalidSliceKey = MatrixGridView::kInvalidSliceKey;
 
         keel::Arc<bool> alive{keel::make_arc<bool>(true)};
         TileCache cache{};
@@ -69,9 +71,12 @@ public:
         keel::f64 scroll_row = 0.0;
         keel::f64 scroll_col = 0.0;
 
+        SliceSpec slice{};
+        bool slice_dirty_from_page = false;
         keel::u64 current_page = 0u;
+        keel::u64 stats_fetched_key = kInvalidSliceKey;
+        keel::u64 stats_pending_key = kInvalidSliceKey;
         keel::u64 stats_fetched_page = kInvalidPage;
-        keel::u64 stats_pending_page = kInvalidPage;
         keel::u64 synced_generation = 0u;
 
         bool has_selection = false;
@@ -89,6 +94,7 @@ public:
         keel::u64 edit_row = 0u;
         keel::u64 edit_col = 0u;
         keel::u64 edit_page = 0u;
+        SliceSpec edit_slice{};
         keel::String edit_buf{};
         keel::String edit_initial{};
 
@@ -199,9 +205,34 @@ public:
     void setShowPlot(bool enabled) noexcept { m_state.show_plot = enabled; }
 
     [[nodiscard]] keel::u64 currentPage() const noexcept { return m_state.current_page; }
-    void setCurrentPage(keel::u64 page) noexcept { m_state.current_page = page; }
+    void setCurrentPage(keel::u64 page) noexcept {
+        m_state.current_page = page;
+        m_state.slice_dirty_from_page = true;
+    }
+
+    [[nodiscard]] const SliceSpec& sliceSpec() const noexcept { return m_state.slice; }
+    void setSliceSpec(SliceSpec spec) noexcept {
+        m_state.slice = keel::move(spec);
+        m_state.slice_dirty_from_page = false;
+    }
+    void setSliceAxes(keel::u32 row_dim, keel::u32 col_dim) noexcept {
+        if (row_dim == col_dim) {
+            return;
+        }
+        m_state.slice.row_dim = row_dim;
+        m_state.slice.col_dim = col_dim;
+        m_state.slice_dirty_from_page = false;
+        m_state.scroll_row = 0.0;
+        m_state.scroll_col = 0.0;
+        m_state.col_widths.clear();
+        cancelCellEdit();
+    }
+    void swapSliceAxes() noexcept {
+        setSliceAxes(m_state.slice.col_dim, m_state.slice.row_dim);
+    }
 
     [[nodiscard]] keel::u64 statsFetchedPage() const noexcept { return m_state.stats_fetched_page; }
+    [[nodiscard]] keel::u64 statsFetchedSliceKey() const noexcept { return m_state.stats_fetched_key; }
 
     [[nodiscard]] NotationMode notation() const noexcept { return m_state.notation; }
     void setNotation(NotationMode mode) noexcept { m_state.notation = mode; }

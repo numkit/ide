@@ -884,7 +884,91 @@ int main() {
         const guikit::Rect not_r = drv.GetBounds("NOTATION");
         CHECK(slice_r.w > 1.0f && min_r.w > 1.0f && not_r.w > 1.0f);
         CHECK(slice_r.y > not_r.Bottom());
-        CHECK(keel::abs(slice_r.Center().y - min_r.Center().y) < 8.0f);
+        CHECK(min_r.y > slice_r.Bottom());
+        CHECK(drv.ContainsText("(:, :, 2)"));
+    }
+
+    // ── Test 3a: Arbitrary N-D SliceSpec Axes (`d1 x d3`, Transpose `↔`, Slice Stats & Edit) ─
+    {
+        // Protocol wire round-trip check for SliceSpec
+        VarTileRequest treq_in;
+        treq_in.root_name = keel::String::from("V3");
+        treq_in.row0 = 0u;
+        treq_in.col0 = 0u;
+        treq_in.rows = 4u;
+        treq_in.cols = 3u;
+        treq_in.slice.row_dim = 0u;
+        treq_in.slice.col_dim = 2u;
+        treq_in.slice.indices.push_back(0u);
+        treq_in.slice.indices.push_back(1u);
+        treq_in.slice.indices.push_back(0u);
+        auto enc_t = encode_var_tile_req(77u, treq_in);
+        CHECK(enc_t.is_ok());
+        if (enc_t.is_ok()) {
+            auto dec_t = decode_var_tile_req(enc_t.value().bytes());
+            CHECK(dec_t.is_ok());
+            if (dec_t.is_ok()) {
+                CHECK(dec_t.value().slice == treq_in.slice);
+            }
+        }
+
+        // Switch V3 (4x5x3) to slice `(:, 2, :)` (row_dim = 0, col_dim = 2, d2 = 1 -> 1-based 2):
+        // Values: col 1 = [5,6,7,8], col 2 = [25,26,27,28], col 3 = [45,46,47,48], min=5, max=48, n=12.
+        if (InspectorDocument* doc = app.inspectorPanel().activeDocument()) {
+            SliceSpec sp;
+            sp.row_dim = 0u;
+            sp.col_dim = 2u;
+            sp.indices.push_back(0u);
+            sp.indices.push_back(1u);
+            sp.indices.push_back(0u);
+            doc->matrix_view.setSliceSpec(keel::move(sp));
+        }
+        CHECK(pumpUntil(drv, app, [&]() {
+            return drv.ContainsText("(:, 2, :)") &&
+                   drv.Exists("4x3") &&
+                   drv.Exists("5.0000") &&
+                   drv.Exists("25.0000") &&
+                   drv.Exists("48.0000") &&
+                   drv.ContainsText("(1,2,1) = 5");
+        }));
+
+        // Click the procedural Swap icon button situated immediately left of the column axis select (`d3 (3)`)
+        const guikit::Rect row_ax_r = drv.GetBounds("d1 (4)");
+        const guikit::Rect col_ax_r = drv.GetBounds("d3 (3)");
+        CHECK(row_ax_r.w > 1.0f && col_ax_r.w > 1.0f && col_ax_r.x > row_ax_r.Right());
+        drv.Click({col_ax_r.x - 24.0f, col_ax_r.Center().y});
+        CHECK(pumpUntil(drv, app, [&]() {
+            const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            return doc && doc->matrix_view.sliceSpec().row_dim == 2u &&
+                   doc->matrix_view.sliceSpec().col_dim == 0u &&
+                   drv.ContainsText("(:, 2, :)'") &&
+                   drv.Exists("3x4") &&
+                   drv.Exists("25.0000") &&
+                   drv.Exists("48.0000");
+        }));
+
+        // Edit cell at grid (row=2, col=1) -> 0-based (r=1, c=0) on `(:, 2, :)'` => V3(1, 2, 2) = 25 -> 999
+        const guikit::Rect cell25_r = drv.GetBounds("25.0000");
+        CHECK(cell25_r.w > 1.0f);
+        drv.Click(cell25_r.Center());
+        CHECK(pumpUntil(drv, app, [&]() {
+            return drv.ContainsText("(1,2,2) = 25");
+        }));
+        drv.PressKey(guikit::Key::Enter);
+        drv.Settle(3u);
+        {
+            const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            CHECK(doc && doc->matrix_view.isEditingCell());
+        }
+        drv.TypeText("999");
+        drv.PressKey(guikit::Key::Enter);
+        CHECK(pumpUntil(drv, app, [&]() {
+            return drv.Exists("999.0000") && drv.ContainsText("(1,2,2) = 999");
+        }));
+
+        // Verify V3(1,2,2) was updated cleanly in the engine without touching V3(2,2,1) (= 6)
+        CHECK(drv.Exists("6.0000"));
+        CHECK(drv.Exists("48.0000"));
     }
 
     // ── Test 3b: Multi-client standalone EngineSession::connect + VariableInspectorView ─

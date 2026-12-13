@@ -368,13 +368,30 @@ void VariableInspectorView::render(
 
         InspectorDocument& doc = *m_doc;
 
-        // ── 3. Recessed Sunken Info Strip (Breadcrumbs | N-D Slice | Live Summary Stats) ─
+        // ── 2b. Dedicated N-D Slice Toolbar (3D+ arrays only) ────────────────
         const bool show_breadcrumbs = !doc.path.empty() ||
             (doc.has_data && doc.inspect_data.node_kind != InspectNodeKind::MatrixOrScalar);
         const bool has_slice = is_matrix_doc && doc.matrix_view.hasSliceControls(doc.inspect_data.self_meta);
         const bool has_stats = is_matrix_doc && doc.matrix_view.hasVisibleStats(doc.inspect_data.self_meta);
 
-        if (show_breadcrumbs || has_slice || has_stats) {
+        if (has_slice) {
+            if (auto slice_bar = guikit::Box(ui, {
+                .direction = guikit::FlexDirection::Row,
+                .gap = 8.0f,
+                .padding = guikit::Padding::Symmetric(10.0f, 4.0f),
+                .align = guikit::Alignment::Center,
+                .width = guikit::SizeMode::Stretch,
+                .height = guikit::SizeMode::Fit,
+                .background = guikit::StateColor{pal.surface}
+            })) {
+                doc.matrix_view.renderSliceControls(ui, doc.inspect_data.self_meta);
+            }
+
+            guikit::Separator(ui);
+        }
+
+        // ── 3. Recessed Sunken Info Strip (Breadcrumbs | Live Summary Stats) ─
+        if (show_breadcrumbs || has_stats) {
             if (auto sunken = guikit::Box(ui, {
                 .direction = guikit::FlexDirection::Row,
                 .gap = 12.0f,
@@ -410,18 +427,7 @@ void VariableInspectorView::render(
                     }
                 }
 
-                if (show_breadcrumbs && (has_slice || has_stats)) {
-                    guikit::Text(ui, "|", {
-                        .role = guikit::TextRole::CodeSmall,
-                        .variant = guikit::UiVariant::Muted
-                    });
-                }
-
-                if (has_slice) {
-                    doc.matrix_view.renderSliceControls(ui, doc.inspect_data.self_meta);
-                }
-
-                if (has_slice && has_stats) {
+                if (show_breadcrumbs && has_stats) {
                     guikit::Text(ui, "|", {
                         .role = guikit::TextRole::CodeSmall,
                         .variant = guikit::UiVariant::Muted
