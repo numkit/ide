@@ -23,9 +23,7 @@
 #include <guikit/style/state_color.hpp>
 #include <guikit/surfaces/box.hpp>
 #include <keel/arena.h>
-#include <keel/bits.h>
 #include <keel/format.h>
-#include <keel/fs.h>
 #include <keel/math.h>
 #include <keel/memory.h>
 
@@ -452,154 +450,6 @@ void requestVisibleTiles(
     }
 }
 
-void appendJsonEscaped(keel::String& out, keel::StringRef s) {
-    out.push_back('"');
-    for (keel::usize i = 0u; i < s.size(); ++i) {
-        const char ch = s[i];
-        if (ch == '"') out.append("\\\"");
-        else if (ch == '\\') out.append("\\\\");
-        else if (ch == '\n') out.append("\\n");
-        else if (ch == '\r') out.append("\\r");
-        else if (ch == '\t') out.append("\\t");
-        else out.push_back(ch);
-    }
-    out.push_back('"');
-}
-
-void appendCsvEscapedCell(keel::String& out, keel::StringRef cell, char sep_char, bool force_quote = false) {
-    bool needs_quote = force_quote;
-    if (!needs_quote) {
-        for (keel::usize i = 0u; i < cell.size(); ++i) {
-            const char ch = cell[i];
-            if (ch == sep_char || ch == '"' || ch == '\n' || ch == '\r') {
-                needs_quote = true;
-                break;
-            }
-        }
-    }
-    if (!needs_quote) {
-        out.append(cell);
-        return;
-    }
-    out.push_back('"');
-    for (keel::usize i = 0u; i < cell.size(); ++i) {
-        if (cell[i] == '"') {
-            out.append("\"\"");
-        } else {
-            out.push_back(cell[i]);
-        }
-    }
-    out.push_back('"');
-}
-
-void appendCopyCellDelimited(
-    keel::String& out,
-    const VarTileResponse& tile,
-    keel::u32 lr,
-    keel::u32 lc,
-    NotationMode notation,
-    keel::i32 display_prec,
-    const MatrixCopySettings& settings,
-    char sep_char,
-    keel::Arena& scratch
-) {
-    if (settings.precision_mode == MatrixCopyPrecisionMode::Full) {
-        const keel::String cell = formatTileCellForEdit(tile, lr, lc);
-        appendCsvEscapedCell(out, cell.as_ref(), sep_char, false);
-        return;
-    }
-    const keel::i32 prec = (settings.precision_mode == MatrixCopyPrecisionMode::Custom)
-        ? keel::clamp(settings.custom_precision, 0, 15)
-        : keel::clamp(display_prec, 0, 15);
-    scratch.reset();
-    const keel::StringRef cell = formatTileCell(tile, lr, lc, notation, prec, scratch);
-    appendCsvEscapedCell(out, cell, sep_char, false);
-}
-
-void appendCopyCellJson(
-    keel::String& out,
-    const VarTileResponse& tile,
-    keel::u32 lr,
-    keel::u32 lc,
-    NotationMode notation,
-    keel::i32 display_prec,
-    const MatrixCopySettings& settings,
-    keel::Arena& scratch
-) {
-    if (tile.dtype == WireDType::Logical) {
-        scratch.reset();
-        out.append(formatTileCell(tile, lr, lc, NotationMode::Auto, 4, scratch));
-        return;
-    }
-    if (tile.dtype != WireDType::Complex64) {
-        keel::f64 v = 0.0;
-        bool is_nan = false;
-        bool is_inf = false;
-        if (extractTileNumericScalar(tile, lr, lc, v, is_nan, is_inf)) {
-            if (is_nan || is_inf) {
-                out.append("null");
-            } else if (settings.precision_mode == MatrixCopyPrecisionMode::Full) {
-                const keel::String cell = formatTileCellForEdit(tile, lr, lc);
-                out.append(cell);
-            } else {
-                const keel::i32 prec = (settings.precision_mode == MatrixCopyPrecisionMode::Custom)
-                    ? keel::clamp(settings.custom_precision, 0, 15)
-                    : keel::clamp(display_prec, 0, 15);
-                scratch.reset();
-                out.append(formatTileCell(tile, lr, lc, notation, prec, scratch));
-            }
-            return;
-        }
-    }
-    if (settings.precision_mode == MatrixCopyPrecisionMode::Full) {
-        const keel::String cell = formatTileCellForEdit(tile, lr, lc);
-        appendJsonEscaped(out, cell.as_ref());
-        return;
-    }
-    const keel::i32 prec = (settings.precision_mode == MatrixCopyPrecisionMode::Custom)
-        ? keel::clamp(settings.custom_precision, 0, 15)
-        : keel::clamp(display_prec, 0, 15);
-    scratch.reset();
-    appendJsonEscaped(out, formatTileCell(tile, lr, lc, notation, prec, scratch));
-}
-
-[[nodiscard]] keel::String formatTileForClipboard(
-    const VarTileResponse& tile,
-    NotationMode notation,
-    keel::i32 display_prec,
-    const MatrixCopySettings& settings
-) {
-    const keel::u32 rows = tile.tile_rows;
-    const keel::u32 cols = tile.tile_cols;
-    keel::Arena scratch(8192u);
-    keel::String out;
-    out.reserve(keel::as<keel::usize>(rows) * keel::as<keel::usize>(cols) * 8u + 32u);
-
-    if (settings.format == MatrixCopyFormat::Json) {
-        out.append("[\n");
-        for (keel::u32 r = 0u; r < rows; ++r) {
-            out.append("  [");
-            for (keel::u32 c = 0u; c < cols; ++c) {
-                if (c > 0u) out.append(", ");
-                appendCopyCellJson(out, tile, r, c, notation, display_prec, settings, scratch);
-            }
-            out.append((r + 1u < rows) ? "],\n" : "]\n");
-        }
-        out.append("]");
-        return out;
-    }
-
-    const char sep_char = (settings.format == MatrixCopyFormat::Csv) ? ',' : '\t';
-    for (keel::u32 r = 0u; r < rows; ++r) {
-        if (r > 0u) out.push_back('\n');
-        for (keel::u32 c = 0u; c < cols; ++c) {
-            if (c > 0u) out.push_back(sep_char);
-            appendCopyCellDelimited(out, tile, r, c, notation, display_prec, settings, sep_char, scratch);
-        }
-    }
-    return out;
-}
-
 [[nodiscard]] bool isRectFullyCached(
     MatrixGridState& st,
     keel::u64 page,
@@ -629,56 +479,6 @@ void appendCopyCellJson(
     return true;
 }
 
-[[nodiscard]] keel::String formatCachedRectForClipboard(
-    MatrixGridState& st,
-    keel::u64 page,
-    keel::u64 r0,
-    keel::u64 r1,
-    keel::u64 c0,
-    keel::u64 c1,
-    const MatrixCopySettings& settings
-) {
-    const keel::u64 copy_rows = r1 - r0 + 1u;
-    const keel::u64 copy_cols = c1 - c0 + 1u;
-    keel::Arena scratch(8192u);
-    keel::String out;
-    out.reserve(keel::as<keel::usize>(copy_rows) * keel::as<keel::usize>(copy_cols) * 8u + 32u);
-
-    if (settings.format == MatrixCopyFormat::Json) {
-        out.append("[\n");
-        for (keel::u64 r = r0; r <= r1; ++r) {
-            out.append("  [");
-            for (keel::u64 c = c0; c <= c1; ++c) {
-                if (c > c0) out.append(", ");
-                keel::u32 lr = 0u;
-                keel::u32 lc = 0u;
-                if (const VarTileResponse* tile = lookupCellInCache(st, page, r, c, lr, lc)) {
-                    appendCopyCellJson(out, *tile, lr, lc, st.notation, st.precision, settings, scratch);
-                } else {
-                    out.append("null");
-                }
-            }
-            out.append((r < r1) ? "],\n" : "]\n");
-        }
-        out.append("]");
-        return out;
-    }
-
-    const char sep_char = (settings.format == MatrixCopyFormat::Csv) ? ',' : '\t';
-    for (keel::u64 r = r0; r <= r1; ++r) {
-        if (r > r0) out.push_back('\n');
-        for (keel::u64 c = c0; c <= c1; ++c) {
-            if (c > c0) out.push_back(sep_char);
-            keel::u32 lr = 0u;
-            keel::u32 lc = 0u;
-            if (const VarTileResponse* tile = lookupCellInCache(st, page, r, c, lr, lc)) {
-                appendCopyCellDelimited(out, *tile, lr, lc, st.notation, st.precision, settings, sep_char, scratch);
-            }
-        }
-    }
-    return out;
-}
-
 void flushPendingClipboard(guikit::Context& ui, MatrixGridState& st) {
     if (st.pending_clipboard_text.has_value()) {
         ui.SetClipboardText(st.pending_clipboard_text->as_ref());
@@ -686,17 +486,24 @@ void flushPendingClipboard(guikit::Context& ui, MatrixGridState& st) {
     }
 }
 
+enum class CopyScope : keel::u8 {
+    Selection = 0,
+    SelectionOrAll = 1,
+    WholeMatrix = 2
+};
+
 void copyMatrixOrSelection(
     guikit::Context& ui,
     EngineSession& session,
     MatrixGridState& st,
     keel::StringRef root_name,
     keel::ArrayRef<InspectStep> path,
+    WireDType dtype,
     keel::u64 page,
     keel::u64 total_rows,
     keel::u64 total_cols,
     const MatrixCopySettings& settings,
-    bool force_whole_if_single
+    CopyScope scope
 ) {
     if (total_rows == 0u || total_cols == 0u) {
         return;
@@ -707,13 +514,13 @@ void copyMatrixOrSelection(
     keel::u64 c0 = 0u;
     keel::u64 c1 = total_cols - 1u;
 
-    if (st.has_selection) {
+    if (scope != CopyScope::WholeMatrix && st.has_selection) {
         const keel::u64 sr0 = keel::min(st.sel_anchor_row, st.sel_active_row);
         const keel::u64 sr1 = keel::max(st.sel_anchor_row, st.sel_active_row);
         const keel::u64 sc0 = keel::min(st.sel_anchor_col, st.sel_active_col);
         const keel::u64 sc1 = keel::max(st.sel_anchor_col, st.sel_active_col);
         const bool multi = (sr1 > sr0) || (sc1 > sc0);
-        if (!force_whole_if_single || multi) {
+        if (scope == CopyScope::Selection || multi) {
             r0 = sr0;
             r1 = sr1;
             c0 = sc0;
@@ -738,7 +545,15 @@ void copyMatrixOrSelection(
 
     // Fast synchronous path when every tile covering [r0..r1] x [c0..c1] is already cached.
     if (isRectFullyCached(st, page, r0, r1, c0, c1)) {
-        const keel::String out = formatCachedRectForClipboard(st, page, r0, r1, c0, c1, settings);
+        const MatrixCellLookupFn cache_lookup = [&st, page, r0, c0](keel::u64 dr, keel::u64 dc) noexcept -> MatrixCellLocation {
+            keel::u32 lr = 0u;
+            keel::u32 lc = 0u;
+            const VarTileResponse* tile = lookupCellInCache(st, page, r0 + dr, c0 + dc, lr, lc);
+            return MatrixCellLocation{tile, lr, lc};
+        };
+        const keel::String out = serializeMatrixRect(
+            copy_rows, copy_cols, dtype, cache_lookup, st.notation, st.precision, settings
+        );
         ui.SetClipboardText(out.as_ref());
         st.mutation_error.clear();
         return;
@@ -784,7 +599,7 @@ void copyMatrixOrSelection(
                 return;
             }
             st_ptr->mutation_error.clear();
-            st_ptr->pending_clipboard_text = formatTileForClipboard(
+            st_ptr->pending_clipboard_text = serializeTileForClipboard(
                 tile, notation_snap, display_prec_snap, settings_snap
             );
         }
@@ -795,136 +610,6 @@ void copyMatrixOrSelection(
     } else {
         st.mutation_error = keel::String::from("Copy failed: could not send request");
     }
-}
-
-[[nodiscard]] bool writeTileExportFile(
-    MatrixExportFormat fmt,
-    keel::StringRef file_path,
-    keel::StringRef var_name,
-    const WorkspaceVarEntry& meta,
-    const VarTileResponse& tile,
-    keel::String& err_out
-) {
-    const keel::u32 rows = tile.tile_rows;
-    const keel::u32 cols = tile.tile_cols;
-
-    if (fmt == MatrixExportFormat::NumpyNpy) {
-        const keel::String dict = keel::format(
-            "{{'descr': '<f8', 'fortran_order': False, 'shape': ({}, {}), }}",
-            rows,
-            cols
-        );
-        // Header total (10 bytes preamble + dict + padding + '\n') must be 64-byte aligned.
-        const keel::usize unpadded = 10u + dict.size() + 1u;
-        const keel::usize rem = unpadded % 64u;
-        const keel::usize pad = (rem == 0u) ? 0u : (64u - rem);
-        keel::String header = dict.clone();
-        for (keel::usize i = 0u; i < pad; ++i) {
-            header.push_back(' ');
-        }
-        header.push_back('\n');
-
-        const keel::usize elem_count = keel::as<keel::usize>(rows) * cols;
-        keel::Array<keel::u8> bytes;
-        bytes.reserve(10u + header.size() + elem_count * 8u);
-        const keel::u8 magic[8] = {0x93u, 'N', 'U', 'M', 'P', 'Y', 1u, 0u};
-        bytes.append(keel::ByteRef(magic, 8u));
-        keel::u8 hlen[2]{};
-        keel::write_le16(hlen, keel::as<keel::u16>(header.size()));
-        bytes.append(keel::ByteRef(hlen, 2u));
-        bytes.append(keel::ByteRef(reinterpret_cast<const keel::u8*>(header.data()), header.size()));
-
-        keel::u8 fbuf[8]{};
-        for (keel::u32 r = 0u; r < rows; ++r) {
-            for (keel::u32 c = 0u; c < cols; ++c) {
-                keel::f64 v = 0.0;
-                bool is_nan = false;
-                bool is_inf = false;
-                if (!extractTileNumericScalar(tile, r, c, v, is_nan, is_inf)) {
-                    v = 0.0;
-                }
-                keel::write_le64(fbuf, keel::bit_cast<keel::u64>(v));
-                bytes.append(keel::ByteRef(fbuf, 8u));
-            }
-        }
-        auto wres = keel::fs_write_file(file_path, bytes.as_ref());
-        if (wres.is_err()) {
-            err_out = keel::String::from(keel::error_message(wres.error()));
-            return false;
-        }
-        return true;
-    }
-
-    keel::Arena scratch(4096u);
-    keel::String text;
-    if (fmt == MatrixExportFormat::Csv || fmt == MatrixExportFormat::Tsv) {
-        const char sep_char = (fmt == MatrixExportFormat::Csv) ? ',' : '\t';
-        const bool force_quote = (tile.dtype == WireDType::String || tile.dtype == WireDType::Char);
-        for (keel::u32 r = 0u; r < rows; ++r) {
-            if (r > 0u) text.push_back('\n');
-            for (keel::u32 c = 0u; c < cols; ++c) {
-                if (c > 0u) text.push_back(sep_char);
-                const keel::String cell = formatTileCellForEdit(tile, r, c);
-                appendCsvEscapedCell(text, cell.as_ref(), sep_char, force_quote);
-            }
-        }
-    } else if (fmt == MatrixExportFormat::Json) {
-        text.append("{\n  \"name\": ");
-        appendJsonEscaped(text, var_name);
-        text.append(",\n  \"class\": ");
-        appendJsonEscaped(text, meta.class_name.as_ref());
-        text.append(",\n  \"dims\": [");
-        for (keel::usize i = 0u; i < meta.dims.size(); ++i) {
-            if (i > 0u) text.append(", ");
-            keel::format_into(text, "{}", meta.dims[i]);
-        }
-        text.append("],\n  \"data\": [\n");
-        for (keel::u32 r = 0u; r < rows; ++r) {
-            text.append("    [");
-            for (keel::u32 c = 0u; c < cols; ++c) {
-                if (c > 0u) text.append(", ");
-                keel::f64 v = 0.0;
-                bool is_nan = false;
-                bool is_inf = false;
-                if (tile.dtype != WireDType::Complex64 &&
-                    tile.dtype != WireDType::Logical &&
-                    extractTileNumericScalar(tile, r, c, v, is_nan, is_inf)) {
-                    if (is_nan || is_inf) {
-                        text.append("null");
-                    } else {
-                        keel::format_into(text, "{:.15g}", v);
-                    }
-                } else if (tile.dtype == WireDType::Logical) {
-                    scratch.reset();
-                    text.append(formatTileCell(tile, r, c, NotationMode::Auto, 4, scratch));
-                } else {
-                    const keel::String cell = formatTileCellForEdit(tile, r, c);
-                    appendJsonEscaped(text, cell.as_ref());
-                }
-            }
-            text.append((r + 1u < rows) ? "],\n" : "]\n");
-        }
-        text.append("  ]\n}\n");
-    } else if (fmt == MatrixExportFormat::NumkitScript) {
-        keel::format_into(text, "% NumKit export\n{} = [\n", var_name);
-        for (keel::u32 r = 0u; r < rows; ++r) {
-            text.append("  ");
-            for (keel::u32 c = 0u; c < cols; ++c) {
-                if (c > 0u) text.push_back(' ');
-                const keel::String raw = formatTileCellForEdit(tile, r, c);
-                text.append(formatCellInputToRhs(raw.as_ref(), tile.dtype));
-            }
-            text.append((r + 1u < rows) ? ";\n" : "\n");
-        }
-        text.append("];\n");
-    }
-
-    auto wres = keel::fs_write_text(file_path, text.as_ref());
-    if (wres.is_err()) {
-        err_out = keel::String::from(keel::error_message(wres.error()));
-        return false;
-    }
-    return true;
 }
 
 void submitCellMutation(
@@ -1200,7 +885,7 @@ bool MatrixGridView::requestExportToFile(
                 return;
             }
             keel::String write_err;
-            if (writeTileExportFile(fmt, dest_path.as_ref(), var_copy.as_ref(), meta_copy, tile, write_err)) {
+            if (writeMatrixExportFile(fmt, dest_path.as_ref(), var_copy.as_ref(), meta_copy, tile, write_err)) {
                 st_ptr->mutation_error.clear();
             } else {
                 st_ptr->mutation_error = keel::move(write_err);
@@ -1534,6 +1219,10 @@ void MatrixGridView::renderToolbarControls(
             .shortcut = "2D array",
             .keepOpen = true
         }));
+        keel::discard(cmenu.Radio("Code", st.copy_settings.format, MatrixCopyFormat::Code, {
+            .shortcut = "NumKit / MATLAB",
+            .keepOpen = true
+        }));
 
         cmenu.Separator();
         cmenu.Section("Precision");
@@ -1567,14 +1256,17 @@ void MatrixGridView::renderToolbarControls(
         }
 
         cmenu.Separator();
-        if (cmenu.Item(ui.Format("Copy Now ({})", fmt_label), {.icon = guikit::Icon::Copy()})) {
+        if (cmenu.Item("Copy Now", {
+            .action = guikit::KeyAction::Copy,
+            .icon = guikit::Icon::Copy()
+        })) {
             copy_now = true;
         }
     }
     if (copy_now) {
         copyMatrixOrSelection(
-            ui, session, st, root_name, path, st.current_page, total_rows, total_cols,
-            st.copy_settings, true
+            ui, session, st, root_name, path, meta.dtype, st.current_page, total_rows, total_cols,
+            st.copy_settings, CopyScope::SelectionOrAll
         );
     }
 
@@ -2301,12 +1993,10 @@ void MatrixGridView::render(
                     } else if (!effective_read_only && st.has_selection) {
                         beginInlineEdit(st, page_val, cur_r, cur_c);
                     }
-                } else if (ui.ConsumeShortcut(guikit::KeyChord::Primary(guikit::Key::C))) {
-                    MatrixCopySettings tsv_settings = st.copy_settings;
-                    tsv_settings.format = MatrixCopyFormat::Tsv;
+                } else if (ui.ConsumeAction(guikit::KeyAction::Copy)) {
                     copyMatrixOrSelection(
-                        ui, session, st, root_name, path, page_val, total_rows, total_cols,
-                        tsv_settings, false
+                        ui, session, st, root_name, path, meta.dtype, page_val, total_rows, total_cols,
+                        st.copy_settings, CopyScope::Selection
                     );
                 }
             }
@@ -2389,19 +2079,20 @@ void MatrixGridView::render(
                     beginInlineEdit(st, page_val, st.sel_active_row, st.sel_active_col);
                 }
             }
-            if (menu.Item("Copy Selection (TSV)", {.shortcut = "Ctrl+C", .icon = guikit::Icon::Copy(), .disabled = !st.has_selection})) {
-                MatrixCopySettings tsv_settings = st.copy_settings;
-                tsv_settings.format = MatrixCopyFormat::Tsv;
+            if (menu.Item("Copy Selection", {
+                .action = guikit::KeyAction::Copy,
+                .icon = guikit::Icon::Copy(),
+                .disabled = !st.has_selection
+            })) {
                 copyMatrixOrSelection(
-                    ui, session, st, root_name, path, page_val, total_rows, total_cols,
-                    tsv_settings, false
+                    ui, session, st, root_name, path, meta.dtype, page_val, total_rows, total_cols,
+                    st.copy_settings, CopyScope::Selection
                 );
             }
-            const keel::StringRef ctx_fmt = matrixCopyFormatLabel(st.copy_settings.format);
-            if (menu.Item(ui.Format("Copy as {}", ctx_fmt), {.icon = guikit::Icon::Copy(), .disabled = (total_rows == 0u || total_cols == 0u)})) {
+            if (menu.Item("Copy All", {.icon = guikit::Icon::Copy(), .disabled = (total_rows == 0u || total_cols == 0u)})) {
                 copyMatrixOrSelection(
-                    ui, session, st, root_name, path, page_val, total_rows, total_cols,
-                    st.copy_settings, true
+                    ui, session, st, root_name, path, meta.dtype, page_val, total_rows, total_cols,
+                    st.copy_settings, CopyScope::WholeMatrix
                 );
             }
             menu.Separator();
@@ -2546,13 +2237,15 @@ void MatrixGridView::render(
                 );
             }
 
+            const keel::StringRef copy_sc = ui.ActionShortcut(guikit::KeyAction::Copy);
+            const keel::StringRef copy_key = copy_sc.empty() ? keel::StringRef("Ctrl+C") : copy_sc;
             const keel::StringRef shortcut_tip = is_drillable
                 ? (can_escape_back
-                    ? "Arrows: navigate | Enter / Double-click: drill in | Ctrl+C: copy | Esc: back"
-                    : "Arrows: navigate | Enter / Double-click: drill in | Ctrl+C: copy | Esc: close")
+                    ? ui.Format("Arrows: navigate | Enter / Double-click: drill in | {}: copy | Esc: back", copy_key)
+                    : ui.Format("Arrows: navigate | Enter / Double-click: drill in | {}: copy | Esc: close", copy_key))
                 : (can_escape_back
-                    ? "Arrows: navigate | Enter / F2 / Double-click: edit | Ctrl+C: copy | Esc: back"
-                    : "Arrows: navigate | Enter / F2 / Double-click: edit | Ctrl+C: copy | Esc: close");
+                    ? ui.Format("Arrows: navigate | Enter / F2 / Double-click: edit | {}: copy | Esc: back", copy_key)
+                    : ui.Format("Arrows: navigate | Enter / F2 / Double-click: edit | {}: copy | Esc: close", copy_key));
             keel::discard(guikit::Button(ui, {
                 .icon = guikit::Icon::Info(),
                 .square = true,

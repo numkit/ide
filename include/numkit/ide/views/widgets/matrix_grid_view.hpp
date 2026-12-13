@@ -12,19 +12,11 @@
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
 #include <numkit/ide/ide_protocol.hpp>
+#include <numkit/ide/matrix_serializer.hpp>
 #include <numkit/ide/tile_cache.hpp>
 #include <numkit/ide/value_formatter.hpp>
 
 namespace numkit::ide {
-
-/// Supported file export formats for the Variable Inspector matrix viewer.
-enum class MatrixExportFormat : keel::u8 {
-    Csv = 0,
-    Tsv = 1,
-    Json = 2,
-    NumkitScript = 3,
-    NumpyNpy = 4
-};
 
 /// Bitmask flags controlling which aggregate statistics appear in the live StatsBar.
 enum class StatBarFlag : keel::u32 {

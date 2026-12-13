@@ -112,6 +112,7 @@ keel::StringRef matrixCopyFormatLabel(MatrixCopyFormat fmt) noexcept {
         case MatrixCopyFormat::Csv:  return "CSV";
         case MatrixCopyFormat::Tsv:  return "TSV";
         case MatrixCopyFormat::Json: return "JSON";
+        case MatrixCopyFormat::Code: return "Code";
     }
     return "CSV";
 }
@@ -305,29 +306,35 @@ keel::String formatTileCellForEdit(
     keel::u32 local_row,
     keel::u32 local_col
 ) {
+    auto formatExactFloat = [](keel::f64 v, bool is_f32) -> keel::String {
+        if (keel::is_nan(v)) return keel::String::from("NaN");
+        if (keel::is_inf(v)) return keel::String::from((v < 0.0) ? "-Inf" : "Inf");
+        if (v == 0.0) v = 0.0; // normalize -0.0
+        return is_f32 ? keel::format("{:.8g}", v) : keel::format("{:.15g}", v);
+    };
+
     keel::Arena scratch(1024u);
     switch (tile.dtype) {
         case WireDType::Float64: {
             keel::f64 v = 0.0;
             if (readTileTyped(tile, local_row, local_col, v)) {
-                if (keel::is_nan(v)) return keel::String::from("NaN");
-                if (keel::is_inf(v)) return keel::String::from((v < 0.0) ? "-Inf" : "Inf");
-                return keel::format("{:.15g}", v);
+                return formatExactFloat(v, false);
             }
             return {};
         }
         case WireDType::Float32: {
             keel::f32 v = 0.0f;
             if (readTileTyped(tile, local_row, local_col, v)) {
-                return keel::format("{:.8g}", keel::as<keel::f64>(v));
+                return formatExactFloat(keel::as<keel::f64>(v), true);
             }
             return {};
         }
         case WireDType::Complex64: {
             keel::c64 z{};
             if (readTileTyped(tile, local_row, local_col, z)) {
-                const keel::String re = keel::format("{:.15g}", z.re);
-                const keel::String im = keel::format("{:.15g}", keel::abs(z.im));
+                const keel::String re = formatExactFloat(z.re, false);
+                const keel::f64 abs_im = (z.im == 0.0) ? 0.0 : keel::abs(z.im);
+                const keel::String im = formatExactFloat(abs_im, false);
                 return keel::format("{}{}{}i", re, (z.im < 0.0) ? "-" : "+", im);
             }
             return {};

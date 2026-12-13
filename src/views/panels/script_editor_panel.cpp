@@ -876,7 +876,7 @@ void ScriptEditorPanel::renderDocument(
         }
 
         if (ed_res.focused) {
-            if (ui.ConsumeShortcut(guikit::KeyChord::Primary(guikit::Key::S, true))) {
+            if (ui.ConsumeAction(guikit::KeyAction::SaveAs)) {
                 for (keel::usize i = 0u; i < m_docs.size(); ++i) {
                     if (m_docs[i].get() == &doc) {
                         if (saveDocumentAs(i, window) && on_saved) {
@@ -885,7 +885,7 @@ void ScriptEditorPanel::renderDocument(
                         break;
                     }
                 }
-            } else if (ui.ConsumeShortcut(guikit::KeyChord::Primary(guikit::Key::S))) {
+            } else if (ui.ConsumeAction(guikit::KeyAction::Save)) {
                 for (keel::usize i = 0u; i < m_docs.size(); ++i) {
                     if (m_docs[i].get() == &doc) {
                         if (saveDocument(i, window) && on_saved) {

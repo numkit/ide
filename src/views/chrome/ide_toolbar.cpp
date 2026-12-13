@@ -26,13 +26,13 @@ void IdeToolbar::render(
             .size = guikit::UiSize::Sm
         })) {
             if (auto file = mb.Menu("File")) {
-                if (file.Item("New Script", {.shortcut = "Ctrl+N", .icon = guikit::Icon::Plus()})) {
+                if (file.Item("New Script", {.action = guikit::KeyAction::New, .icon = guikit::Icon::Plus()})) {
                     if (cb.on_new_script) {
                         cb.on_new_script();
                     }
                 }
                 if (window != nullptr) {
-                    if (file.Item("Open Script...", {.shortcut = "Ctrl+O", .icon = guikit::Icon::Folder()})) {
+                    if (file.Item("Open Script...", {.action = guikit::KeyAction::Open, .icon = guikit::Icon::Folder()})) {
                         const guikit::FileDialogFilter filters[2] = {
                             {.name = "NumKit / MATLAB Scripts", .pattern = "*.m;*.nk"},
                             {.name = "All Files", .pattern = "*.*"}
@@ -49,7 +49,7 @@ void IdeToolbar::render(
                     }
                 }
                 if (file.Item("Save Script", {
-                    .shortcut = "Ctrl+S",
+                    .action = guikit::KeyAction::Save,
                     .icon = guikit::Icon::Save(),
                     .disabled = !has_active_doc
                 })) {
@@ -58,7 +58,7 @@ void IdeToolbar::render(
                     }
                 }
                 if (file.Item("Save Script As...", {
-                    .shortcut = "Ctrl+Shift+S",
+                    .action = guikit::KeyAction::SaveAs,
                     .icon = guikit::Icon::SaveAs(),
                     .disabled = !has_active_doc
                 })) {

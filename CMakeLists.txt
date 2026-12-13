@@ -115,6 +115,7 @@ endif()
 # ── 4. Library: numkit_ide_core ─────────────────────────────────────────────
 set(NUMKIT_IDE_CORE_SOURCES
     src/value_formatter.cpp
+    src/matrix_serializer.cpp
     src/tile_cache.cpp
     src/engine_session.cpp
     src/ide_session_state.cpp

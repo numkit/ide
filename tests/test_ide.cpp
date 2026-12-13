@@ -5,6 +5,7 @@
 #include <keel/fs.h>
 #include <keel/io.h>
 #include <keel/json.h>
+#include <keel/memory.h>
 #include <keel/process.h>
 #include <keel/time.h>
 #include <numkit/ide/ide_app.hpp>
@@ -480,16 +481,17 @@ int main() {
         CHECK(drv.Exists("Full (Lossless)"));
         CHECK(drv.Exists("Match Display"));
         CHECK(drv.Exists("JSON"));
+        CHECK(drv.Exists("Code"));
 
         CHECK(drv.Click("JSON"));
         drv.Settle(2u);
         CHECK(drv.Exists("Match Display")); // keepOpen kept dropdown open
         CHECK(drv.Click("Match Display"));
         drv.Settle(2u);
-        CHECK(drv.Exists("Copy Now (JSON)"));
+        CHECK(drv.Exists("Copy Now"));
 
         drv.GetContext().SetClipboardText("");
-        CHECK(drv.Click("Copy Now (JSON)"));
+        CHECK(drv.Click("Copy Now"));
         CHECK(pumpUntil(drv, app, [&]() {
             const keel::String clip = drv.GetContext().GetClipboardText();
             return !clip.empty() && clip.as_ref().starts_with("[");
@@ -548,6 +550,130 @@ int main() {
             return !drv.GetContext().GetClipboardText().empty();
         }));
         CHECK(drv.GetContext().GetClipboardText().as_ref().starts_with("3.14159265358979\t0.333333333333333"));
+
+        // 4. Copy as Code (NumKit/MATLAB literal): 1x2 vector, 2x3 real matrix, and 2x2 complex matrix + engine eval round-trip!
+        app.inspectorPanel().view().setCopySettings({MatrixCopyFormat::Code, MatrixCopyPrecisionMode::Custom, 2});
+        drv.Settle(2u);
+        drv.GetContext().SetClipboardText("");
+        CHECK(drv.Click("Code"));
+        CHECK(pumpUntil(drv, app, [&]() {
+            return !drv.GetContext().GetClipboardText().empty();
+        }));
+        CHECK(drv.GetContext().GetClipboardText() == "[3.14, 0.33]");
+
+        keel::discard(app.session().eval(
+            "C_code = [1, 2, 3; 4, 5, 6]; "
+            "Z_code = [1+0i, -0.5+0.25i; 2-3i, complex(1, NaN)];"
+        ));
+        CHECK(pumpUntil(drv, app, [&]() {
+            if (app.session().isBusy()) return false;
+            bool has_c = false;
+            bool has_z = false;
+            const auto ws = app.session().workspace();
+            for (keel::usize i = 0u; i < ws.size(); ++i) {
+                if (ws[i].name == "C_code") has_c = true;
+                if (ws[i].name == "Z_code") has_z = true;
+            }
+            return has_c && has_z;
+        }));
+
+        app.inspectorPanel().view().setCopySettings({MatrixCopyFormat::Code, MatrixCopyPrecisionMode::Full, 6});
+        app.inspectorPanel().openVariable("C_code");
+        CHECK(pumpUntil(drv, app, [&]() {
+            const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            return doc && doc->root_name == "C_code" && doc->has_data && drv.Exists("6.0000");
+        }));
+        drv.GetContext().SetClipboardText("");
+        CHECK(drv.Click("Code"));
+        CHECK(pumpUntil(drv, app, [&]() {
+            return !drv.GetContext().GetClipboardText().empty();
+        }));
+        CHECK(drv.GetContext().GetClipboardText() == "[1, 2, 3; ...\n 4, 5, 6]");
+
+        // Ctrl+C on the focused grid follows the active copy format (`Code`) and dynamic `guikit::KeyAction::Copy` keymap
+        {
+            const guikit::Rect cell6_r = drv.GetBounds("6.0000");
+            CHECK(cell6_r.w > 1.0f);
+            drv.Click(cell6_r.Center());
+            drv.Settle(2u);
+            drv.GetContext().SetClipboardText("");
+            drv.GetContext().OnKeyDown(guikit::Key::C, {.ctrl = true});
+            drv.GetContext().OnKeyUp(guikit::Key::C, {});
+            drv.Settle(2u);
+            CHECK(drv.GetContext().GetClipboardText() == "[6]");
+
+            // Remapping KeyAction::Copy in Context::GetKeymap() must automatically update both grid shortcut & SplitButton badge!
+            guikit::Keymap saved_km = drv.GetContext().GetKeymap();
+            guikit::Keymap custom_km = saved_km;
+            custom_km.Bind(guikit::KeyAction::Copy, guikit::KeyChord(guikit::Key::C, false, false, true)); // Alt+C
+            drv.GetContext().SetKeymap(custom_km);
+            drv.Settle(2u);
+
+            drv.GetContext().SetClipboardText("");
+            drv.GetContext().OnKeyDown(guikit::Key::C, {.alt = true});
+            drv.GetContext().OnKeyUp(guikit::Key::C, {});
+            drv.Settle(2u);
+            CHECK(drv.GetContext().GetClipboardText() == "[6]");
+
+            const guikit::Rect code_btn_r = drv.GetBounds("Code");
+            CHECK(code_btn_r.w > 1.0f);
+            drv.Click({code_btn_r.Right() + 16.0f, code_btn_r.Center().y});
+            drv.Settle(2u);
+            CHECK(drv.Exists("Copy Now"));
+            CHECK(drv.Exists("Alt+C"));
+            drv.PressKey(guikit::Key::Escape);
+            drv.Settle(2u);
+
+            drv.GetContext().SetKeymap(saved_km);
+            drv.Settle(1u);
+        }
+
+        // Negative zero (`-0.0`) normalization across Full CSV/Code
+        {
+            VarTileResponse neg_zero_tile{};
+            neg_zero_tile.dtype = WireDType::Float64;
+            neg_zero_tile.tile_rows = 1u;
+            neg_zero_tile.tile_cols = 2u;
+            const keel::f64 vals[2] = {-0.0, 1.5};
+            neg_zero_tile.raw_bytes.resize(sizeof(vals));
+            keel::mem_copy(neg_zero_tile.raw_bytes.data(), vals, sizeof(vals));
+            CHECK(serializeTileForClipboard(
+                neg_zero_tile, NotationMode::Fixed, 4,
+                {MatrixCopyFormat::Csv, MatrixCopyPrecisionMode::Full, 6}
+            ) == "0,1.5");
+            CHECK(serializeTileForClipboard(
+                neg_zero_tile, NotationMode::Fixed, 4,
+                {MatrixCopyFormat::Code, MatrixCopyPrecisionMode::Full, 6}
+            ) == "[0, 1.5]");
+        }
+
+        app.inspectorPanel().openVariable("Z_code");
+        CHECK(pumpUntil(drv, app, [&]() {
+            const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            return doc && doc->root_name == "Z_code" && doc->has_data && drv.ContainsText("1.0000+0.0000i");
+        }));
+        drv.GetContext().SetClipboardText("");
+        CHECK(drv.Click("Code"));
+        CHECK(pumpUntil(drv, app, [&]() {
+            return !drv.GetContext().GetClipboardText().empty();
+        }));
+        {
+            const keel::String z_clip = drv.GetContext().GetClipboardText();
+            CHECK(z_clip == "[1+0i, -0.5+0.25i; ...\n 2-3i, complex(1, NaN)]");
+            const keel::String rt_cmd = keel::format(
+                "Z_rt = {}; Z_rt_ok = double(isequaln(Z_rt, Z_code));",
+                z_clip
+            );
+            keel::discard(app.session().eval(rt_cmd.as_ref()));
+            CHECK(pumpUntil(drv, app, [&]() {
+                if (app.session().isBusy()) return false;
+                const auto ws = app.session().workspace();
+                for (keel::usize i = 0u; i < ws.size(); ++i) {
+                    if (ws[i].name == "Z_rt_ok" && ws[i].preview == "1") return true;
+                }
+                return false;
+            }));
+        }
 
         // Restore default copy settings and reopen `M` for export test below
         app.inspectorPanel().view().setCopySettings({MatrixCopyFormat::Csv, MatrixCopyPrecisionMode::Full, 6});
@@ -2320,7 +2446,7 @@ int main() {
                     app1.setInspectMode(IdeSurfaceMode::SeparateWindow);
                     app1.editorPanel().setStopOnError(true);
                     app1.inspectorPanel().view().setCopySettings({
-                        MatrixCopyFormat::Json,
+                        MatrixCopyFormat::Code,
                         MatrixCopyPrecisionMode::Custom,
                         3
                     });
@@ -2354,7 +2480,7 @@ int main() {
                     CHECK(keel::abs(app2.commandPanel().consoleZoom() - 1.45f) < 0.01f);
                     CHECK(app2.inspectMode() == IdeSurfaceMode::SeparateWindow);
                     CHECK(app2.editorPanel().stopOnError());
-                    CHECK(app2.inspectorPanel().view().copySettings().format == MatrixCopyFormat::Json);
+                    CHECK(app2.inspectorPanel().view().copySettings().format == MatrixCopyFormat::Code);
                     CHECK(app2.inspectorPanel().view().copySettings().precision_mode == MatrixCopyPrecisionMode::Custom);
                     CHECK(app2.inspectorPanel().view().copySettings().custom_precision == 3);
                     CHECK(keel::fs_same_file(app2.session().cwd(), sub_cwd.as_ref()));

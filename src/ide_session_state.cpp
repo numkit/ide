@@ -90,6 +90,7 @@ namespace {
         case MatrixCopyFormat::Csv:  return "Csv";
         case MatrixCopyFormat::Tsv:  return "Tsv";
         case MatrixCopyFormat::Json: return "Json";
+        case MatrixCopyFormat::Code: return "Code";
     }
     return "Csv";
 }
@@ -98,6 +99,7 @@ namespace {
     if (keel::ascii_equals_ignore_case(key, "Csv"))  return MatrixCopyFormat::Csv;
     if (keel::ascii_equals_ignore_case(key, "Tsv"))  return MatrixCopyFormat::Tsv;
     if (keel::ascii_equals_ignore_case(key, "Json")) return MatrixCopyFormat::Json;
+    if (keel::ascii_equals_ignore_case(key, "Code")) return MatrixCopyFormat::Code;
     return fallback;
 }
 

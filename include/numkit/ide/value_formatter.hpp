@@ -20,7 +20,8 @@ enum class NotationMode : keel::u8 {
 enum class MatrixCopyFormat : keel::u8 {
     Csv = 0,
     Tsv = 1,
-    Json = 2
+    Json = 2,
+    Code = 3
 };
 
 /// Numeric precision mode used when copying cells to the clipboard.
