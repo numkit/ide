@@ -132,7 +132,162 @@ void splitNormalizedPath(
     return a.size() < b.size();
 }
 
+[[nodiscard]] bool asciiStartsWithIgnoreCase(keel::StringRef haystack, keel::StringRef needle) noexcept {
+    if (needle.size() > haystack.size()) {
+        return false;
+    }
+    for (keel::usize i = 0u; i < needle.size(); ++i) {
+        if (asciiLower(haystack[i]) != asciiLower(needle[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+[[nodiscard]] bool asciiContainsIgnoreCase(keel::StringRef haystack, keel::StringRef needle) noexcept {
+    if (needle.empty()) {
+        return true;
+    }
+    if (needle.size() > haystack.size()) {
+        return false;
+    }
+    const keel::usize limit = haystack.size() - needle.size();
+    for (keel::usize i = 0u; i <= limit; ++i) {
+        bool match = true;
+        for (keel::usize j = 0u; j < needle.size(); ++j) {
+            if (asciiLower(haystack[i + j]) != asciiLower(needle[j])) {
+                match = false;
+                break;
+            }
+        }
+        if (match) {
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
+
+void WorkingDirBar::populateCompletions(keel::StringRef query, keel::Array<guikit::AddressBarEntry>& out) {
+    const keel::StringRef trimmed = trimAsciiWhitespace(query);
+    if (trimmed.empty() && m_rootPath.empty()) {
+        return;
+    }
+
+    keel::usize last_sep = keel::StringRef::npos;
+    for (keel::usize i = trimmed.size(); i > 0u; --i) {
+        const char c = trimmed[i - 1u];
+        if (c == '/' || c == '\\') {
+            last_sep = i - 1u;
+            break;
+        }
+    }
+
+    keel::String parent_dir;
+    keel::StringRef prefix{};
+    if (last_sep != keel::StringRef::npos) {
+        const keel::StringRef raw_parent = trimmed.substr(0u, last_sep + 1u);
+        prefix = trimmed.substr(last_sep + 1u);
+        parent_dir = keel::path_is_absolute(raw_parent)
+            ? keel::path_normalize(raw_parent)
+            : (m_rootPath.empty()
+                ? keel::path_normalize(raw_parent)
+                : keel::path_normalize(keel::path_join(m_rootPath.as_ref(), raw_parent).as_ref()));
+    } else {
+        parent_dir = m_rootPath.clone();
+        prefix = trimmed;
+    }
+
+    if (!parent_dir.empty() && m_completeCacheDir != parent_dir) {
+        m_completeCacheDir = parent_dir.clone();
+        m_completeCacheEntries.clear();
+        if (keel::fs_is_dir(parent_dir.as_ref())) {
+            keel::discard(keel::fs_read_dir(parent_dir.as_ref(), [&](const keel::DirEntry& e) {
+                if (!e.is_dir) {
+                    return true;
+                }
+                m_completeCacheEntries.push_back(CachedDirEntry{
+                    .name = keel::String::from(e.name),
+                    .normalized_path = keel::path_normalize(e.full_path)
+                });
+                return m_completeCacheEntries.size() < 512u;
+            }));
+            keel::sort(
+                m_completeCacheEntries.begin(),
+                m_completeCacheEntries.end(),
+                [](const CachedDirEntry& a, const CachedDirEntry& b) {
+                    return asciiLessIgnoreCase(a.name.as_ref(), b.name.as_ref());
+                }
+            );
+        }
+    }
+
+    constexpr keel::usize kMaxSuggestions = 32u;
+    auto pushDir = [&](const CachedDirEntry& entry) {
+        if (out.size() >= kMaxSuggestions) {
+            return;
+        }
+        keel::String native = formatNativePath(entry.normalized_path.as_ref());
+        keel::String tab_val = native.clone();
+        if (!tab_val.empty() && tab_val.back() != '/' && tab_val.back() != '\\') {
+            tab_val.push_back(keel::fs_native_sep());
+        }
+        out.push_back(guikit::AddressBarEntry{
+            .text = native.clone(),
+            .value = keel::move(native),
+            .tabValue = keel::move(tab_val),
+            .icon = guikit::Icon::Folder()
+        });
+    };
+
+    // Pass 1: prefix matches (starts_with)
+    for (keel::usize i = 0u; i < m_completeCacheEntries.size() && out.size() < kMaxSuggestions; ++i) {
+        if (prefix.empty() || asciiStartsWithIgnoreCase(m_completeCacheEntries[i].name.as_ref(), prefix)) {
+            pushDir(m_completeCacheEntries[i]);
+        }
+    }
+    // Pass 2: substring matches (contains)
+    if (!prefix.empty()) {
+        for (keel::usize i = 0u; i < m_completeCacheEntries.size() && out.size() < kMaxSuggestions; ++i) {
+            const keel::StringRef name = m_completeCacheEntries[i].name.as_ref();
+            if (!asciiStartsWithIgnoreCase(name, prefix) && asciiContainsIgnoreCase(name, prefix)) {
+                pushDir(m_completeCacheEntries[i]);
+            }
+        }
+    }
+
+    // Pass 3: matching recent MRU directories not already listed
+    if (!trimmed.empty() && out.size() < kMaxSuggestions) {
+        const keel::ArrayRef<keel::String> recent = m_history.recent();
+        for (keel::usize i = 0u; i < recent.size() && out.size() < kMaxSuggestions; ++i) {
+            keel::String rec_native = formatNativePath(recent[i].as_ref());
+            if (!asciiContainsIgnoreCase(rec_native.as_ref(), trimmed)) {
+                continue;
+            }
+            bool dup = false;
+            for (keel::usize j = 0u; j < out.size(); ++j) {
+                if (keel::ascii_equals_ignore_case(out[j].value.as_ref(), rec_native.as_ref())) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) {
+                keel::String tab_val = rec_native.clone();
+                if (!tab_val.empty() && tab_val.back() != '/' && tab_val.back() != '\\') {
+                    tab_val.push_back(keel::fs_native_sep());
+                }
+                out.push_back(guikit::AddressBarEntry{
+                    .text = rec_native.clone(),
+                    .value = keel::move(rec_native),
+                    .tabValue = keel::move(tab_val),
+                    .suffix = keel::String::from("Recent"),
+                    .icon = guikit::Icon::Folder()
+                });
+            }
+        }
+    }
+}
 
 void WorkingDirBar::rebuildSegments() {
     splitNormalizedPath(m_rootPath.as_ref(), m_segmentLabels, m_segmentPaths);
@@ -269,36 +424,41 @@ void WorkingDirBar::render(
             m_pathInput,
             seg_views.as_ref(),
             hist_views.as_ref(),
-            [this](keel::usize seg_idx, keel::Array<guikit::AddressBarEntry>& out) {
-                if (seg_idx >= m_segmentPaths.size()) {
-                    return;
-                }
-                const keel::StringRef dir_path = m_segmentPaths[seg_idx].as_ref();
-                const keel::StringRef active_child = (seg_idx + 1u < m_segmentLabels.size())
-                    ? m_segmentLabels[seg_idx + 1u].as_ref()
-                    : keel::StringRef{};
-
-                keel::Array<guikit::AddressBarEntry> dirs;
-                keel::discard(keel::fs_read_dir(dir_path, [&](const keel::DirEntry& e) {
-                    if (!e.is_dir) {
-                        return true;
+            guikit::AddressBarCallbacks{
+                .onChildren = [this](keel::usize seg_idx, keel::Array<guikit::AddressBarEntry>& out) {
+                    if (seg_idx >= m_segmentPaths.size()) {
+                        return;
                     }
-                    dirs.push_back(guikit::AddressBarEntry{
-                        .text = keel::String::from(e.name),
-                        .value = keel::path_normalize(e.full_path),
-                        .icon = guikit::Icon::Folder(),
-                        .active = !active_child.empty() && keel::ascii_equals_ignore_case(e.name, active_child)
+                    const keel::StringRef dir_path = m_segmentPaths[seg_idx].as_ref();
+                    const keel::StringRef active_child = (seg_idx + 1u < m_segmentLabels.size())
+                        ? m_segmentLabels[seg_idx + 1u].as_ref()
+                        : keel::StringRef{};
+
+                    keel::Array<guikit::AddressBarEntry> dirs;
+                    keel::discard(keel::fs_read_dir(dir_path, [&](const keel::DirEntry& e) {
+                        if (!e.is_dir) {
+                            return true;
+                        }
+                        dirs.push_back(guikit::AddressBarEntry{
+                            .text = keel::String::from(e.name),
+                            .value = keel::path_normalize(e.full_path),
+                            .icon = guikit::Icon::Folder(),
+                            .active = !active_child.empty() && keel::ascii_equals_ignore_case(e.name, active_child)
+                        });
+                        return dirs.size() < 512u;
+                    }));
+
+                    keel::sort(dirs.begin(), dirs.end(), [](const guikit::AddressBarEntry& a, const guikit::AddressBarEntry& b) {
+                        return asciiLessIgnoreCase(a.text.as_ref(), b.text.as_ref());
                     });
-                    return dirs.size() < 512u;
-                }));
 
-                keel::sort(dirs.begin(), dirs.end(), [](const guikit::AddressBarEntry& a, const guikit::AddressBarEntry& b) {
-                    return asciiLessIgnoreCase(a.text.as_ref(), b.text.as_ref());
-                });
-
-                out.reserve(dirs.size());
-                for (keel::usize i = 0u; i < dirs.size(); ++i) {
-                    out.push_back(keel::move(dirs[i]));
+                    out.reserve(dirs.size());
+                    for (keel::usize i = 0u; i < dirs.size(); ++i) {
+                        out.push_back(keel::move(dirs[i]));
+                    }
+                },
+                .onComplete = [this](keel::StringRef query, keel::Array<guikit::AddressBarEntry>& out) {
+                    populateCompletions(query, out);
                 }
             },
             {
@@ -310,6 +470,11 @@ void WorkingDirBar::render(
                 .width = guikit::SizeMode::Stretch
             }
         );
+
+        if (!bar.isEditing && !m_completeCacheDir.empty()) {
+            m_completeCacheDir.clear();
+            m_completeCacheEntries.clear();
+        }
 
         if (bar.clickedSegment.has_value() && *bar.clickedSegment < m_segmentPaths.size()) {
             pending_cwd = m_segmentPaths[*bar.clickedSegment].clone();

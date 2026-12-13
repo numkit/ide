@@ -66,17 +66,63 @@ namespace {
     return keel::format("{} {}", dims_str, entry.class_name);
 }
 
-void updateDepthCacheFromResponse(
-    InspectorDocument& doc,
-    keel::usize depth,
+[[nodiscard]] constexpr char asciiLowerInsp(char c) noexcept {
+    return (c >= 'A' && c <= 'Z') ? keel::as<char>(c - 'A' + 'a') : c;
+}
+
+[[nodiscard]] bool asciiStartsWithIgnoreCaseInsp(keel::StringRef haystack, keel::StringRef needle) noexcept {
+    if (needle.size() > haystack.size()) {
+        return false;
+    }
+    for (keel::usize i = 0u; i < needle.size(); ++i) {
+        if (asciiLowerInsp(haystack[i]) != asciiLowerInsp(needle[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+[[nodiscard]] bool asciiContainsIgnoreCaseInsp(keel::StringRef haystack, keel::StringRef needle) noexcept {
+    if (needle.empty()) {
+        return true;
+    }
+    if (needle.size() > haystack.size()) {
+        return false;
+    }
+    const keel::usize limit = haystack.size() - needle.size();
+    for (keel::usize i = 0u; i <= limit; ++i) {
+        bool match = true;
+        for (keel::usize j = 0u; j < needle.size(); ++j) {
+            if (asciiLowerInsp(haystack[i + j]) != asciiLowerInsp(needle[j])) {
+                match = false;
+                break;
+            }
+        }
+        if (match) {
+            return true;
+        }
+    }
+    return false;
+}
+
+[[nodiscard]] keel::StringRef trimAsciiInsp(keel::StringRef s) noexcept {
+    keel::usize lo = 0u;
+    keel::usize hi = s.size();
+    while (lo < hi && (s[lo] == ' ' || s[lo] == '\t' || s[lo] == '\r' || s[lo] == '\n')) {
+        ++lo;
+    }
+    while (hi > lo && (s[hi - 1u] == ' ' || s[hi - 1u] == '\t' || s[hi - 1u] == '\r' || s[hi - 1u] == '\n')) {
+        --hi;
+    }
+    return s.substr(lo, hi - lo);
+}
+
+void fillDepthCacheSlot(
+    InspectorDepthCache& slot,
     keel::StringRef prefix_key,
     keel::u64 generation,
     const InspectPathResponse& ir
 ) {
-    if (doc.depth_cache.size() <= depth) {
-        doc.depth_cache.resize(depth + 1u);
-    }
-    InspectorDepthCache& slot = doc.depth_cache[depth];
     slot.prefix_key = keel::String::from(prefix_key);
     slot.synced_generation = generation;
     slot.children.clear();
@@ -147,6 +193,19 @@ void updateDepthCacheFromResponse(
             });
         }
     }
+}
+
+void updateDepthCacheFromResponse(
+    InspectorDocument& doc,
+    keel::usize depth,
+    keel::StringRef prefix_key,
+    keel::u64 generation,
+    const InspectPathResponse& ir
+) {
+    if (doc.depth_cache.size() <= depth) {
+        doc.depth_cache.resize(depth + 1u);
+    }
+    fillDepthCacheSlot(doc.depth_cache[depth], prefix_key, generation, ir);
 }
 
 [[nodiscard]] const InspectorDepthCache* findMatchingDepthCache(
@@ -381,6 +440,220 @@ void VariableInspectorView::prefetchMissingAncestors(EngineSession& session, Ins
         );
         if (req_id == 0u && !doc.pending_ancestor_keys.empty()) {
             doc.pending_ancestor_keys.pop_back();
+        }
+    }
+}
+
+void VariableInspectorView::populatePathCompletions(
+    EngineSession& session,
+    guikit::Context& ui,
+    InspectorDocument& doc,
+    keel::StringRef query,
+    keel::Array<guikit::AddressBarEntry>& out
+) {
+    const keel::StringRef trimmed = trimAsciiInsp(query);
+    constexpr keel::usize kMaxCompletions = 32u;
+
+    // Locate the last hierarchy delimiter (`.`, `(`, `{`) to decide root vs nested completion.
+    keel::usize last_delim = keel::StringRef::npos;
+    for (keel::usize i = trimmed.size(); i > 0u; --i) {
+        const char ch = trimmed[i - 1u];
+        if (ch == '.' || ch == '(' || ch == '{') {
+            last_delim = i - 1u;
+            break;
+        }
+    }
+
+    if (last_delim == keel::StringRef::npos) {
+        const auto ws_vars = session.workspace();
+        auto pushVar = [&](const WorkspaceVarEntry& v) {
+            if (out.size() >= kMaxCompletions) {
+                return;
+            }
+            keel::String tab_val = v.name.clone();
+            if (v.kind == VarKind::Struct) {
+                tab_val.push_back(v.numel <= 1u ? '.' : '(');
+            } else if (v.kind == VarKind::Cell) {
+                tab_val.push_back('{');
+            }
+            out.push_back(guikit::AddressBarEntry{
+                .text = v.name.clone(),
+                .value = v.name.clone(),
+                .tabValue = keel::move(tab_val),
+                .suffix = formatEntryMetaSuffix(v, ui.GetArena())
+            });
+        };
+
+        for (keel::usize i = 0u; i < ws_vars.size() && out.size() < kMaxCompletions; ++i) {
+            if (trimmed.empty() || asciiStartsWithIgnoreCaseInsp(ws_vars[i].name.as_ref(), trimmed)) {
+                pushVar(ws_vars[i]);
+            }
+        }
+        if (!trimmed.empty()) {
+            for (keel::usize i = 0u; i < ws_vars.size() && out.size() < kMaxCompletions; ++i) {
+                const keel::StringRef nm = ws_vars[i].name.as_ref();
+                if (!asciiStartsWithIgnoreCaseInsp(nm, trimmed) && asciiContainsIgnoreCaseInsp(nm, trimmed)) {
+                    pushVar(ws_vars[i]);
+                }
+            }
+        }
+        if (!trimmed.empty() && out.size() < kMaxCompletions) {
+            const keel::ArrayRef<keel::String> recent = m_navHistory.recent();
+            for (keel::usize i = 0u; i < recent.size() && out.size() < kMaxCompletions; ++i) {
+                if (!asciiContainsIgnoreCaseInsp(recent[i].as_ref(), trimmed)) {
+                    continue;
+                }
+                bool dup = false;
+                for (keel::usize j = 0u; j < out.size(); ++j) {
+                    if (out[j].value == recent[i]) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (!dup) {
+                    out.push_back(guikit::AddressBarEntry{
+                        .text = recent[i].clone(),
+                        .value = recent[i].clone(),
+                        .suffix = keel::String::from("Recent")
+                    });
+                }
+            }
+        }
+        return;
+    }
+
+    const keel::StringRef base_expr = trimmed.substr(0u, last_delim);
+    const keel::StringRef tail = trimmed.substr(last_delim);
+    keel::String base_root;
+    keel::Array<InspectStep> base_path;
+    if (!parseInspectExpressionPath(base_expr, base_root, base_path)) {
+        return;
+    }
+
+    const keel::u64 ws_gen = session.workspaceGeneration();
+    const keel::String base_key = formatInspectTargetTitle(base_root.as_ref(), base_path.as_ref());
+
+    const InspectorDepthCache* found_slot = nullptr;
+    if (doc.root_name == base_root) {
+        const keel::usize d = base_path.size();
+        if (d < doc.depth_cache.size() &&
+            doc.depth_cache[d].prefix_key == base_key &&
+            doc.depth_cache[d].synced_generation == ws_gen) {
+            found_slot = &doc.depth_cache[d];
+        }
+    }
+    if (found_slot == nullptr) {
+        for (keel::usize i = 0u; i < m_completeCache.size(); ++i) {
+            if (m_completeCache[i].prefix_key == base_key &&
+                m_completeCache[i].synced_generation == ws_gen) {
+                found_slot = &m_completeCache[i];
+                break;
+            }
+        }
+    }
+
+    if (found_slot == nullptr) {
+        if (!session.isConnected()) {
+            return;
+        }
+        for (keel::usize p = 0u; p < m_pendingCompleteKeys.size(); ++p) {
+            if (m_pendingCompleteKeys[p] == base_key) {
+                return;
+            }
+        }
+        m_pendingCompleteKeys.push_back(base_key.clone());
+
+        InspectPathRequest req;
+        req.root_name = base_root.clone();
+        req.path.reserve(base_path.size());
+        for (keel::usize i = 0u; i < base_path.size(); ++i) {
+            req.path.push_back(base_path[i].clone());
+        }
+        req.page = 0u;
+
+        keel::Arc<bool> alive = m_alive;
+        VariableInspectorView* self = this;
+        keel::String key_copy = base_key.clone();
+        const keel::u32 req_id = session.requestInspect(
+            req,
+            [alive, self, ws_gen, key_copy = keel::move(key_copy)](
+                keel::u32,
+                bool ok,
+                InspectPathResponse ir,
+                keel::StringRef
+            ) {
+                if (!*alive) return;
+                for (keel::usize k = 0u; k < self->m_pendingCompleteKeys.size(); ++k) {
+                    if (self->m_pendingCompleteKeys[k] == key_copy) {
+                        self->m_pendingCompleteKeys.swap_remove(k);
+                        break;
+                    }
+                }
+                if (!ok) {
+                    return;
+                }
+                InspectorDepthCache* target_slot = nullptr;
+                for (keel::usize i = 0u; i < self->m_completeCache.size(); ++i) {
+                    if (self->m_completeCache[i].prefix_key == key_copy) {
+                        target_slot = &self->m_completeCache[i];
+                        break;
+                    }
+                }
+                if (target_slot == nullptr) {
+                    if (self->m_completeCache.size() >= 16u) {
+                        for (keel::usize i = 1u; i < self->m_completeCache.size(); ++i) {
+                            self->m_completeCache[i - 1u] = keel::move(self->m_completeCache[i]);
+                        }
+                        self->m_completeCache.pop_back();
+                    }
+                    self->m_completeCache.push_back(InspectorDepthCache{});
+                    target_slot = &self->m_completeCache.back();
+                }
+                fillDepthCacheSlot(*target_slot, key_copy.as_ref(), ws_gen, ir);
+                ++self->m_completeRevision;
+            }
+        );
+        if (req_id == 0u && !m_pendingCompleteKeys.empty()) {
+            m_pendingCompleteKeys.pop_back();
+        }
+        return;
+    }
+
+    auto pushChild = [&](const InspectorChildOption& opt) {
+        if (out.size() >= kMaxCompletions) {
+            return;
+        }
+        keel::String full = keel::format("{}{}", base_key, opt.label);
+        keel::String tab_val = full.clone();
+        const keel::StringRef sfx = opt.suffix.as_ref();
+        if (sfx.ends_with("struct")) {
+            tab_val.push_back(sfx.starts_with("1x1 ") ? '.' : '(');
+        } else if (sfx.ends_with("cell")) {
+            tab_val.push_back('{');
+        }
+        out.push_back(guikit::AddressBarEntry{
+            .text = full.clone(),
+            .value = keel::move(full),
+            .tabValue = keel::move(tab_val),
+            .suffix = opt.suffix.clone()
+        });
+    };
+
+    const keel::ArrayRef<InspectorChildOption> kids = found_slot->children.as_ref();
+    for (keel::usize i = 0u; i < kids.size() && out.size() < kMaxCompletions; ++i) {
+        if (asciiStartsWithIgnoreCaseInsp(kids[i].label.as_ref(), tail)) {
+            pushChild(kids[i]);
+        }
+    }
+    if (tail.size() > 1u) {
+        const keel::StringRef sub_tail = tail.substr(1u);
+        for (keel::usize i = 0u; i < kids.size() && out.size() < kMaxCompletions; ++i) {
+            const keel::StringRef lbl = kids[i].label.as_ref();
+            if (!lbl.empty() && lbl[0u] == tail[0u] &&
+                !asciiStartsWithIgnoreCaseInsp(lbl, tail) &&
+                asciiContainsIgnoreCaseInsp(lbl.substr(1u), sub_tail)) {
+                pushChild(kids[i]);
+            }
         }
     }
 }
@@ -694,66 +967,75 @@ void VariableInspectorView::render(
                 doc.path_input,
                 seg_views.as_ref(),
                 hist_views.as_ref(),
-                [&doc, &path_prefix_keys, ws_vars, seg_offset, &ui](
-                    keel::usize seg_idx,
-                    keel::Array<guikit::AddressBarEntry>& out
-                ) {
-                    if (seg_offset > 0u && seg_idx == 0u) {
-                        out.reserve(ws_vars.size() + 1u);
-                        bool found_current = false;
-                        for (keel::usize i = 0u; i < ws_vars.size(); ++i) {
-                            const WorkspaceVarEntry& v = ws_vars[i];
-                            const bool is_cur = (v.name == doc.root_name);
-                            if (is_cur) {
-                                found_current = true;
+                guikit::AddressBarCallbacks{
+                    .onChildren = [&doc, &path_prefix_keys, ws_vars, seg_offset, &ui](
+                        keel::usize seg_idx,
+                        keel::Array<guikit::AddressBarEntry>& out
+                    ) {
+                        if (seg_offset > 0u && seg_idx == 0u) {
+                            out.reserve(ws_vars.size() + 1u);
+                            bool found_current = false;
+                            for (keel::usize i = 0u; i < ws_vars.size(); ++i) {
+                                const WorkspaceVarEntry& v = ws_vars[i];
+                                const bool is_cur = (v.name == doc.root_name);
+                                if (is_cur) {
+                                    found_current = true;
+                                }
+                                out.push_back(guikit::AddressBarEntry{
+                                    .text = v.name.clone(),
+                                    .value = v.name.clone(),
+                                    .suffix = formatEntryMetaSuffix(v, ui.GetArena()),
+                                    .active = is_cur
+                                });
                             }
-                            out.push_back(guikit::AddressBarEntry{
-                                .text = v.name.clone(),
-                                .value = v.name.clone(),
-                                .suffix = formatEntryMetaSuffix(v, ui.GetArena()),
-                                .active = is_cur
-                            });
+                            if (!found_current && !doc.root_name.empty()) {
+                                out.push_back(guikit::AddressBarEntry{
+                                    .text = doc.root_name.clone(),
+                                    .value = doc.root_name.clone(),
+                                    .active = true
+                                });
+                            }
+                            return;
                         }
-                        if (!found_current && !doc.root_name.empty()) {
-                            out.push_back(guikit::AddressBarEntry{
-                                .text = doc.root_name.clone(),
-                                .value = doc.root_name.clone(),
-                                .active = true
-                            });
-                        }
-                        return;
-                    }
 
-                    const keel::usize depth = seg_idx - seg_offset;
-                    if (depth >= path_prefix_keys.size()) {
-                        return;
-                    }
-                    const InspectorDepthCache* slot = findMatchingDepthCache(
-                        doc,
-                        depth,
-                        path_prefix_keys[depth].as_ref()
-                    );
-                    if (slot == nullptr) {
-                        return;
-                    }
-                    const InspectStep* active_next = (depth < doc.path.size())
-                        ? &doc.path[depth]
-                        : nullptr;
-                    out.reserve(slot->children.size());
-                    for (keel::usize i = 0u; i < slot->children.size(); ++i) {
-                        const InspectorChildOption& opt = slot->children[i];
-                        out.push_back(guikit::AddressBarEntry{
-                            .text = opt.label.clone(),
-                            .value = encodeInspectPath(keel::ArrayRef<InspectStep>(&opt.step, 1u)),
-                            .suffix = opt.suffix.clone(),
-                            .active = (active_next != nullptr) && inspectStepsEqual(opt.step, *active_next)
-                        });
+                        const keel::usize depth = seg_idx - seg_offset;
+                        if (depth >= path_prefix_keys.size()) {
+                            return;
+                        }
+                        const InspectorDepthCache* slot = findMatchingDepthCache(
+                            doc,
+                            depth,
+                            path_prefix_keys[depth].as_ref()
+                        );
+                        if (slot == nullptr) {
+                            return;
+                        }
+                        const InspectStep* active_next = (depth < doc.path.size())
+                            ? &doc.path[depth]
+                            : nullptr;
+                        out.reserve(slot->children.size());
+                        for (keel::usize i = 0u; i < slot->children.size(); ++i) {
+                            const InspectorChildOption& opt = slot->children[i];
+                            out.push_back(guikit::AddressBarEntry{
+                                .text = opt.label.clone(),
+                                .value = encodeInspectPath(keel::ArrayRef<InspectStep>(&opt.step, 1u)),
+                                .suffix = opt.suffix.clone(),
+                                .active = (active_next != nullptr) && inspectStepsEqual(opt.step, *active_next)
+                            });
+                        }
+                    },
+                    .onComplete = [this, &session, &ui, &doc](
+                        keel::StringRef query,
+                        keel::Array<guikit::AddressBarEntry>& out
+                    ) {
+                        populatePathCompletions(session, ui, doc, query, out);
                     }
                 },
                 {
                     .placeholder = "Variable or path (e.g. s.arr(2).mat)...",
                     .editable = true,
                     .showTrailingSeparator = last_has_children,
+                    .completionRevision = m_completeRevision,
                     .size = guikit::UiSize::Sm,
                     .width = guikit::SizeMode::Stretch
                 }

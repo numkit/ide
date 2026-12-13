@@ -2,6 +2,7 @@
 
 #include <guikit/context.hpp>
 #include <guikit/core/sizing.hpp>
+#include <guikit/fields/address_bar.hpp>
 #include <guikit/style/state_color.hpp>
 #include <keel/array.h>
 #include <keel/core.h>
@@ -90,6 +91,16 @@ struct InspectorViewOptions {
 /// Shared Variable Inspector UI view (zero host dependency: runs inside both `guikit::Modal` and `guikit::MainWindow`).
 class VariableInspectorView {
 public:
+    VariableInspectorView() = default;
+    ~VariableInspectorView() noexcept {
+        if (m_alive) {
+            *m_alive = false;
+        }
+    }
+
+    VariableInspectorView(const VariableInspectorView&) = delete;
+    VariableInspectorView& operator=(const VariableInspectorView&) = delete;
+
     /// Opens or retargets the inspector onto `root_name` at optional drill-in `path`.
     void openVariable(keel::StringRef root_name, keel::ArrayRef<InspectStep> path = {});
 
@@ -154,9 +165,20 @@ private:
     );
     void requestDocumentInspect(EngineSession& session, InspectorDocument& doc);
     void prefetchMissingAncestors(EngineSession& session, InspectorDocument& doc);
+    void populatePathCompletions(
+        EngineSession& session,
+        guikit::Context& ui,
+        InspectorDocument& doc,
+        keel::StringRef query,
+        keel::Array<guikit::AddressBarEntry>& out
+    );
 
+    keel::Arc<bool> m_alive{keel::make_arc<bool>(true)};
     keel::Arc<InspectorDocument> m_doc{};
     keel::Array<keel::Arc<InspectorDocument>> m_retiredDocs{};
+    keel::Array<InspectorDepthCache> m_completeCache{};
+    keel::Array<keel::String> m_pendingCompleteKeys{};
+    keel::u64 m_completeRevision = 0u;
     NavigationHistory m_navHistory{};
     MatrixCopySettings m_copySettings{};
     MatrixStatsSettings m_statsSettings{};

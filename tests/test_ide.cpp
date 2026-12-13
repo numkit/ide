@@ -2955,6 +2955,21 @@ int main() {
                     return keel::fs_same_file(app.session().cwd(), sub_b.as_ref());
                 }));
 
+                // WorkingDirBar manual typing autocomplete: type `<nav_root>/dir_al`, Down + Enter -> jumps to `dir_alpha`
+                const guikit::Rect browse_r = drv.GetBounds("Browse");
+                CHECK(browse_r.w > 1.0f && browse_r.x > beta_r.Right() + 40.0f);
+                drv.Click({browse_r.x - 42.0f, beta_r.Center().y});
+                drv.Settle(2u);
+                const keel::String partial_alpha = keel::format("{}/dir_al", nav_root);
+                drv.TypeText(partial_alpha.as_ref());
+                drv.Settle(2u);
+                CHECK(drv.ContainsText("dir_alpha"));
+                drv.PressKey(guikit::Key::Down);
+                drv.PressKey(guikit::Key::Enter);
+                CHECK(pumpUntil(drv, app, [&]() {
+                    return keel::fs_same_file(app.session().cwd(), sub_a.as_ref());
+                }));
+
                 keel::String restore_cwd = (!saved_cwd.empty() && keel::fs_is_dir(saved_cwd.as_ref()))
                     ? saved_cwd.clone()
                     : keel::String{};
@@ -3115,6 +3130,34 @@ int main() {
                        !doc->depth_cache[0u].children.empty() &&
                        !doc->depth_cache[1u].children.empty() &&
                        !doc->depth_cache[2u].children.empty();
+            }));
+
+            // Async Inspector AddressBar autocomplete: open `a_nav`, type `b_nav.ar` -> wait for async popup ->
+            // Tab expands `b_nav.arr(` -> Down x2 + Enter jumps straight to `b_nav.arr(2)`!
+            app.inspectorPanel().openVariable("a_nav");
+            CHECK(pumpUntil(drv, app, [&]() {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                return doc && doc->has_data && doc->root_name == "a_nav";
+            }));
+            drv.Click({s_seg_r.Right() + 180.0f, ws_seg_r.Center().y});
+            drv.Settle(2u);
+            drv.TypeText("b_nav.ar");
+            CHECK(pumpUntil(drv, app, [&]() {
+                return drv.Exists("b_nav.arr");
+            }));
+            drv.PressKey(guikit::Key::Tab);
+            CHECK(pumpUntil(drv, app, [&]() {
+                return drv.Exists("b_nav.arr(1)") && drv.Exists("b_nav.arr(2)");
+            }));
+            drv.PressKey(guikit::Key::Down);
+            drv.PressKey(guikit::Key::Down);
+            drv.PressKey(guikit::Key::Enter);
+            CHECK(pumpUntil(drv, app, [&]() {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                return doc && doc->has_data && doc->root_name == "b_nav" &&
+                       doc->path.size() == 2u &&
+                       doc->path[1u].kind == StepKind::StructElem && doc->path[1u].index == 1u &&
+                       doc->inspect_data.node_kind == InspectNodeKind::StructScalar;
             }));
             app.inspectorPanel().close();
             drv.Settle(2u);

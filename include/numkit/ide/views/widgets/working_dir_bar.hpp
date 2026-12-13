@@ -2,6 +2,7 @@
 
 #include <guikit/context.hpp>
 #include <guikit/app/main_window.hpp>
+#include <guikit/fields/address_bar.hpp>
 #include <keel/array.h>
 #include <keel/core.h>
 #include <keel/function.h>
@@ -43,13 +44,21 @@ public:
     }
 
 private:
+    struct CachedDirEntry {
+        keel::String name{};
+        keel::String normalized_path{};
+    };
+
     void syncToCwdIfNeeded(const EngineSession& session);
     void rebuildSegments();
+    void populateCompletions(keel::StringRef query, keel::Array<guikit::AddressBarEntry>& out);
 
     keel::String m_rootPath{};
     keel::String m_pathInput{};
     keel::Array<keel::String> m_segmentLabels{};
     keel::Array<keel::String> m_segmentPaths{};
+    keel::String m_completeCacheDir{};
+    keel::Array<CachedDirEntry> m_completeCacheEntries{};
     NavigationHistory m_history{};
     keel::u64 m_syncedCwdRev = 0u;
     bool m_hasChildDirs = false;
