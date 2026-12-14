@@ -8,6 +8,7 @@
 #include <keel/complex.h>
 #include <keel/core.h>
 #include <keel/error.h>
+#include <keel/hash.h>
 #include <keel/ipc.h>
 #include <keel/optional.h>
 #include <keel/result.h>
@@ -388,18 +389,14 @@ inline void resolve_slice_shape(
 
 /// Computes a stable 64-bit hash for a normalized `SliceSpec` (suitable for LRU cache keys & stats dedup).
 [[nodiscard]] inline keel::u64 hash_slice_spec(const SliceSpec& norm_spec) noexcept {
-    keel::u64 h = 14695981039346656037ULL;
-    auto mix = [&](keel::u64 v) noexcept {
-        h ^= v;
-        h *= 1099511628211ULL;
-    };
-    mix(norm_spec.row_dim);
-    mix(norm_spec.col_dim);
-    mix(norm_spec.indices.size());
+    keel::Fnv1aHasher hasher;
+    hasher.add_int(norm_spec.row_dim);
+    hasher.add_int(norm_spec.col_dim);
+    hasher.add_int(norm_spec.indices.size());
     for (keel::usize i = 0u; i < norm_spec.indices.size(); ++i) {
-        mix(norm_spec.indices[i]);
+        hasher.add_int(norm_spec.indices[i]);
     }
-    return h;
+    return hasher.state;
 }
 
 /// Precision/cost level for statistics computation on `ide_worker`.
