@@ -4234,6 +4234,9 @@ int main() {
                     }
                     return nullptr;
                 };
+                const WorkspaceVarEntry* e_cplx_s = findWs17("t03_complex_scalar");
+                const WorkspaceVarEntry* e_cplx_i = findWs17("t03_complex_pure_imag");
+                const WorkspaceVarEntry* e_cplx_m = findWs17("t03_complex_mat");
                 const WorkspaceVarEntry* e_sym = findWs17("t11_obj_sym");
                 const WorkspaceVarEntry* e_tf = findWs17("t11_obj_tf");
                 const WorkspaceVarEntry* e_ss = findWs17("t11_obj_ss");
@@ -4243,9 +4246,31 @@ int main() {
                 const WorkspaceVarEntry* e_map = findWs17("t11_obj_map");
                 const WorkspaceVarEntry* e_dict = findWs17("t11_obj_dict");
                 const WorkspaceVarEntry* e_sp = findWs17("t12_sparse_mat");
+                const WorkspaceVarEntry* e_sp_c = findWs17("t12_sparse_complex");
+                const WorkspaceVarEntry* e_sp_l = findWs17("t12_sparse_logical");
+                CHECK(e_cplx_s != nullptr && e_cplx_i != nullptr && e_cplx_m != nullptr);
                 CHECK(e_sym != nullptr && e_tf != nullptr && e_ss != nullptr);
                 CHECK(e_tbl != nullptr && e_tbl_rich != nullptr && e_tt != nullptr);
-                CHECK(e_map != nullptr && e_dict != nullptr && e_sp != nullptr);
+                CHECK(e_map != nullptr && e_dict != nullptr);
+                CHECK(e_sp != nullptr && e_sp_c != nullptr && e_sp_l != nullptr);
+                if (e_cplx_s != nullptr) {
+                    CHECK(e_cplx_s->class_name == "complex double");
+                }
+                if (e_cplx_i != nullptr) {
+                    CHECK(e_cplx_i->class_name == "complex double");
+                }
+                if (e_cplx_m != nullptr) {
+                    CHECK(e_cplx_m->class_name == "complex double");
+                }
+                if (e_sp != nullptr) {
+                    CHECK(e_sp->class_name == "sparse double");
+                }
+                if (e_sp_c != nullptr) {
+                    CHECK(e_sp_c->class_name == "sparse complex double");
+                }
+                if (e_sp_l != nullptr) {
+                    CHECK(e_sp_l->class_name == "sparse logical");
+                }
                 if (e_tbl != nullptr) {
                     CHECK(e_tbl->preview == "[4x4 table]");
                     CHECK(e_tbl->bytes > 0u);
@@ -4260,6 +4285,51 @@ int main() {
                 if (e_dict != nullptr) {
                     CHECK(e_dict->bytes > 0u);
                 }
+
+                // Complex single display class + Inspector breadcrumb suffix (no "complex complex" double prefix)
+                const keel::u64 gen_cs = app.session().workspaceGeneration();
+                keel::discard(app.session().eval("cs_probe = single(1 + 2i);"));
+                CHECK(pumpUntil(drv, app, [&]() {
+                    return !app.session().isBusy() && app.session().workspaceGeneration() > gen_cs;
+                }));
+                {
+                    const auto ws_cs = app.session().workspace();
+                    const WorkspaceVarEntry* e_cs = nullptr;
+                    for (keel::usize i = 0u; i < ws_cs.size(); ++i) {
+                        if (ws_cs[i].name == "cs_probe") {
+                            e_cs = &ws_cs[i];
+                            break;
+                        }
+                    }
+                    CHECK(e_cs != nullptr);
+                    if (e_cs != nullptr) {
+                        CHECK(e_cs->class_name == "complex single");
+                    }
+                }
+
+                app.inspectorPanel().openVariable("t09_struct_scalar");
+                CHECK(pumpUntil(drv, app, [&]() {
+                    const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                    return doc && doc->has_data &&
+                           doc->inspect_data.node_kind == InspectNodeKind::StructScalar &&
+                           !doc->depth_cache.empty();
+                }));
+                if (const InspectorDocument* st_doc = app.inspectorPanel().activeDocument();
+                    st_doc != nullptr && !st_doc->depth_cache.empty()) {
+                    bool found_cplx_opt = false;
+                    for (keel::usize i = 0u; i < st_doc->depth_cache[0u].children.size(); ++i) {
+                        const auto& opt = st_doc->depth_cache[0u].children[i];
+                        if (opt.label == ".cplx") {
+                            found_cplx_opt = true;
+                            CHECK(opt.suffix == "1x1 complex double");
+                            CHECK(!opt.suffix.contains("complex complex"));
+                            break;
+                        }
+                    }
+                    CHECK(found_cplx_opt);
+                }
+                app.inspectorPanel().close();
+                drv.Settle(2u);
             }
 
             // While connected: toolbar exposes restart button, disconnected banners are absent.

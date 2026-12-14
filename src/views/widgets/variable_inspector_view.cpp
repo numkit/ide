@@ -57,16 +57,17 @@ namespace {
 
 [[nodiscard]] keel::String formatEntryMetaSuffix(const WorkspaceVarEntry& entry, keel::Arena& arena) {
     const keel::StringRef dims_str = formatDims(entry.dims, arena);
-    const bool is_complex = (entry.dtype == WireDType::Complex64);
+    const bool need_cplx_prefix = (entry.dtype == WireDType::Complex64) && !entry.class_name.contains("complex");
     if (dims_str.empty()) {
-        return is_complex
-            ? keel::format("complex {}", entry.class_name.empty() ? keel::StringRef("double") : entry.class_name.as_ref())
-            : entry.class_name.clone();
+        if (need_cplx_prefix) {
+            return keel::format("complex {}", entry.class_name.empty() ? keel::StringRef("double") : entry.class_name.as_ref());
+        }
+        return entry.class_name.clone();
     }
     if (entry.class_name.empty()) {
-        return is_complex ? keel::format("{} complex", dims_str) : keel::String::from(dims_str);
+        return need_cplx_prefix ? keel::format("{} complex", dims_str) : keel::String::from(dims_str);
     }
-    return is_complex
+    return need_cplx_prefix
         ? keel::format("{} complex {}", dims_str, entry.class_name)
         : keel::format("{} {}", dims_str, entry.class_name);
 }
