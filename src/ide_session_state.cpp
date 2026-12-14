@@ -209,6 +209,7 @@ keel::String serializeIdeSessionJson(const IdeSessionState& state) {
     w.field("autoOpenFigures", state.auto_open_figures);
     w.field("autoOpenPausedFile", state.auto_open_paused_file);
     w.field("stopOnError", state.stop_on_error);
+    w.field("consoleAutoExecutePaste", state.console_auto_execute_paste);
     w.field("showFiles", state.show_files);
     w.field("showWorkspace", state.show_workspace);
     w.field("showFigures", state.show_figures);
@@ -356,6 +357,7 @@ bool parseIdeSessionJson(keel::StringRef json_text, IdeSessionState& out_state) 
         st.auto_open_figures = view["autoOpenFigures"].bool_or(st.auto_open_figures);
         st.auto_open_paused_file = view["autoOpenPausedFile"].bool_or(st.auto_open_paused_file);
         st.stop_on_error = view["stopOnError"].bool_or(st.stop_on_error);
+        st.console_auto_execute_paste = view["consoleAutoExecutePaste"].bool_or(st.console_auto_execute_paste);
         st.show_files = view["showFiles"].bool_or(st.show_files);
         st.show_workspace = view["showWorkspace"].bool_or(st.show_workspace);
         st.show_figures = view["showFigures"].bool_or(st.show_figures);

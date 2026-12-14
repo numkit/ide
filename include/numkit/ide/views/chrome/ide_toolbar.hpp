@@ -38,6 +38,7 @@ struct IdeViewToggles {
 struct IdeEngineToggles {
     bool* stop_on_error = nullptr;
     bool* auto_open_paused_file = nullptr;
+    bool* console_auto_execute_paste = nullptr;
 };
 
 /// Action callbacks dispatched by `IdeToolbar` menus and embedded control widgets.

@@ -255,6 +255,7 @@ IdeSessionState IdeApp::captureSessionState(const guikit::MainWindow* window) co
     st.auto_open_figures = m_autoOpenFigures;
     st.auto_open_paused_file = m_autoOpenPausedFile;
     st.stop_on_error = m_editor.stopOnError();
+    st.console_auto_execute_paste = m_command.autoExecuteOnPaste();
     st.show_files = m_showFiles;
     st.show_workspace = m_showWorkspace;
     st.show_figures = m_showFigures;
@@ -329,6 +330,7 @@ void IdeApp::applySessionState(const IdeSessionState& state) {
     m_autoOpenFigures = state.auto_open_figures;
     m_autoOpenPausedFile = state.auto_open_paused_file;
     m_editor.setStopOnError(state.stop_on_error);
+    m_command.setAutoExecuteOnPaste(state.console_auto_execute_paste);
 
     if (!state.recent_working_dirs.empty()) {
         m_toolbar.workingDirBar().setRecentDirectories(state.recent_working_dirs.as_ref());
@@ -879,7 +881,8 @@ void IdeApp::render(
             can_save_doc,
             IdeEngineToggles{
                 .stop_on_error = &m_editor.stopOnErrorRef(),
-                .auto_open_paused_file = &m_autoOpenPausedFile
+                .auto_open_paused_file = &m_autoOpenPausedFile,
+                .console_auto_execute_paste = &m_command.autoExecuteOnPasteRef()
             },
             IdeViewToggles{
                 .show_files = &m_showFiles,

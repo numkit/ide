@@ -4406,11 +4406,105 @@ int main() {
             CHECK(app.session().lastEvalResponse().ok);
         }
 
+        // ── Test 18: Multi-Line Command Window (`...` continuation, `for..end`,
+        //             configurable `InsertBlock` vs `ExecuteCompleteBlocks` paste) ───
+        {
+            const guikit::Id cmd_id = app.commandPanel().consoleId();
+            CHECK(cmd_id.IsValid());
+            const guikit::Rect cmd_rect = drv.GetBounds(cmd_id);
+            CHECK(cmd_rect.w > 40.0f && cmd_rect.h > 40.0f);
+            drv.Click(cmd_rect.Center());
+            CHECK(drv.GetContext().IsFocused(cmd_id));
+
+            auto findWs18 = [&](keel::StringRef name) -> keel::Optional<WorkspaceVarEntry> {
+                const auto ws = app.session().workspace();
+                for (keel::usize i = 0u; i < ws.size(); ++i) {
+                    if (ws[i].name == name) {
+                        WorkspaceVarEntry copy{};
+                        copy.name = ws[i].name.clone();
+                        copy.class_name = ws[i].class_name.clone();
+                        copy.preview = ws[i].preview.clone();
+                        return copy;
+                    }
+                }
+                return keel::kNullOpt;
+            };
+
+            // 18a. Interactive `...` continuation
+            CHECK(!app.commandPanel().autoExecuteOnPaste());
+            const keel::u64 gen0 = app.session().workspaceGeneration();
+            drv.TypeText("ml_a = 10 + ...");
+            drv.PressKey(guikit::Key::Enter);
+            drv.Settle(2u);
+            CHECK(app.session().consoleBuffer().Input() == "ml_a = 10 + ...\n");
+            CHECK(app.session().workspaceGeneration() == gen0);
+            drv.TypeText("5;");
+            drv.PressKey(guikit::Key::Enter);
+            CHECK(pumpUntil(drv, app, [&]() {
+                if (app.session().isBusy() || app.session().workspaceGeneration() <= gen0) return false;
+                const auto e = findWs18("ml_a");
+                return e.has_value() && e->preview == "15";
+            }));
+
+            // 18b. Interactive `for ... end` multi-line block
+            const keel::u64 gen1 = app.session().workspaceGeneration();
+            drv.TypeText("ml_sum = 0; for k = 1:4");
+            drv.PressKey(guikit::Key::Enter);
+            drv.TypeText("ml_sum = ml_sum + k;");
+            drv.PressKey(guikit::Key::Enter);
+            drv.Settle(2u);
+            CHECK(app.session().workspaceGeneration() == gen1);
+            drv.TypeText("end");
+            drv.PressKey(guikit::Key::Enter);
+            CHECK(pumpUntil(drv, app, [&]() {
+                if (app.session().isBusy() || app.session().workspaceGeneration() <= gen1) return false;
+                const auto e = findWs18("ml_sum");
+                return e.has_value() && e->preview == "10";
+            }));
+
+            // 18c. Default safe `InsertBlock` paste: multi-line `table( ... )` lands in prompt without auto-running
+            const keel::u64 gen2 = app.session().workspaceGeneration();
+            drv.GetContext().SetClipboardText("ml_tbl = table( ...\r\n  [1; 2], ...\r\n  {'A'; 'B'} ...\r\n);\r\n");
+            drv.PressChord(guikit::Key::V, {.ctrl = true});
+            drv.Settle(2u);
+            CHECK(app.session().workspaceGeneration() == gen2);
+            CHECK(app.session().consoleBuffer().Input() == "ml_tbl = table( ...\n  [1; 2], ...\n  {'A'; 'B'} ...\n);");
+            drv.PressKey(guikit::Key::Enter);
+            CHECK(pumpUntil(drv, app, [&]() {
+                if (app.session().isBusy() || app.session().workspaceGeneration() <= gen2) return false;
+                const auto e = findWs18("ml_tbl");
+                return e.has_value() && e->class_name == "table" && e->preview == "[2x2 table]";
+            }));
+
+            // 18d. Configurable `console_auto_execute_paste = true`: persisted in IdeSessionState & executes complete multi-line blocks
+            app.commandPanel().setAutoExecuteOnPaste(true);
+            {
+                const IdeSessionState snap = app.captureSessionState(nullptr);
+                CHECK(snap.console_auto_execute_paste);
+                const keel::String json = serializeIdeSessionJson(snap);
+                IdeSessionState parsed{};
+                CHECK(parseIdeSessionJson(json.as_ref(), parsed));
+                CHECK(parsed.console_auto_execute_paste);
+            }
+            drv.Settle(1u);
+            const keel::u64 gen3 = app.session().workspaceGeneration();
+            drv.GetContext().SetClipboardText("ml_p1 = 2 + ... comment\n  3;\nml_p2 = 7;\n");
+            drv.PressChord(guikit::Key::V, {.ctrl = true});
+            CHECK(pumpUntil(drv, app, [&]() {
+                if (app.session().isBusy() || app.session().workspaceGeneration() <= gen3) return false;
+                const auto e1 = findWs18("ml_p1");
+                const auto e2 = findWs18("ml_p2");
+                return e1.has_value() && e1->preview == "5" && e2.has_value() && e2->preview == "7";
+            }));
+            CHECK(app.session().consoleBuffer().Input().empty());
+            app.commandPanel().setAutoExecuteOnPaste(false);
+        }
+
         app.session().stop();
     }
 
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 17 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 18 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

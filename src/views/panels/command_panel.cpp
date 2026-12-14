@@ -6,6 +6,7 @@
 #include <guikit/display/text.hpp>
 #include <guikit/layout/column.hpp>
 #include <guikit/layout/spacer.hpp>
+#include <guikit/overlays/context_menu.hpp>
 #include <guikit/style/syntax.hpp>
 #include <guikit/surfaces/box.hpp>
 #include <keel/math.h>
@@ -58,6 +59,10 @@ void CommandPanel::render(
     const bool busy = session.isBusy();
 
     auto renderConsole = [&]() {
+        auto onContextMenu = [&](guikit::MenuScope& menu) {
+            menu.Separator();
+            menu.Checkbox("Auto-Execute on Paste", m_autoExecuteOnPaste, {.keepOpen = true});
+        };
         m_lastResponse = guikit::Console(ui, buf, {
             .prompt = paused ? "K>> " : ">> ",
             .emptyPlaceholder = "Engine disconnected...",
@@ -66,6 +71,11 @@ void CommandPanel::render(
             .diagnosticStyle = guikit::ConsoleDiagnosticStyle::Callout,
             .showPrompt = connected && (!busy || paused),
             .busy = busy || paused,
+            .multilineMode = guikit::ConsoleMultilineMode::Auto,
+            .pasteMode = m_autoExecuteOnPaste
+                ? guikit::ConsolePasteMode::ExecuteCompleteBlocks
+                : guikit::ConsolePasteMode::InsertBlock,
+            .contextMenu = onContextMenu,
             .size = guikit::UiSize::Sm
         });
     };

@@ -55,12 +55,17 @@ public:
         }
     }
 
+    [[nodiscard]] bool autoExecuteOnPaste() const noexcept { return m_autoExecuteOnPaste; }
+    [[nodiscard]] bool& autoExecuteOnPasteRef() noexcept { return m_autoExecuteOnPaste; }
+    void setAutoExecuteOnPaste(bool enabled) noexcept { m_autoExecuteOnPaste = enabled; }
+
 private:
     void requestCompletion(EngineSession& session, keel::StringRef input, keel::usize cursor);
 
     keel::Arc<bool> m_alive{keel::make_arc<bool>(true)};
     guikit::ConsoleBuffer* m_boundBuffer = nullptr;
     keel::Optional<keel::f32> m_pendingZoom{keel::kNullOpt};
+    bool m_autoExecuteOnPaste = false;
     guikit::ConsoleResponse m_lastResponse{};
 };
 

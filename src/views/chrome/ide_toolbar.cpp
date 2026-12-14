@@ -146,13 +146,18 @@ void IdeToolbar::render(
                         session.cancelEval();
                     }
                 }
-                if (engine_toggles.stop_on_error != nullptr || engine_toggles.auto_open_paused_file != nullptr) {
+                if (engine_toggles.stop_on_error != nullptr ||
+                    engine_toggles.auto_open_paused_file != nullptr ||
+                    engine_toggles.console_auto_execute_paste != nullptr) {
                     eng.Separator();
                     if (engine_toggles.stop_on_error != nullptr) {
                         eng.Checkbox("Stop on Error", *engine_toggles.stop_on_error, {.keepOpen = true});
                     }
                     if (engine_toggles.auto_open_paused_file != nullptr) {
                         eng.Checkbox("Auto-Open Paused File", *engine_toggles.auto_open_paused_file, {.keepOpen = true});
+                    }
+                    if (engine_toggles.console_auto_execute_paste != nullptr) {
+                        eng.Checkbox("Auto-Execute Console Paste", *engine_toggles.console_auto_execute_paste, {.keepOpen = true});
                     }
                 }
                 eng.Separator();

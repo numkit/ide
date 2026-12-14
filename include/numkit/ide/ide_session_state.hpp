@@ -63,6 +63,7 @@ struct IdeSessionState {
     bool auto_open_figures = false;
     bool auto_open_paused_file = true;
     bool stop_on_error = false;
+    bool console_auto_execute_paste = false;
 
     bool show_files = true;
     bool show_workspace = true;
