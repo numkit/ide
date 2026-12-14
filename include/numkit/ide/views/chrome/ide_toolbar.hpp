@@ -29,6 +29,9 @@ struct IdeViewToggles {
     IdeSurfaceMode* figure_mode = nullptr;
     guikit::ThemePreset theme_preset = guikit::ThemePreset::Dark;
     guikit::SyntaxPreset syntax_preset = guikit::SyntaxPreset::Auto;
+    bool left_sidebar_open = true;
+    bool bottom_panel_open = true;
+    bool right_sidebar_open = true;
 };
 
 /// Engine and debugger behavior toggles bound to the `Engine` menu inside `IdeToolbar`.
@@ -58,6 +61,9 @@ struct IdeToolbarCallbacks {
     keel::Function<void(IdeSurfaceMode mode)> on_select_figure_mode{};
     keel::Function<void(guikit::ThemePreset preset)> on_select_theme{};
     keel::Function<void(guikit::SyntaxPreset preset)> on_select_syntax_theme{};
+    keel::Function<void()> on_toggle_left_sidebar{};
+    keel::Function<void()> on_toggle_bottom_panel{};
+    keel::Function<void()> on_toggle_right_sidebar{};
 };
 
 /// Unified top IDE toolbar composing compact `File / Engine / View` menus, `RunControlsBar`, and `WorkingDirBar`.
@@ -79,9 +85,16 @@ public:
     [[nodiscard]] WorkingDirBar& workingDirBar() noexcept { return m_workingDirBar; }
     [[nodiscard]] const WorkingDirBar& workingDirBar() const noexcept { return m_workingDirBar; }
 
+    [[nodiscard]] guikit::Id leftSidebarButtonId() const noexcept { return m_leftSidebarBtnId; }
+    [[nodiscard]] guikit::Id bottomPanelButtonId() const noexcept { return m_bottomPanelBtnId; }
+    [[nodiscard]] guikit::Id rightSidebarButtonId() const noexcept { return m_rightSidebarBtnId; }
+
 private:
     RunControlsBar m_runControls{};
     WorkingDirBar m_workingDirBar{};
+    guikit::Id m_leftSidebarBtnId{};
+    guikit::Id m_bottomPanelBtnId{};
+    guikit::Id m_rightSidebarBtnId{};
 };
 
 } // namespace numkit::ide

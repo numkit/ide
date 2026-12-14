@@ -64,6 +64,13 @@ public:
     [[nodiscard]] FolderPickerDialog& folderPicker() noexcept { return m_folderPicker; }
     [[nodiscard]] guikit::DockLayout& dockLayout() noexcept { return m_layout; }
 
+    [[nodiscard]] bool isLeftSidebarOpen() const noexcept;
+    [[nodiscard]] bool isBottomPanelOpen() const noexcept;
+    [[nodiscard]] bool isRightSidebarOpen() const noexcept;
+    void toggleLeftSidebar();
+    void toggleBottomPanel();
+    void toggleRightSidebar();
+
     [[nodiscard]] bool autoOpenPausedFile() const noexcept { return m_autoOpenPausedFile; }
     void setAutoOpenPausedFile(bool enabled) noexcept { m_autoOpenPausedFile = enabled; }
 
@@ -146,6 +153,7 @@ private:
     void reapFinishedInspectors() noexcept;
     void autoOpenNewFigures();
     void syncDocumentTabsToLayout();
+    void syncWorkspaceStatsScope() noexcept;
     void autoOpenPausedDebugFile();
     [[nodiscard]] keel::u64 computeSessionDirtyHash() const noexcept;
 

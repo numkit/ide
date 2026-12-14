@@ -183,6 +183,27 @@ void IdeToolbar::render(
                 if (view_toggles.show_command != nullptr) {
                     view.Checkbox("Command Window", *view_toggles.show_command, {.keepOpen = true});
                 }
+                if (cb.on_toggle_left_sidebar || cb.on_toggle_bottom_panel || cb.on_toggle_right_sidebar) {
+                    view.Separator();
+                    if (cb.on_toggle_left_sidebar && view.Item("Toggle Left Sidebar", {
+                        .action = guikit::KeyAction::TogglePrimarySidebar,
+                        .icon = guikit::Icon::PanelLeft()
+                    })) {
+                        cb.on_toggle_left_sidebar();
+                    }
+                    if (cb.on_toggle_bottom_panel && view.Item("Toggle Command Window", {
+                        .action = guikit::KeyAction::ToggleBottomPanel,
+                        .icon = guikit::Icon::PanelBottom()
+                    })) {
+                        cb.on_toggle_bottom_panel();
+                    }
+                    if (cb.on_toggle_right_sidebar && view.Item("Toggle Right Sidebar", {
+                        .action = guikit::KeyAction::ToggleSecondarySidebar,
+                        .icon = guikit::Icon::PanelRight()
+                    })) {
+                        cb.on_toggle_right_sidebar();
+                    }
+                }
                 view.Separator();
                 if (view.Item("Open Figure Window", {
                     .icon = guikit::Icon::LineChart(),
@@ -332,6 +353,66 @@ void IdeToolbar::render(
                     cb.on_open_figures();
                 }
             }
+        }
+
+        if (cb.on_toggle_left_sidebar || cb.on_toggle_bottom_panel || cb.on_toggle_right_sidebar) {
+            tb.Separator();
+            auto renderLayoutToggle = [&](
+                guikit::Icon icon,
+                keel::StringRef tooltip,
+                bool open,
+                const keel::Function<void()>& on_click,
+                guikit::Id& out_id
+            ) {
+                if (!on_click) {
+                    out_id = guikit::Id::Null();
+                    return;
+                }
+                const guikit::Response res = guikit::Button(ui, {
+                    .icon = icon,
+                    .square = true,
+                    .tooltip = tooltip,
+                    .size = guikit::UiSize::Sm,
+                    .style = open ? guikit::ButtonStyle::Soft : guikit::ButtonStyle::Ghost,
+                    .variant = open ? guikit::UiVariant::Primary : guikit::UiVariant::Default
+                });
+                out_id = res.id;
+                if (res) {
+                    on_click();
+                }
+            };
+            ui.PushId("ide_layout_toggles");
+            renderLayoutToggle(
+                guikit::Icon::PanelLeft(),
+                ui.FormatTooltip(
+                    view_toggles.left_sidebar_open ? "Collapse Left Sidebar" : "Expand Left Sidebar",
+                    guikit::KeyAction::TogglePrimarySidebar
+                ),
+                view_toggles.left_sidebar_open,
+                cb.on_toggle_left_sidebar,
+                m_leftSidebarBtnId
+            );
+            renderLayoutToggle(
+                guikit::Icon::PanelBottom(),
+                ui.FormatTooltip(
+                    view_toggles.bottom_panel_open ? "Collapse Command Window" : "Expand Command Window",
+                    guikit::KeyAction::ToggleBottomPanel
+                ),
+                view_toggles.bottom_panel_open,
+                cb.on_toggle_bottom_panel,
+                m_bottomPanelBtnId
+            );
+            renderLayoutToggle(
+                guikit::Icon::PanelRight(),
+                ui.FormatTooltip(
+                    view_toggles.right_sidebar_open ? "Collapse Right Sidebar" : "Expand Right Sidebar",
+                    guikit::KeyAction::ToggleSecondarySidebar
+                ),
+                view_toggles.right_sidebar_open,
+                cb.on_toggle_right_sidebar,
+                m_rightSidebarBtnId
+            );
+            ui.PopId();
         }
     }
 }

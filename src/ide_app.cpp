@@ -63,6 +63,84 @@ void IdeApp::resetLayout() {
     }
 }
 
+bool IdeApp::isLeftSidebarOpen() const noexcept {
+    const bool files_open = m_showFiles && m_layout.HasDockedPanel("files") && !m_layout.IsPanelCollapsed("files");
+    const bool ws_open = m_showWorkspace && m_layout.HasDockedPanel("workspace") && !m_layout.IsPanelCollapsed("workspace");
+    return files_open || ws_open;
+}
+
+bool IdeApp::isBottomPanelOpen() const noexcept {
+    return m_showCommand && m_layout.HasDockedPanel("command") && !m_layout.IsPanelCollapsed("command");
+}
+
+bool IdeApp::isRightSidebarOpen() const noexcept {
+    return m_showFigures && m_layout.HasDockedPanel("figures") && !m_layout.IsPanelCollapsed("figures");
+}
+
+void IdeApp::toggleLeftSidebar() {
+    if (m_layout.HasExpandedPanel()) {
+        keel::discard(m_layout.RestoreExpanded());
+    }
+    if (!m_showFiles && !m_showWorkspace) {
+        m_showFiles = true;
+        m_showWorkspace = true;
+        keel::discard(m_layout.ReopenPanel("files"));
+        keel::discard(m_layout.ReopenPanel("workspace"));
+        return;
+    }
+    const keel::u32 f_node = m_layout.FindPanelNode("files");
+    const keel::u32 w_node = m_layout.FindPanelNode("workspace");
+    if (f_node != guikit::kDockInvalidNode && w_node != guikit::kDockInvalidNode) {
+        const keel::u32 lca = m_layout.FindCommonAncestor(f_node, w_node);
+        if (lca != guikit::kDockInvalidNode && m_layout.SubtreePanelCount(lca) == 2u) {
+            keel::discard(m_layout.ToggleNodeCollapsed(lca));
+            return;
+        }
+    }
+    const bool collapse = isLeftSidebarOpen();
+    if (m_showFiles && f_node != guikit::kDockInvalidNode) {
+        keel::discard(m_layout.SetNodeCollapsed(f_node, collapse));
+    }
+    if (m_showWorkspace && w_node != guikit::kDockInvalidNode) {
+        keel::discard(m_layout.SetNodeCollapsed(w_node, collapse));
+    }
+}
+
+void IdeApp::toggleBottomPanel() {
+    if (m_layout.HasExpandedPanel()) {
+        keel::discard(m_layout.RestoreExpanded());
+    }
+    if (!m_showCommand) {
+        m_showCommand = true;
+        keel::discard(m_layout.ReopenPanel("command"));
+        return;
+    }
+    const keel::u32 cmd_node = m_layout.FindPanelNode("command");
+    if (cmd_node != guikit::kDockInvalidNode) {
+        keel::discard(m_layout.ToggleNodeCollapsed(cmd_node));
+    }
+}
+
+void IdeApp::toggleRightSidebar() {
+    if (m_layout.HasExpandedPanel()) {
+        keel::discard(m_layout.RestoreExpanded());
+    }
+    if (!m_showFigures) {
+        m_showFigures = true;
+        keel::discard(m_layout.ReopenPanel("figures"));
+        return;
+    }
+    const keel::u32 fig_node = m_layout.FindPanelNode("figures");
+    if (fig_node != guikit::kDockInvalidNode) {
+        keel::discard(m_layout.ToggleNodeCollapsed(fig_node));
+    }
+}
+
+void IdeApp::syncWorkspaceStatsScope() noexcept {
+    const bool ws_visible = m_showWorkspace && !m_layout.IsPanelCollapsed("workspace");
+    m_session.setWorkspaceStatsScope(ws_visible ? m_workspace.requiredStatsScope() : VarStatsScope::None);
+}
+
 void IdeApp::dockDocumentTabId(keel::StringRef id, bool activate) {
     if (!m_layout.HasPanel(id)) {
         if (m_layout.HasDockedPanel("command")) {
@@ -342,7 +420,7 @@ void IdeApp::applySessionState(const IdeSessionState& state) {
     m_lastSavedSessionHash = computeSessionDirtyHash();
     m_hasSessionHashBaseline = true;
     m_sessionSavePending = false;
-    m_session.setWorkspaceStatsScope(m_showWorkspace ? m_workspace.requiredStatsScope() : VarStatsScope::None);
+    syncWorkspaceStatsScope();
 }
 
 void IdeApp::setSessionFilePath(keel::StringRef file_path) {
@@ -350,7 +428,7 @@ void IdeApp::setSessionFilePath(keel::StringRef file_path) {
     m_lastSavedSessionHash = computeSessionDirtyHash();
     m_hasSessionHashBaseline = true;
     m_sessionSavePending = false;
-    m_session.setWorkspaceStatsScope(m_showWorkspace ? m_workspace.requiredStatsScope() : VarStatsScope::None);
+    syncWorkspaceStatsScope();
 }
 
 bool IdeApp::enableSessionPersistence(keel::StringRef custom_path) {
@@ -759,7 +837,7 @@ void IdeApp::render(
         if (rh >= 240) m_lastWindowHeight = rh;
         m_lastWindowMaximized = window->IsMaximized();
     }
-    m_session.setWorkspaceStatsScope(m_showWorkspace ? m_workspace.requiredStatsScope() : VarStatsScope::None);
+    syncWorkspaceStatsScope();
     m_session.poll();
     reapFinishedInspectors();
     autoOpenPausedDebugFile();
@@ -803,7 +881,10 @@ void IdeApp::render(
                 .inspect_mode = &m_inspectMode,
                 .figure_mode = &m_figureMode,
                 .theme_preset = m_themePreset,
-                .syntax_preset = m_syntaxPreset
+                .syntax_preset = m_syntaxPreset,
+                .left_sidebar_open = isLeftSidebarOpen(),
+                .bottom_panel_open = isBottomPanelOpen(),
+                .right_sidebar_open = isRightSidebarOpen()
             },
             IdeToolbarCallbacks{
                 .on_new_script = [this]() {
@@ -877,6 +958,15 @@ void IdeApp::render(
                 .on_select_syntax_theme = [this, &ui, window](guikit::SyntaxPreset preset) {
                     setSyntaxPreset(preset);
                     applyPendingTheme(ui, window);
+                },
+                .on_toggle_left_sidebar = [this]() {
+                    toggleLeftSidebar();
+                },
+                .on_toggle_bottom_panel = [this]() {
+                    toggleBottomPanel();
+                },
+                .on_toggle_right_sidebar = [this]() {
+                    toggleRightSidebar();
                 }
             }
         );
@@ -888,6 +978,7 @@ void IdeApp::render(
             .sashSize = 5.0f,
             .minPaneSize = 140.0f,
             .tearable = false,
+            .collapsible = true,
             .expandable = true,
             .tabStyle = guikit::TabBarStyle::Underline,
             .width = guikit::SizeMode::Stretch,
@@ -898,6 +989,7 @@ void IdeApp::render(
 
             if (auto p_files = dock.Panel("files", m_showFiles, {
                 .title = "Current Folder",
+                .icon = guikit::Icon::Folder(),
                 .dragFlags = guikit::DockDragFlags::ToolPane,
                 .closable = true
             })) {
@@ -920,6 +1012,7 @@ void IdeApp::render(
 
             if (auto p_ws = dock.Panel("workspace", m_showWorkspace, {
                 .title = "Workspace",
+                .icon = guikit::Icon::Table(),
                 .dragFlags = guikit::DockDragFlags::ToolPane,
                 .closable = true
             })) {
@@ -940,6 +1033,7 @@ void IdeApp::render(
 
             if (auto p_figs = dock.Panel("figures", m_showFigures, {
                 .title = "Figures Preview",
+                .icon = guikit::Icon::LineChart(),
                 .dragFlags = guikit::DockDragFlags::ToolPane,
                 .closable = true
             })) {
@@ -970,7 +1064,8 @@ void IdeApp::render(
                     .title = tab_title,
                     .group = "scripts",
                     .dragFlags = guikit::DockDragFlags::Document,
-                    .closable = true
+                    .closable = true,
+                    .collapsible = false
                 });
                 if (p_doc.Closed() || closed_dock_id == doc_id) {
                     pending_close_doc = i;
@@ -983,6 +1078,7 @@ void IdeApp::render(
 
             if (auto p_cmd = dock.Panel("command", m_showCommand, {
                 .title = "Command Window",
+                .icon = guikit::Icon::ChevronRight(),
                 .dragFlags = guikit::DockDragFlags::ToolPane,
                 .closable = true
             })) {

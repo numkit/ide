@@ -3607,11 +3607,108 @@ int main() {
             drv.Settle(2u);
         }
 
+        // ── Test 14: Collapsible IDE DockArea Rails, Toolbar Layout Toggles & Lazy Stats Pause ──
+        {
+            CHECK(app.isLeftSidebarOpen());
+            CHECK(app.isBottomPanelOpen());
+            CHECK(app.isRightSidebarOpen());
+
+            // 1-click Left Sidebar toggle collapses the entire left V(files, workspace) split into one merged rail
+            app.toggleLeftSidebar();
+            drv.Settle(4u);
+            CHECK(!app.isLeftSidebarOpen());
+            CHECK(app.dockLayout().IsPanelCollapsed("files"));
+            CHECK(app.dockLayout().IsPanelCollapsed("workspace"));
+            // Collapsing Workspace pauses background workspace stats scope cleanly
+            CHECK(app.session().workspaceStatsScope() == VarStatsScope::None);
+            const IdeSessionState col_snap = app.captureSessionState(nullptr);
+            CHECK(col_snap.dock_layout.contains("VC("));
+
+            // 1-click Left Sidebar toggle again restores BOTH files & workspace expanded
+            app.toggleLeftSidebar();
+            drv.Settle(3u);
+            CHECK(app.isLeftSidebarOpen());
+            CHECK(!app.dockLayout().IsPanelCollapsed("files"));
+            CHECK(!app.dockLayout().IsPanelCollapsed("workspace"));
+            CHECK(app.session().workspaceStatsScope() == VarStatsScope::BasicOnly);
+
+            // Accordion state preservation: fold workspace down, toggle left sidebar off & on -> workspace stays folded
+            CHECK(app.dockLayout().SetPanelCollapsed("workspace", true));
+            drv.Settle(2u);
+            CHECK(app.isLeftSidebarOpen());
+            app.toggleLeftSidebar();
+            drv.Settle(3u);
+            CHECK(!app.isLeftSidebarOpen());
+            app.toggleLeftSidebar();
+            drv.Settle(3u);
+            CHECK(!app.dockLayout().IsPanelCollapsed("files"));
+            CHECK(app.dockLayout().IsPanelCollapsed("workspace"));
+
+            // Bottom & Right 1-click toolbar toggles
+            app.toggleBottomPanel();
+            app.toggleRightSidebar();
+            drv.Settle(3u);
+            CHECK(!app.isBottomPanelOpen());
+            CHECK(!app.isRightSidebarOpen());
+            app.toggleBottomPanel();
+            app.toggleRightSidebar();
+            drv.Settle(2u);
+            CHECK(app.isBottomPanelOpen());
+            CHECK(app.isRightSidebarOpen());
+
+            // Semantic KeyAction shortcuts via closed MenuBar accelerator dispatch (Ctrl+B, Ctrl+J, Ctrl+Alt+B)
+            CHECK(app.dockLayout().ExpandAllCollapsed());
+            drv.Settle(2u);
+            drv.PressChord(guikit::KeyChord::Primary(guikit::Key::B));
+            drv.Settle(3u);
+            CHECK(!app.isLeftSidebarOpen());
+            drv.PressChord(guikit::KeyChord::Primary(guikit::Key::B));
+            drv.Settle(3u);
+            CHECK(app.isLeftSidebarOpen());
+            drv.PressChord(guikit::KeyChord::Primary(guikit::Key::J));
+            drv.Settle(3u);
+            CHECK(!app.isBottomPanelOpen());
+            drv.PressChord(guikit::KeyChord::Primary(guikit::Key::J));
+            drv.Settle(3u);
+            CHECK(app.isBottomPanelOpen());
+            drv.PressChord(guikit::KeyChord::Primary(guikit::Key::B, false, true));
+            drv.Settle(3u);
+            CHECK(!app.isRightSidebarOpen());
+            drv.PressChord(guikit::KeyChord::Primary(guikit::Key::B, false, true));
+            drv.Settle(3u);
+            CHECK(app.isRightSidebarOpen());
+
+            // Script editor tabs have `.collapsible = false` -> auto-expand if forced via model API,
+            // and toggling any sidebar while a script is maximized restores normal layout cleanly
+            const auto docs = app.editorPanel().documents();
+            if (!docs.empty()) {
+                const keel::StringRef doc_id = docs[0u]->dock_id.as_ref();
+                keel::discard(app.dockLayout().SetPanelCollapsed(doc_id, true));
+                drv.Settle(2u);
+                CHECK(!app.dockLayout().IsPanelCollapsed(doc_id));
+
+                CHECK(app.dockLayout().ExpandPanel(doc_id));
+                drv.Settle(2u);
+                CHECK(app.dockLayout().HasExpandedPanel());
+                app.toggleLeftSidebar();
+                drv.Settle(3u);
+                CHECK(!app.dockLayout().HasExpandedPanel());
+                CHECK(!app.isLeftSidebarOpen());
+                app.toggleLeftSidebar();
+                drv.Settle(3u);
+                CHECK(app.isLeftSidebarOpen());
+            }
+
+            keel::discard(app.dockLayout().ExpandAllCollapsed());
+            drv.Settle(2u);
+            CHECK(app.session().workspaceStatsScope() == VarStatsScope::BasicOnly);
+        }
+
         app.session().stop();
     }
 
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 13 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 14 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);
