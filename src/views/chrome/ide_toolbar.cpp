@@ -163,7 +163,7 @@ void IdeToolbar::render(
                     keel::discard(session.resetWorkspace());
                 }
                 eng.Separator();
-                if (eng.Item("Restart Engine Process", {.icon = guikit::Icon::Play()})) {
+                if (eng.Item("Restart Engine Process", {.icon = guikit::Icon::Refresh()})) {
                     if (cb.on_restart_engine) {
                         cb.on_restart_engine();
                     }
@@ -314,7 +314,8 @@ void IdeToolbar::render(
                     } else {
                         session.cancelEval();
                     }
-                }
+                },
+                .on_restart = [&cb]() { if (cb.on_restart_engine) cb.on_restart_engine(); }
             }
         );
 

@@ -190,6 +190,7 @@ void StructInspectorView::renderToolbarControls(
     InspectorColumnWidthSettings& col_widths,
     InspectorArrayViewMode& cell_view_mode,
     InspectorArrayViewMode& struct_view_mode,
+    InspectorTableViewMode& table_view_mode,
     keel::u32& list_cols_mask,
     keel::u32& saved_list_stats_mask,
     bool compact_labels
@@ -271,6 +272,26 @@ void StructInspectorView::renderToolbarControls(
             if (cell_view_mode == InspectorArrayViewMode::List) {
                 if (renderVarTableToolbarControls(
                     ui, "Index", list_cols_mask, saved_list_stats_mask, m_sortKey, m_sortAsc, kDefaultInspectorListColMask
+                )) {
+                    m_tableState.columnOrder.clear();
+                    ++m_tableResetRev;
+                }
+            }
+            break;
+        }
+        case InspectNodeKind::Table: {
+            const keel::StringRef modes[2] = {"Data", "Columns"};
+            keel::i32 mode_idx = (table_view_mode == InspectorTableViewMode::Columns) ? 1 : 0;
+            keel::discard(guikit::Segmented(
+                ui,
+                mode_idx,
+                keel::ArrayRef<keel::StringRef>(modes, 2u),
+                {.equalWidth = false, .size = guikit::UiSize::Sm, .width = guikit::SizeMode::Fit}
+            ));
+            table_view_mode = (mode_idx == 1) ? InspectorTableViewMode::Columns : InspectorTableViewMode::Data;
+            if (table_view_mode == InspectorTableViewMode::Columns) {
+                if (renderVarTableToolbarControls(
+                    ui, "Column", list_cols_mask, saved_list_stats_mask, m_sortKey, m_sortAsc, kDefaultInspectorListColMask
                 )) {
                     m_tableState.columnOrder.clear();
                     ++m_tableResetRev;
@@ -674,6 +695,101 @@ void StructInspectorView::renderCellElementList(
     }
 }
 
+void StructInspectorView::renderTableColumnSummary(
+    guikit::Context& ui,
+    const InspectPathResponse& inspect,
+    keel::u32& list_cols_mask,
+    const DrillStepCallback& on_drill
+) {
+    VarTableBuiltColumns built{};
+    buildVarTableColumns(
+        {.title = "Column", .width = 160.0f, .minWidth = 80.0f, .sortable = true},
+        list_cols_mask,
+        true,
+        built
+    );
+    syncVarTableSortState(m_tableState, built.sort_keys.as_ref(), m_sortKey, m_sortAsc);
+
+    keel::Array<keel::usize> row_order;
+    row_order.reserve(inspect.children.size());
+    for (keel::usize i = 0u; i < inspect.children.size(); ++i) {
+        row_order.push_back(i);
+    }
+    sortVarEntryIndices(inspect.children.as_ref(), row_order, m_sortKey, m_sortAsc, false);
+
+    guikit::TableOptions topts;
+    topts.totalRows = row_order.size();
+    topts.headerHeight = kVarTableHeaderHeight;
+    topts.size = guikit::UiSize::Sm;
+    topts.stickyHeader = true;
+    topts.striped = true;
+    topts.gridLines = true;
+    topts.hoverableRows = true;
+    topts.emptyText = "(table with 0 columns)";
+    topts.border = {.width = 0.0f, .radius = 0.0f};
+
+    keel::Arena& arena = ui.GetArena();
+    keel::Optional<InspectStep> pending_drill;
+    guikit::Rect tbl_rect{};
+    guikit::Id tbl_id{guikit::Id::Null()};
+    bool row_right_clicked = false;
+
+    {
+        auto rev_scope = ui.IdScope(m_tableResetRev);
+        if (auto tbl = guikit::Table(ui, m_tableState, built.columns.as_ref(), topts)) {
+            tbl_rect = tbl.GetResponse().rect;
+            tbl_id = tbl.GetResponse().id;
+
+            if (tbl.SortChanged() &&
+                tbl.SortedColumn() >= 0 &&
+                keel::as<keel::usize>(tbl.SortedColumn()) < built.sort_keys.size()) {
+                m_sortKey = built.sort_keys[keel::as<keel::usize>(tbl.SortedColumn())];
+                m_sortAsc = (tbl.SortDirection() != guikit::TableSortDirection::Descending);
+            }
+
+            while (auto row = tbl.NextRow()) {
+                const keel::usize orig_idx = row_order[row.RowIndex()];
+                const WorkspaceVarEntry& entry = inspect.children[orig_idx];
+
+                tbl.TextCellAt(0u, entry.name.as_ref(), {});
+                for (keel::usize c = 0u; c < built.active_col_indices.size(); ++c) {
+                    tbl.TextCellAt(1u + c, formatVarTableCell(entry, built.active_col_indices[c], arena), {});
+                }
+
+                if (row.DoubleClicked() && entry.can_drill) {
+                    pending_drill = InspectStep{StepKind::Field, 0u, entry.name.clone()};
+                }
+
+                const guikit::Response row_res = row.GetResponse();
+                if (row_res.rightClicked) {
+                    row_right_clicked = true;
+                }
+                if (auto menu = guikit::ContextMenuOnRightClick(ui, row_res, {.size = guikit::UiSize::Sm})) {
+                    if (entry.can_drill &&
+                        menu.Item(ui.Format("Inspect Column '{}'", entry.name), {.icon = guikit::Icon::ArrowRight()})) {
+                        pending_drill = InspectStep{StepKind::Field, 0u, entry.name.clone()};
+                    }
+                    if (menu.Item("Inspect Properties", {.icon = guikit::Icon::ArrowRight()})) {
+                        pending_drill = InspectStep{StepKind::Field, 0u, keel::String::from("Properties")};
+                    }
+                }
+            }
+        }
+    }
+
+    if (renderVarTableHeaderContextMenu(
+        ui, tbl_id, tbl_rect, kVarTableHeaderHeight, row_right_clicked,
+        "Column", list_cols_mask, m_sortKey, m_sortAsc, kDefaultInspectorListColMask
+    )) {
+        m_tableState.columnOrder.clear();
+        ++m_tableResetRev;
+    }
+
+    if (pending_drill.has_value() && on_drill) {
+        on_drill(keel::move(*pending_drill));
+    }
+}
+
 void StructInspectorView::render(
     guikit::Context& ui,
     EngineSession& session,
@@ -699,6 +815,9 @@ void StructInspectorView::render(
                 break;
             case InspectNodeKind::CellArray:
                 renderCellElementList(ui, inspect, list_cols_mask, on_drill);
+                break;
+            case InspectNodeKind::Table:
+                renderTableColumnSummary(ui, inspect, list_cols_mask, on_drill);
                 break;
             case InspectNodeKind::MatrixOrScalar:
             default:

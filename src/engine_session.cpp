@@ -165,37 +165,78 @@ keel::String EngineSession::discoverFigureExecutable(keel::StringRef explicit_hi
 }
 
 keel::Result<void> EngineSession::start(keel::StringRef numkit_exe_path, WakeFn ui_wake) {
+    const keel::String prev_exe = m_exePath.clone();
+    WakeFn effective_wake = ui_wake ? keel::move(ui_wake) : keel::move(m_wake);
+    const bool is_restart = m_hasStartedOnce;
+    failAllPendingRequests("Engine restarting");
     stop();
+    m_wake = keel::move(effective_wake);
 
-    m_exePath = discoverNumkitExecutable(numkit_exe_path);
-    if (m_exePath.empty()) {
+    const keel::StringRef exe_hint = !numkit_exe_path.empty() ? numkit_exe_path : prev_exe.as_ref();
+    keel::String resolved_exe = discoverNumkitExecutable(exe_hint);
+    if (resolved_exe.empty()) {
+        m_exePath = prev_exe.clone();
         m_lastError = keel::String::from("Could not locate numkit executable (set NUMKIT_EXE or --numkit-exe)");
+        if (is_restart) {
+            m_console.AppendError(m_lastError.as_ref());
+        }
         return keel::Error{keel::ErrorCode::NotFound, 0};
     }
+    m_exePath = keel::move(resolved_exe);
 
     const keel::String ep = keel::ipc::make_unique_endpoint("nk-ide");
     keel::ipc::ChannelOptions opts{};
     opts.magic = kIdeMagic;
 
-    KEEL_TRY_ASSIGN(keel::ipc::IpcListener listener, keel::ipc::IpcListener::bind(ep.as_ref(), opts));
+    auto listener_res = keel::ipc::IpcListener::bind(ep.as_ref(), opts);
+    if (!listener_res.is_ok()) {
+        m_lastError = keel::format("Failed to bind IPC listener: {}", keel::error_message(listener_res.error()));
+        if (is_restart) {
+            m_console.AppendError(m_lastError.as_ref());
+        }
+        return listener_res.error();
+    }
+    keel::ipc::IpcListener listener = keel::move(listener_res.value());
 
     const keel::StringRef argv[] = {
         m_exePath.as_ref(),
         "--ide-connect",
         ep.as_ref(),
     };
-    KEEL_TRY_ASSIGN(keel::ChildProcess child, keel::ChildProcess::spawn(keel::ArrayRef<keel::StringRef>(argv, 3u)));
+    auto child_res = keel::ChildProcess::spawn(keel::ArrayRef<keel::StringRef>(argv, 3u));
+    if (!child_res.is_ok()) {
+        m_lastError = keel::format("Failed to spawn '{}': {}", m_exePath, keel::error_message(child_res.error()));
+        if (is_restart) {
+            m_console.AppendError(m_lastError.as_ref());
+        }
+        return child_res.error();
+    }
+    keel::ChildProcess child = keel::move(child_res.value());
 
     auto conn_res = listener.accept_timeout(5000ULL);
     if (!conn_res.is_ok()) {
         keel::discard(child.kill());
         m_lastError = keel::String::from("Timed out waiting for numkit subprocess handshake");
+        if (is_restart) {
+            m_console.AppendError(m_lastError.as_ref());
+        }
         return conn_res.error();
     }
 
     m_child = keel::move(child);
     m_ownsEngine = true;
-    attachChannel(keel::move(conn_res.value()), keel::move(ui_wake));
+    m_hasStartedOnce = true;
+    m_workspace.clear();
+    m_figures.clear();
+    m_currentFigureId = -1;
+    ++m_workspaceGen;
+    ++m_figureListRev;
+    ++m_debugRev;
+    attachChannel(keel::move(conn_res.value()), keel::move(m_wake));
+
+    if (is_restart) {
+        m_console.AppendInfo("Engine restarted and connected (IPC).");
+    }
 
     if (!m_cwd.empty() && keel::fs_is_dir(m_cwd.as_ref())) {
         keel::discard(setCwd(m_cwd.as_ref()));
@@ -287,10 +328,13 @@ void EngineSession::stop() noexcept {
             keel::discard(m_child.kill());
             keel::discard(m_child.wait_for_ms(400ULL));
         }
+        m_child = keel::ChildProcess{};
     }
     m_ownsEngine = false;
     m_connected = false;
     m_busy = false;
+    m_activeEvalReqId = 0u;
+    m_pendingEvalScriptFile.clear();
     m_clientEndpoint.clear();
     m_debugState = {};
     m_lastScriptErrorResp = {};
@@ -309,6 +353,110 @@ void EngineSession::stop() noexcept {
     m_pendingFigureExports.clear();
     m_figures.clear();
     m_currentFigureId = -1;
+}
+
+void EngineSession::failAllPendingRequests(keel::StringRef reason) {
+    keel::Array<PendingTile> tiles = keel::move(m_pendingTiles);
+    keel::Array<PendingStats> stats = keel::move(m_pendingStats);
+    keel::Array<PendingInspect> inspects = keel::move(m_pendingInspects);
+    keel::Array<PendingMutate> mutates = keel::move(m_pendingMutates);
+    keel::Array<PendingComplete> completes = keel::move(m_pendingCompletes);
+    keel::Array<PendingSyntax> syntax = keel::move(m_pendingSyntax);
+    keel::Array<PendingEndpoint> endpoints = keel::move(m_pendingEndpoints);
+    keel::Array<PendingFigureView> fig_views = keel::move(m_pendingFigureViews);
+    keel::Array<PendingFigureHitTest> fig_hits = keel::move(m_pendingFigureHitTests);
+    keel::Array<PendingFigureInteract> fig_interacts = keel::move(m_pendingFigureInteracts);
+    keel::Array<PendingFigureExport> fig_exports = keel::move(m_pendingFigureExports);
+
+    for (keel::usize i = 0u; i < tiles.size(); ++i) {
+        if (tiles[i].cb) tiles[i].cb(tiles[i].req_id, false, VarTileResponse{}, reason);
+    }
+    for (keel::usize i = 0u; i < stats.size(); ++i) {
+        if (stats[i].cb) stats[i].cb(stats[i].req_id, false, VarStatsResponse{}, reason);
+    }
+    for (keel::usize i = 0u; i < inspects.size(); ++i) {
+        if (inspects[i].cb) inspects[i].cb(inspects[i].req_id, false, InspectPathResponse{}, reason);
+    }
+    for (keel::usize i = 0u; i < mutates.size(); ++i) {
+        if (mutates[i].cb) {
+            MutateVarResponse mr;
+            mr.ok = false;
+            mr.error_msg = keel::String::from(reason);
+            mutates[i].cb(mutates[i].req_id, keel::move(mr));
+        }
+    }
+    for (keel::usize i = 0u; i < completes.size(); ++i) {
+        if (completes[i].cb) completes[i].cb(completes[i].req_id, CompleteResponse{});
+    }
+    for (keel::usize i = 0u; i < syntax.size(); ++i) {
+        if (syntax[i].cb) syntax[i].cb(syntax[i].req_id, CheckSyntaxResponse{});
+    }
+    for (keel::usize i = 0u; i < endpoints.size(); ++i) {
+        if (endpoints[i].cb) endpoints[i].cb(endpoints[i].req_id, false, {}, reason);
+    }
+    for (keel::usize i = 0u; i < fig_views.size(); ++i) {
+        if (fig_views[i].cb) fig_views[i].cb(fig_views[i].req_id, false, FigureViewResponse{}, reason);
+    }
+    for (keel::usize i = 0u; i < fig_hits.size(); ++i) {
+        if (fig_hits[i].cb) fig_hits[i].cb(fig_hits[i].req_id, false, FigureHitTestResponse{}, reason);
+    }
+    for (keel::usize i = 0u; i < fig_interacts.size(); ++i) {
+        if (fig_interacts[i].cb) {
+            FigureInteractResponse fir;
+            fir.ok = false;
+            fir.error_msg = keel::String::from(reason);
+            fig_interacts[i].cb(fig_interacts[i].req_id, keel::move(fir));
+        }
+    }
+    for (keel::usize i = 0u; i < fig_exports.size(); ++i) {
+        if (fig_exports[i].cb) {
+            FigureExportResponse fer;
+            fer.ok = false;
+            fer.error_msg = keel::String::from(reason);
+            fig_exports[i].cb(fig_exports[i].req_id, keel::move(fer));
+        }
+    }
+}
+
+void EngineSession::handleDisconnect(keel::StringRef reason) {
+    const bool was_connected = m_connected;
+    const bool had_active_eval = (m_activeEvalReqId != 0u) || m_busy;
+    m_connected = false;
+    m_busy = false;
+    m_activeEvalReqId = 0u;
+    m_pendingEvalScriptFile.clear();
+    m_clientEndpoint.clear();
+    if (m_debugState.paused) {
+        m_debugState = {};
+        ++m_debugRev;
+    }
+    if (m_channel.is_open()) {
+        m_channel.set_wake_callback(nullptr, nullptr);
+        m_channel.close();
+    }
+
+    keel::String msg = keel::String::from(reason.empty() ? keel::StringRef("IPC channel closed") : reason);
+    if (m_child.valid()) {
+        auto wr = m_child.wait_for_ms(50ULL);
+        if (wr.is_ok()) {
+            const keel::i32 code = wr.value();
+            if (code != 0) {
+                keel::format_into(msg, " (exit code {})", code);
+            }
+            m_child = keel::ChildProcess{};
+        }
+    }
+    m_lastError = msg.clone();
+    if (was_connected || had_active_eval) {
+        m_lastEvalResp = {};
+        m_lastEvalResp.ok = false;
+        m_lastEvalResp.error_msg = m_lastError.clone();
+        ++m_evalErrorRev;
+    }
+    if (was_connected) {
+        m_console.AppendError(keel::format("Engine disconnected: {}. Click 'Restart Engine' to reconnect.", m_lastError).as_ref());
+    }
+    failAllPendingRequests(m_lastError.as_ref());
 }
 
 void EngineSession::appendTranscriptLine(keel::StringRef line) {
@@ -337,8 +485,7 @@ keel::u32 EngineSession::eval(
         return 0u;
     }
     if (!m_channel.send(frame.value()).is_ok()) {
-        m_connected = false;
-        m_lastError = keel::String::from("Lost IPC connection sending EvalReq");
+        handleDisconnect("Lost IPC connection sending EvalReq");
         return 0u;
     }
     if (!silent) {
@@ -361,7 +508,9 @@ keel::u32 EngineSession::eval(
 
 void EngineSession::cancelEval() {
     if (!m_connected) return;
-    keel::discard(m_channel.send(keel::to_underlying(IdeMsgType::CancelReq), nextReqId()));
+    if (!m_channel.send(keel::to_underlying(IdeMsgType::CancelReq), nextReqId()).is_ok()) {
+        handleDisconnect("Lost IPC connection");
+    }
 }
 
 keel::u32 EngineSession::refreshWorkspace() {
@@ -370,7 +519,8 @@ keel::u32 EngineSession::refreshWorkspace() {
     auto frame = encode_get_workspace_req(id, m_workspaceStatsScope);
     if (!frame.is_ok()) return 0u;
     if (!m_channel.send(frame.value()).is_ok()) {
-        m_connected = false;
+        handleDisconnect("Lost IPC connection");
+        return 0u;
     }
     return id;
 }
@@ -393,7 +543,8 @@ keel::u32 EngineSession::resetWorkspace() {
     ++m_scriptErrorSeq;
     const keel::u32 id = nextReqId();
     if (!m_channel.send(keel::to_underlying(IdeMsgType::ResetWorkspaceReq), id).is_ok()) {
-        m_connected = false;
+        handleDisconnect("Lost IPC connection");
+        return 0u;
     }
     return id;
 }
@@ -404,7 +555,7 @@ keel::u32 EngineSession::requestTile(const VarTileRequest& req, TileCallback on_
     auto frame = encode_var_tile_req(id, req);
     if (!frame.is_ok()) return 0u;
     if (!m_channel.send(frame.value()).is_ok()) {
-        m_connected = false;
+        handleDisconnect("Lost IPC connection");
         return 0u;
     }
     if (on_done) {
@@ -419,7 +570,7 @@ keel::u32 EngineSession::requestStats(const VarStatsRequest& req, StatsCallback 
     auto frame = encode_var_stats_req(id, req);
     if (!frame.is_ok()) return 0u;
     if (!m_channel.send(frame.value()).is_ok()) {
-        m_connected = false;
+        handleDisconnect("Lost IPC connection");
         return 0u;
     }
     if (on_done) {
@@ -434,7 +585,7 @@ keel::u32 EngineSession::requestInspect(const InspectPathRequest& req, InspectCa
     auto frame = encode_inspect_path_req(id, req);
     if (!frame.is_ok()) return 0u;
     if (!m_channel.send(frame.value()).is_ok()) {
-        m_connected = false;
+        handleDisconnect("Lost IPC connection");
         return 0u;
     }
     if (on_done) {
@@ -449,7 +600,7 @@ keel::u32 EngineSession::mutateVar(const MutateVarRequest& req, MutateCallback o
     auto frame = encode_mutate_var_req(id, req);
     if (!frame.is_ok()) return 0u;
     if (!m_channel.send(frame.value()).is_ok()) {
-        m_connected = false;
+        handleDisconnect("Lost IPC connection");
         return 0u;
     }
     if (on_done) {
@@ -464,7 +615,7 @@ keel::u32 EngineSession::requestComplete(keel::StringRef prefix, CompleteCallbac
     auto frame = encode_complete_req(id, prefix);
     if (!frame.is_ok()) return 0u;
     if (!m_channel.send(frame.value()).is_ok()) {
-        m_connected = false;
+        handleDisconnect("Lost IPC connection");
         return 0u;
     }
     if (on_done) {
@@ -476,7 +627,10 @@ keel::u32 EngineSession::requestComplete(keel::StringRef prefix, CompleteCallbac
 keel::u32 EngineSession::requestCwd() {
     if (!m_connected) return 0u;
     const keel::u32 id = nextReqId();
-    keel::discard(m_channel.send(keel::to_underlying(IdeMsgType::GetCwdReq), id));
+    if (!m_channel.send(keel::to_underlying(IdeMsgType::GetCwdReq), id).is_ok()) {
+        handleDisconnect("Lost IPC connection");
+        return 0u;
+    }
     return id;
 }
 
@@ -484,8 +638,10 @@ keel::u32 EngineSession::setCwd(keel::StringRef path) {
     if (!m_connected) return 0u;
     const keel::u32 id = nextReqId();
     auto frame = encode_set_cwd_req(id, path);
-    if (frame.is_ok()) {
-        keel::discard(m_channel.send(frame.value()));
+    if (!frame.is_ok()) return 0u;
+    if (!m_channel.send(frame.value()).is_ok()) {
+        handleDisconnect("Lost IPC connection");
+        return 0u;
     }
     return id;
 }
@@ -503,7 +659,7 @@ keel::u32 EngineSession::checkSyntax(keel::StringRef code, SyntaxCallback on_don
     auto frame = encode_check_syntax_req(id, code);
     if (!frame.is_ok()) return 0u;
     if (!m_channel.send(frame.value()).is_ok()) {
-        m_connected = false;
+        handleDisconnect("Lost IPC connection");
         return 0u;
     }
     if (on_done) {
@@ -518,7 +674,7 @@ keel::u32 EngineSession::debugStart(const DebugStartRequest& req) {
     auto frame = encode_debug_start_req(id, req);
     if (!frame.is_ok()) return 0u;
     if (!m_channel.send(frame.value()).is_ok()) {
-        m_connected = false;
+        handleDisconnect("Lost IPC connection");
         return 0u;
     }
     m_busy = true;
@@ -535,7 +691,7 @@ keel::u32 EngineSession::debugStep(const DebugStepRequest& req) {
     auto frame = encode_debug_step_req(id, req);
     if (!frame.is_ok()) return 0u;
     if (!m_channel.send(frame.value()).is_ok()) {
-        m_connected = false;
+        handleDisconnect("Lost IPC connection");
         return 0u;
     }
     m_busy = true;
@@ -549,7 +705,7 @@ keel::u32 EngineSession::debugSelectFrame(keel::u32 depth) {
     auto frame = encode_debug_select_frame_req(id, depth);
     if (!frame.is_ok()) return 0u;
     if (!m_channel.send(frame.value()).is_ok()) {
-        m_connected = false;
+        handleDisconnect("Lost IPC connection");
         return 0u;
     }
     return id;
@@ -559,7 +715,7 @@ keel::u32 EngineSession::requestClientEndpoint(EndpointCallback on_done) {
     if (!m_connected) return 0u;
     const keel::u32 id = nextReqId();
     if (!m_channel.send(keel::to_underlying(IdeMsgType::OpenClientEndpointReq), id).is_ok()) {
-        m_connected = false;
+        handleDisconnect("Lost IPC connection");
         return 0u;
     }
     if (on_done) {
@@ -572,7 +728,7 @@ keel::u32 EngineSession::requestFigureList() {
     if (!m_connected) return 0u;
     const keel::u32 id = nextReqId();
     if (!m_channel.send(keel::to_underlying(IdeMsgType::GetFigureListReq), id).is_ok()) {
-        m_connected = false;
+        handleDisconnect("Lost IPC connection");
         return 0u;
     }
     return id;
@@ -584,7 +740,7 @@ keel::u32 EngineSession::queryFigureView(const FigureViewRequest& req, FigureVie
     auto frame = encode_figure_view_req(id, req);
     if (!frame.is_ok()) return 0u;
     if (!m_channel.send(frame.value()).is_ok()) {
-        m_connected = false;
+        handleDisconnect("Lost IPC connection");
         return 0u;
     }
     if (on_done) {
@@ -599,7 +755,7 @@ keel::u32 EngineSession::figureHitTest(const FigureHitTestRequest& req, FigureHi
     auto frame = encode_figure_hit_test_req(id, req);
     if (!frame.is_ok()) return 0u;
     if (!m_channel.send(frame.value()).is_ok()) {
-        m_connected = false;
+        handleDisconnect("Lost IPC connection");
         return 0u;
     }
     if (on_done) {
@@ -614,7 +770,7 @@ keel::u32 EngineSession::figureInteract(const FigureInteractRequest& req, Figure
     auto frame = encode_figure_interact_req(id, req);
     if (!frame.is_ok()) return 0u;
     if (!m_channel.send(frame.value()).is_ok()) {
-        m_connected = false;
+        handleDisconnect("Lost IPC connection");
         return 0u;
     }
     if (on_done) {
@@ -629,7 +785,7 @@ keel::u32 EngineSession::figureExport(const FigureExportRequest& req, FigureExpo
     auto frame = encode_figure_export_req(id, req);
     if (!frame.is_ok()) return 0u;
     if (!m_channel.send(frame.value()).is_ok()) {
-        m_connected = false;
+        handleDisconnect("Lost IPC connection");
         return 0u;
     }
     if (on_done) {
@@ -646,9 +802,7 @@ void EngineSession::poll() {
     for (keel::usize batch = 0u; batch < 256u; ++batch) {
         auto rx = m_channel.try_recv();
         if (!rx.is_ok()) {
-            m_connected = false;
-            m_busy = false;
-            m_lastError = keel::String::from("IPC channel closed");
+            handleDisconnect("IPC channel closed");
             return;
         }
         if (!rx.value().has_value()) {

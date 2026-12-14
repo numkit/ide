@@ -140,7 +140,12 @@ enum class InspectNodeKind : keel::u8 {
     StructScalar = 1u,
     StructArray = 2u,
     CellArray = 3u,
+    Table = 4u,
 };
+
+inline constexpr keel::u8 kTileCellDrillable = 1u << 0u;
+inline constexpr keel::u8 kTileCellEditable  = 1u << 1u;
+inline constexpr keel::u8 kTileCellMissing   = 1u << 2u;
 
 enum class MutateKind : keel::u8 {
     SetCellExpr = 0u,
@@ -410,7 +415,8 @@ enum class VarStatsScope : keel::u8 {
 enum class InspectStatsTarget : keel::u8 {
     None = 0u,         ///< Never compute child statistics
     StructOnly = 1u,   ///< Compute child statistics only for `StructScalar`
-    StructAndCell = 2u ///< Compute child statistics for both `StructScalar` and `CellArray`
+    StructAndCell = 2u,///< Compute child statistics for both `StructScalar` and `CellArray`
+    TableOnly = 3u     ///< Compute child statistics only for `Table` columns (in `Columns` mode)
 };
 
 struct VarStatsRequest {
@@ -436,6 +442,34 @@ struct VarTileRequest {
     SliceSpec slice{};
 };
 
+struct TableColumnMeta {
+    keel::String name{};
+    keel::String class_name{};
+    keel::String units{};
+    keel::String description{};
+    WireDType dtype = WireDType::Empty;
+    keel::u64 sub_cols = 1u;
+    bool is_time_col = false;
+    bool is_numeric = false;
+    bool is_cell = false;
+    bool is_editable = false;
+
+    [[nodiscard]] TableColumnMeta clone(keel::Allocator* alloc = nullptr) const {
+        TableColumnMeta out;
+        out.name = name.clone(alloc);
+        out.class_name = class_name.clone(alloc);
+        out.units = units.clone(alloc);
+        out.description = description.clone(alloc);
+        out.dtype = dtype;
+        out.sub_cols = sub_cols;
+        out.is_time_col = is_time_col;
+        out.is_numeric = is_numeric;
+        out.is_cell = is_cell;
+        out.is_editable = is_editable;
+        return out;
+    }
+};
+
 struct VarTileResponse {
     keel::String class_name{};
     WireDType dtype = WireDType::Empty;
@@ -450,6 +484,8 @@ struct VarTileResponse {
     keel::u32 tile_cols = 0u;
     keel::Array<keel::u8> raw_bytes{};       // column-major binary elements when elem_bytes > 0
     keel::Array<keel::String> string_cells{}; // column-major text cells when elem_bytes == 0
+    keel::Array<keel::String> row_labels{};   // optional per-row labels (length == tile_rows) when table has RowNames
+    keel::Array<keel::u8> cell_flags{};       // optional column-major per-cell flags (kTileCell*)
 };
 
 struct InspectPathRequest {
@@ -468,6 +504,9 @@ struct InspectPathResponse {
     bool truncated = false;
     keel::Array<keel::String> fields{};
     keel::Array<WorkspaceVarEntry> children{};
+    bool is_timetable = false;
+    bool has_row_names = false;
+    keel::Array<TableColumnMeta> table_columns{};
 };
 
 struct MutateVarRequest {
@@ -1089,6 +1128,13 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
     for (keel::usize i = 0; i < resp.string_cells.size(); ++i) {
         w.write_str(resp.string_cells[i].as_ref());
     }
+    if (!resp.row_labels.empty() || !resp.cell_flags.empty()) {
+        w.write_u32(keel::as<keel::u32>(resp.row_labels.size()));
+        for (keel::usize i = 0; i < resp.row_labels.size(); ++i) {
+            w.write_str(resp.row_labels[i].as_ref());
+        }
+        w.write_blob(resp.cell_flags.as_ref());
+    }
     return w.finish_frame(keel::to_underlying(IdeMsgType::VarTileResp), req_id);
 }
 
@@ -1127,6 +1173,22 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
         KEEL_TRY_ASSIGN(const keel::StringRef cell, r.read_str());
         resp.string_cells.push_back(keel::String::from(cell, alloc));
     }
+    if (!r.eof()) {
+        KEEL_TRY_ASSIGN(const keel::u32 rl_count, r.read_u32());
+        resp.row_labels = keel::Array<keel::String>(alloc);
+        resp.row_labels.reserve(rl_count);
+        for (keel::u32 i = 0; i < rl_count; ++i) {
+            KEEL_TRY_ASSIGN(const keel::StringRef lbl, r.read_str());
+            resp.row_labels.push_back(keel::String::from(lbl, alloc));
+        }
+    }
+    if (!r.eof()) {
+        KEEL_TRY_ASSIGN(const keel::ByteRef cf, r.read_blob());
+        resp.cell_flags = keel::Array<keel::u8>(alloc);
+        if (!cf.empty()) {
+            resp.cell_flags.append(cf);
+        }
+    }
     return resp;
 }
 
@@ -1158,7 +1220,7 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
     VarStatsScope scope = VarStatsScope::None;
     if (!r.eof()) {
         KEEL_TRY_ASSIGN(const keel::u8 raw_target, r.read_u8());
-        if (raw_target <= keel::to_underlying(InspectStatsTarget::StructAndCell)) {
+        if (raw_target <= keel::to_underlying(InspectStatsTarget::TableOnly)) {
             target = static_cast<InspectStatsTarget>(raw_target);
         }
     }
@@ -1190,6 +1252,29 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
     for (keel::usize i = 0; i < resp.children.size(); ++i) {
         detail::write_var_entry(w, resp.children[i]);
     }
+    if (resp.node_kind == InspectNodeKind::Table ||
+        resp.is_timetable ||
+        resp.has_row_names ||
+        !resp.table_columns.empty()) {
+        w.write_bool(resp.is_timetable);
+        w.write_bool(resp.has_row_names);
+        w.write_u32(keel::as<keel::u32>(resp.table_columns.size()));
+        for (keel::usize i = 0; i < resp.table_columns.size(); ++i) {
+            const TableColumnMeta& tc = resp.table_columns[i];
+            w.write_str(tc.name.as_ref());
+            w.write_str(tc.class_name.as_ref());
+            w.write_str(tc.units.as_ref());
+            w.write_str(tc.description.as_ref());
+            w.write_u8(keel::to_underlying(tc.dtype));
+            w.write_u64(tc.sub_cols);
+            const keel::u8 flags =
+                (tc.is_time_col ? 1u : 0u) |
+                (tc.is_numeric ? 2u : 0u) |
+                (tc.is_cell ? 4u : 0u) |
+                (tc.is_editable ? 8u : 0u);
+            w.write_u8(flags);
+        }
+    }
     return w.finish_frame(keel::to_underlying(IdeMsgType::InspectPathResp), req_id);
 }
 
@@ -1199,7 +1284,7 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
 ) {
     keel::ipc::WireReader r(payload);
     KEEL_TRY_ASSIGN(const keel::u8 nk_raw, r.read_u8());
-    if (nk_raw > keel::to_underlying(InspectNodeKind::CellArray)) {
+    if (nk_raw > keel::to_underlying(InspectNodeKind::Table)) {
         return keel::Error{keel::ErrorCode::InvalidData, 0};
     }
     InspectPathResponse resp;
@@ -1223,6 +1308,38 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
     for (keel::u32 i = 0; i < nc; ++i) {
         KEEL_TRY_ASSIGN(WorkspaceVarEntry c, detail::read_var_entry(r, alloc));
         resp.children.push_back(keel::move(c));
+    }
+
+    if (!r.eof()) {
+        KEEL_TRY_ASSIGN(resp.is_timetable, r.read_bool());
+        KEEL_TRY_ASSIGN(resp.has_row_names, r.read_bool());
+        KEEL_TRY_ASSIGN(const keel::u32 ntc, r.read_u32());
+        resp.table_columns = keel::Array<TableColumnMeta>(alloc);
+        resp.table_columns.reserve(ntc);
+        for (keel::u32 i = 0; i < ntc; ++i) {
+            KEEL_TRY_ASSIGN(const keel::StringRef name, r.read_str());
+            KEEL_TRY_ASSIGN(const keel::StringRef cls, r.read_str());
+            KEEL_TRY_ASSIGN(const keel::StringRef units, r.read_str());
+            KEEL_TRY_ASSIGN(const keel::StringRef desc, r.read_str());
+            KEEL_TRY_ASSIGN(const keel::u8 dt_raw, r.read_u8());
+            if (dt_raw > keel::to_underlying(WireDType::Object)) {
+                return keel::Error{keel::ErrorCode::InvalidData, 0};
+            }
+            KEEL_TRY_ASSIGN(const keel::u64 sub_cols, r.read_u64());
+            KEEL_TRY_ASSIGN(const keel::u8 flags, r.read_u8());
+            TableColumnMeta tc;
+            tc.name = keel::String::from(name, alloc);
+            tc.class_name = keel::String::from(cls, alloc);
+            tc.units = keel::String::from(units, alloc);
+            tc.description = keel::String::from(desc, alloc);
+            tc.dtype = static_cast<WireDType>(dt_raw);
+            tc.sub_cols = sub_cols;
+            tc.is_time_col = (flags & 1u) != 0u;
+            tc.is_numeric = (flags & 2u) != 0u;
+            tc.is_cell = (flags & 4u) != 0u;
+            tc.is_editable = (flags & 8u) != 0u;
+            resp.table_columns.push_back(keel::move(tc));
+        }
     }
     return resp;
 }

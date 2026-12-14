@@ -53,6 +53,7 @@ void appendNumkitCodeCell(
 );
 
 /// Unified clipboard serializer for any 2D cell source (single IPC tile or virtualized `TileCache` rect).
+/// When `table_cols` is non-empty, CSV/TSV emit a leading header row and JSON emits an array of typed row objects.
 [[nodiscard]] keel::String serializeMatrixRect(
     keel::u64 rows,
     keel::u64 cols,
@@ -60,7 +61,8 @@ void appendNumkitCodeCell(
     const MatrixCellLookupFn& lookup,
     NotationMode notation,
     keel::i32 display_prec,
-    const MatrixCopySettings& settings
+    const MatrixCopySettings& settings,
+    keel::ArrayRef<TableColumnMeta> table_cols = {}
 );
 
 /// Serializes an entire `VarTileResponse` for clipboard copy using the active `MatrixCopySettings`.
@@ -68,17 +70,20 @@ void appendNumkitCodeCell(
     const VarTileResponse& tile,
     NotationMode notation,
     keel::i32 display_prec,
-    const MatrixCopySettings& settings
+    const MatrixCopySettings& settings,
+    keel::ArrayRef<TableColumnMeta> table_cols = {}
 );
 
 /// Writes an entire 2D tile slice to disk in the requested `MatrixExportFormat`.
+/// When `table_cols` is non-empty, CSV/TSV include column headers (and row names if present) and JSON emits typed row objects with `"columns"`.
 [[nodiscard]] bool writeMatrixExportFile(
     MatrixExportFormat fmt,
     keel::StringRef file_path,
     keel::StringRef var_name,
     const WorkspaceVarEntry& meta,
     const VarTileResponse& tile,
-    keel::String& err_out
+    keel::String& err_out,
+    keel::ArrayRef<TableColumnMeta> table_cols = {}
 );
 
 } // namespace numkit::ide

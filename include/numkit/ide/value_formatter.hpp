@@ -125,6 +125,12 @@ enum class InspectorArrayViewMode : keel::u8 {
 };
 using InspectorCellViewMode = InspectorArrayViewMode;
 
+/// Active display mode for `table` and `timetable` variables in the Variable Inspector (`Data` vs `Columns`).
+enum class InspectorTableViewMode : keel::u8 {
+    Data = 0,
+    Columns = 1
+};
+
 /// Persisted global column widths (in monospace characters) configured via the inspector toolbar slider
 /// (manual per-column drags and auto-fit overrides remain transient).
 struct InspectorColumnWidthSettings {

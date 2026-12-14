@@ -54,6 +54,7 @@ struct IdeSessionState {
     InspectorColumnWidthSettings inspector_col_widths{};
     InspectorArrayViewMode inspector_cell_view_mode = InspectorArrayViewMode::Grid;
     InspectorArrayViewMode inspector_struct_view_mode = InspectorArrayViewMode::List;
+    InspectorTableViewMode inspector_table_view_mode = InspectorTableViewMode::Data;
     keel::u32 workspace_columns_mask = kDefaultWorkspaceColMask;
     keel::u32 inspector_list_columns_mask = kDefaultInspectorListColMask;
 

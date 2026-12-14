@@ -15,8 +15,8 @@
 
 namespace numkit::ide {
 
-/// Inspector widget for `StructScalar`, `StructArray`, and `CellArray` (Element List) with field mutations,
-/// header column customization, sorting, and drill-in.
+/// Inspector widget for `StructScalar`, `StructArray`, `CellArray` (Element List), and `Table` (Columns summary)
+/// with field mutations, header column customization, sorting, and drill-in.
 class StructInspectorView {
 public:
     using DrillStepCallback = keel::Function<void(InspectStep step)>;
@@ -36,6 +36,7 @@ public:
         InspectorColumnWidthSettings& col_widths,
         InspectorArrayViewMode& cell_view_mode,
         InspectorArrayViewMode& struct_view_mode,
+        InspectorTableViewMode& table_view_mode,
         keel::u32& list_cols_mask,
         keel::u32& saved_list_stats_mask,
         bool compact_labels = false
@@ -99,6 +100,13 @@ private:
     );
 
     void renderCellElementList(
+        guikit::Context& ui,
+        const InspectPathResponse& inspect,
+        keel::u32& list_cols_mask,
+        const DrillStepCallback& on_drill
+    );
+
+    void renderTableColumnSummary(
         guikit::Context& ui,
         const InspectPathResponse& inspect,
         keel::u32& list_cols_mask,

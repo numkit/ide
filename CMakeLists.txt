@@ -125,6 +125,8 @@ set(NUMKIT_IDE_CORE_SOURCES
     src/views/widgets/folder_picker_dialog.cpp
     src/views/widgets/working_dir_bar.cpp
     src/views/widgets/run_controls_bar.cpp
+    src/views/widgets/matrix_grid_model.cpp
+    src/views/widgets/matrix_grid_chrome.cpp
     src/views/widgets/matrix_grid_view.cpp
     src/views/widgets/var_table_columns.cpp
     src/views/widgets/struct_inspector_view.cpp

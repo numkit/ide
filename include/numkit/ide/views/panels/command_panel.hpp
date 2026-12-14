@@ -25,11 +25,13 @@ public:
     CommandPanel& operator=(const CommandPanel&) = delete;
 
     using LocationClickCallback = keel::FunctionRef<void(keel::StringRef file, keel::u32 line, keel::u32 col)>;
+    using RestartCallback = keel::FunctionRef<void()>;
 
     void render(
         guikit::Context& ui,
         EngineSession& session,
-        LocationClickCallback on_location_click = {}
+        LocationClickCallback on_location_click = {},
+        RestartCallback on_restart_engine = {}
     );
 
     [[nodiscard]] guikit::Id consoleId() const noexcept { return m_lastResponse.id; }

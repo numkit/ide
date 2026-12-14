@@ -7,6 +7,7 @@
 #include <keel/array.h>
 #include <keel/core.h>
 #include <keel/function.h>
+#include <keel/function_ref.h>
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
@@ -88,6 +89,7 @@ struct InspectorViewOptions {
     keel::Function<void()> on_popout{};
     keel::Function<void()> on_toggle_fullscreen{};
     keel::Function<void()> on_close{};
+    keel::FunctionRef<void()> on_restart_engine{};
 };
 
 /// Shared Variable Inspector UI view (zero host dependency: runs inside both `guikit::Modal` and `guikit::MainWindow`).
@@ -173,6 +175,9 @@ public:
     [[nodiscard]] InspectorArrayViewMode structViewMode() const noexcept { return m_structViewMode; }
     void setStructViewMode(InspectorArrayViewMode mode) noexcept { m_structViewMode = mode; }
 
+    [[nodiscard]] InspectorTableViewMode tableViewMode() const noexcept { return m_tableViewMode; }
+    void setTableViewMode(InspectorTableViewMode mode) noexcept { m_tableViewMode = mode; }
+
     [[nodiscard]] keel::u32 listColumnsMask() const noexcept { return m_listColsMask; }
     void setListColumnsMask(keel::u32 mask) noexcept {
         m_listColsMask = (mask & kAllVarTableColMask);
@@ -215,6 +220,7 @@ private:
     InspectorColumnWidthSettings m_colWidthSettings{};
     InspectorArrayViewMode m_cellViewMode = InspectorArrayViewMode::Grid;
     InspectorArrayViewMode m_structViewMode = InspectorArrayViewMode::List;
+    InspectorTableViewMode m_tableViewMode = InspectorTableViewMode::Data;
     keel::u32 m_listColsMask = kDefaultInspectorListColMask;
     keel::u32 m_savedListStatsMask = 0u;
 };

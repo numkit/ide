@@ -87,6 +87,44 @@ void appendCopyCellDelimited(
     appendDelimitedCell(out, cell, sep_char, false);
 }
 
+[[nodiscard]] bool isJsonNumberLiteral(keel::StringRef s) noexcept {
+    if (s.empty()) {
+        return false;
+    }
+    keel::usize i = 0u;
+    if (s[i] == '-') {
+        ++i;
+        if (i >= s.size()) return false;
+    }
+    if (s[i] == '0') {
+        ++i;
+    } else if (s[i] >= '1' && s[i] <= '9') {
+        while (i < s.size() && s[i] >= '0' && s[i] <= '9') {
+            ++i;
+        }
+    } else {
+        return false;
+    }
+    if (i < s.size() && s[i] == '.') {
+        ++i;
+        if (i >= s.size() || s[i] < '0' || s[i] > '9') return false;
+        while (i < s.size() && s[i] >= '0' && s[i] <= '9') {
+            ++i;
+        }
+    }
+    if (i < s.size() && (s[i] == 'e' || s[i] == 'E')) {
+        ++i;
+        if (i < s.size() && (s[i] == '+' || s[i] == '-')) {
+            ++i;
+        }
+        if (i >= s.size() || s[i] < '0' || s[i] > '9') return false;
+        while (i < s.size() && s[i] >= '0' && s[i] <= '9') {
+            ++i;
+        }
+    }
+    return i == s.size();
+}
+
 void appendCopyCellJson(
     keel::String& out,
     const VarTileResponse& tile,
@@ -95,8 +133,40 @@ void appendCopyCellJson(
     NotationMode notation,
     keel::i32 display_prec,
     const MatrixCopySettings& settings,
-    keel::Arena& scratch
+    keel::Arena& scratch,
+    const TableColumnMeta* table_col = nullptr
 ) {
+    if (table_col != nullptr) {
+        const keel::usize flat_idx = keel::as<keel::usize>(lc) * tile.tile_rows + lr;
+        const keel::u8 cflags = (flat_idx < tile.cell_flags.size()) ? tile.cell_flags[flat_idx] : 0u;
+        if ((cflags & kTileCellMissing) != 0u) {
+            out.append("null");
+            return;
+        }
+        if (table_col->dtype == WireDType::Logical && table_col->sub_cols == 1u) {
+            scratch.reset();
+            const keel::StringRef s = formatTileCell(tile, lr, lc, NotationMode::Auto, 4, scratch);
+            if (s == "true" || s == "false") {
+                out.append(s);
+                return;
+            }
+        }
+        if (table_col->is_numeric && table_col->dtype != WireDType::Complex64) {
+            scratch.reset();
+            const keel::StringRef s = formatTileCell(tile, lr, lc, NotationMode::Auto, 4, scratch);
+            if (s == "NaN" || s == "Inf" || s == "-Inf") {
+                out.append("null");
+                return;
+            }
+            if (isJsonNumberLiteral(s)) {
+                out.append(s);
+                return;
+            }
+        }
+        const keel::String cell = formatTileCellForEdit(tile, lr, lc);
+        appendJsonEscapedString(out, cell.as_ref());
+        return;
+    }
     if (tile.dtype == WireDType::Logical) {
         scratch.reset();
         out.append(formatTileCell(tile, lr, lc, NotationMode::Auto, 4, scratch));
@@ -291,11 +361,13 @@ keel::String serializeMatrixRect(
     const MatrixCellLookupFn& lookup,
     NotationMode notation,
     keel::i32 display_prec,
-    const MatrixCopySettings& settings
+    const MatrixCopySettings& settings,
+    keel::ArrayRef<TableColumnMeta> table_cols
 ) {
     keel::Arena scratch(8192u);
     keel::String out;
     out.reserve(keel::as<keel::usize>(rows) * keel::as<keel::usize>(cols) * 10u + 32u);
+    const bool has_table_cols = !table_cols.empty() && table_cols.size() >= keel::as<keel::usize>(cols);
 
     if (settings.format == MatrixCopyFormat::Code) {
         const char open_br = (dtype == WireDType::Cell) ? '{' : '[';
@@ -331,25 +403,45 @@ keel::String serializeMatrixRect(
     if (settings.format == MatrixCopyFormat::Json) {
         out.append("[\n");
         for (keel::u64 r = 0u; r < rows; ++r) {
-            out.append("  [");
+            out.append(has_table_cols ? "  {" : "  [");
             for (keel::u64 c = 0u; c < cols; ++c) {
                 if (c > 0u) out.append(", ");
+                const TableColumnMeta* tc_ptr = has_table_cols
+                    ? &table_cols[keel::as<keel::usize>(c)]
+                    : nullptr;
+                if (tc_ptr != nullptr) {
+                    appendJsonEscapedString(out, tc_ptr->name.as_ref());
+                    out.append(": ");
+                }
                 const MatrixCellLocation loc = lookup(r, c);
                 if (loc.tile != nullptr) {
                     appendCopyCellJson(
-                        out, *loc.tile, loc.local_row, loc.local_col, notation, display_prec, settings, scratch
+                        out, *loc.tile, loc.local_row, loc.local_col, notation, display_prec, settings, scratch, tc_ptr
                     );
                 } else {
                     out.append("null");
                 }
             }
-            out.append((r + 1u < rows) ? "],\n" : "]\n");
+            if (has_table_cols) {
+                out.append((r + 1u < rows) ? "},\n" : "}\n");
+            } else {
+                out.append((r + 1u < rows) ? "],\n" : "]\n");
+            }
         }
         out.append("]");
         return out;
     }
 
     const char sep_char = (settings.format == MatrixCopyFormat::Csv) ? ',' : '\t';
+    if (has_table_cols) {
+        for (keel::u64 c = 0u; c < cols; ++c) {
+            if (c > 0u) out.push_back(sep_char);
+            appendDelimitedCell(out, table_cols[keel::as<keel::usize>(c)].name.as_ref(), sep_char, false);
+        }
+        if (rows > 0u) {
+            out.push_back('\n');
+        }
+    }
     for (keel::u64 r = 0u; r < rows; ++r) {
         if (r > 0u) out.push_back('\n');
         for (keel::u64 c = 0u; c < cols; ++c) {
@@ -369,13 +461,14 @@ keel::String serializeTileForClipboard(
     const VarTileResponse& tile,
     NotationMode notation,
     keel::i32 display_prec,
-    const MatrixCopySettings& settings
+    const MatrixCopySettings& settings,
+    keel::ArrayRef<TableColumnMeta> table_cols
 ) {
     const MatrixCellLookupFn lookup = [&tile](keel::u64 r, keel::u64 c) noexcept -> MatrixCellLocation {
         return MatrixCellLocation{&tile, keel::as<keel::u32>(r), keel::as<keel::u32>(c)};
     };
     return serializeMatrixRect(
-        tile.tile_rows, tile.tile_cols, tile.dtype, lookup, notation, display_prec, settings
+        tile.tile_rows, tile.tile_cols, tile.dtype, lookup, notation, display_prec, settings, table_cols
     );
 }
 
@@ -385,10 +478,13 @@ bool writeMatrixExportFile(
     keel::StringRef var_name,
     const WorkspaceVarEntry& meta,
     const VarTileResponse& tile,
-    keel::String& err_out
+    keel::String& err_out,
+    keel::ArrayRef<TableColumnMeta> table_cols
 ) {
     const keel::u32 rows = tile.tile_rows;
     const keel::u32 cols = tile.tile_cols;
+    const bool has_table_cols = !table_cols.empty() && table_cols.size() >= keel::as<keel::usize>(cols);
+    const bool has_row_labels = !tile.row_labels.empty() && tile.row_labels.size() >= keel::as<keel::usize>(rows);
 
     if (fmt == MatrixExportFormat::NumpyNpy) {
         const keel::String dict = keel::format(
@@ -442,8 +538,23 @@ bool writeMatrixExportFile(
     if (fmt == MatrixExportFormat::Csv || fmt == MatrixExportFormat::Tsv) {
         const char sep_char = (fmt == MatrixExportFormat::Csv) ? ',' : '\t';
         const bool force_quote = (tile.dtype == WireDType::String || tile.dtype == WireDType::Char);
+        if (has_table_cols) {
+            if (has_row_labels) {
+                appendDelimitedCell(text, "Row", sep_char, false);
+                if (cols > 0u) text.push_back(sep_char);
+            }
+            for (keel::u32 c = 0u; c < cols; ++c) {
+                if (c > 0u) text.push_back(sep_char);
+                appendDelimitedCell(text, table_cols[c].name.as_ref(), sep_char, false);
+            }
+            if (rows > 0u) text.push_back('\n');
+        }
         for (keel::u32 r = 0u; r < rows; ++r) {
             if (r > 0u) text.push_back('\n');
+            if (has_row_labels) {
+                appendDelimitedCell(text, tile.row_labels[r].as_ref(), sep_char, false);
+                if (cols > 0u) text.push_back(sep_char);
+            }
             for (keel::u32 c = 0u; c < cols; ++c) {
                 if (c > 0u) text.push_back(sep_char);
                 const keel::String cell = formatTileCellForEdit(tile, r, c);
@@ -460,15 +571,41 @@ bool writeMatrixExportFile(
             if (i > 0u) text.append(", ");
             keel::format_into(text, "{}", meta.dims[i]);
         }
-        text.append("],\n  \"data\": [\n");
-        const MatrixCopySettings full_json{MatrixCopyFormat::Json, MatrixCopyPrecisionMode::Full, 15};
-        for (keel::u32 r = 0u; r < rows; ++r) {
-            text.append("    [");
+        text.append("]");
+        if (has_table_cols) {
+            text.append(",\n  \"columns\": [");
             for (keel::u32 c = 0u; c < cols; ++c) {
                 if (c > 0u) text.append(", ");
-                appendCopyCellJson(text, tile, r, c, NotationMode::Auto, 4, full_json, scratch);
+                appendJsonEscapedString(text, table_cols[c].name.as_ref());
             }
-            text.append((r + 1u < rows) ? "],\n" : "]\n");
+            text.append("]");
+        }
+        if (has_row_labels) {
+            text.append(",\n  \"rowNames\": [");
+            for (keel::u32 r = 0u; r < rows; ++r) {
+                if (r > 0u) text.append(", ");
+                appendJsonEscapedString(text, tile.row_labels[r].as_ref());
+            }
+            text.append("]");
+        }
+        text.append(",\n  \"data\": [\n");
+        const MatrixCopySettings full_json{MatrixCopyFormat::Json, MatrixCopyPrecisionMode::Full, 15};
+        for (keel::u32 r = 0u; r < rows; ++r) {
+            text.append(has_table_cols ? "    {" : "    [");
+            for (keel::u32 c = 0u; c < cols; ++c) {
+                if (c > 0u) text.append(", ");
+                const TableColumnMeta* tc_ptr = has_table_cols ? &table_cols[c] : nullptr;
+                if (tc_ptr != nullptr) {
+                    appendJsonEscapedString(text, tc_ptr->name.as_ref());
+                    text.append(": ");
+                }
+                appendCopyCellJson(text, tile, r, c, NotationMode::Auto, 4, full_json, scratch, tc_ptr);
+            }
+            if (has_table_cols) {
+                text.append((r + 1u < rows) ? "},\n" : "}\n");
+            } else {
+                text.append((r + 1u < rows) ? "],\n" : "]\n");
+            }
         }
         text.append("  ]\n}\n");
     } else if (fmt == MatrixExportFormat::NumkitScript) {

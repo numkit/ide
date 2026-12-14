@@ -185,6 +185,7 @@ keel::u64 IdeApp::computeSessionDirtyHash() const noexcept {
         m_inspector.view().columnWidthSettings().cell_chars,
         keel::to_underlying(m_inspector.view().cellViewMode()),
         keel::to_underlying(m_inspector.view().structViewMode()),
+        keel::to_underlying(m_inspector.view().tableViewMode()),
         m_workspace.columnsMask(),
         m_inspector.view().listColumnsMask(),
         keel::to_underlying(m_inspectMode),
@@ -246,6 +247,7 @@ IdeSessionState IdeApp::captureSessionState(const guikit::MainWindow* window) co
     st.inspector_col_widths = m_inspector.view().columnWidthSettings();
     st.inspector_cell_view_mode = m_inspector.view().cellViewMode();
     st.inspector_struct_view_mode = m_inspector.view().structViewMode();
+    st.inspector_table_view_mode = m_inspector.view().tableViewMode();
     st.workspace_columns_mask = m_workspace.columnsMask();
     st.inspector_list_columns_mask = m_inspector.view().listColumnsMask();
     st.inspect_mode = m_inspectMode;
@@ -318,6 +320,7 @@ void IdeApp::applySessionState(const IdeSessionState& state) {
     m_inspector.view().setColumnWidthSettings(state.inspector_col_widths);
     m_inspector.view().setCellViewMode(state.inspector_cell_view_mode);
     m_inspector.view().setStructViewMode(state.inspector_struct_view_mode);
+    m_inspector.view().setTableViewMode(state.inspector_table_view_mode);
     m_workspace.setColumnsMask(state.workspace_columns_mask);
     m_inspector.view().setListColumnsMask(state.inspector_list_columns_mask);
 
@@ -519,6 +522,9 @@ bool IdeApp::startEngine(keel::StringRef explicit_exe, EngineSession::WakeFn ui_
         };
     }
     auto res = m_session.start(m_exeHint.as_ref(), keel::move(wake_copy));
+    if (res.is_ok()) {
+        m_folder.refresh();
+    }
     return res.is_ok();
 }
 
@@ -1103,6 +1109,9 @@ void IdeApp::render(
                             }));
                             ui.RequestRepaint(2);
                         }
+                    },
+                    [this]() {
+                        keel::discard(startEngine());
                     }
                 );
             }
@@ -1117,7 +1126,9 @@ void IdeApp::render(
         }
 
         // ── 4. Bottom Status Bar ────────────────────────────────────────────
-        m_statusBar.render(ui, m_session, window, backend_summary);
+        m_statusBar.render(ui, m_session, window, backend_summary, [this]() {
+            keel::discard(startEngine());
+        });
 
         // ── 5. Modals (Variable Inspector, Figure Window & Folder Picker) ───
         m_inspector.render(
@@ -1125,6 +1136,9 @@ void IdeApp::render(
             m_session,
             [this](keel::StringRef root_name, keel::ArrayRef<InspectStep> path) {
                 keel::discard(openInspectorWindow(root_name, path));
+            },
+            [this]() {
+                keel::discard(startEngine());
             }
         );
 

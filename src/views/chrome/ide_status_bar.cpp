@@ -9,22 +9,35 @@ void IdeStatusBar::render(
     guikit::Context& ui,
     const EngineSession& session,
     guikit::MainWindow* window,
-    keel::StringRef backend_summary
+    keel::StringRef backend_summary,
+    keel::FunctionRef<void()> on_restart_engine
 ) const {
     if (auto sb = guikit::StatusBar(ui, {.size = guikit::UiSize::Sm})) {
+        const bool connected = session.isConnected();
         const bool paused = session.isDebugPaused();
-        const guikit::Color led = !session.isConnected()
+        const guikit::Color led = !connected
             ? ui.GetTheme().GetSemanticAccent(guikit::UiVariant::Danger)
             : ((paused || session.isBusy())
                 ? ui.GetTheme().GetSemanticAccent(guikit::UiVariant::Warning)
                 : ui.GetTheme().GetSemanticAccent(guikit::UiVariant::Success));
 
-        const keel::StringRef conn_text = !session.isConnected()
+        const keel::StringRef conn_text = !connected
             ? (!session.lastError().empty() ? session.lastError() : keel::StringRef("Disconnected"))
             : (paused
                 ? keel::StringRef("Paused (Debug)")
                 : (session.isBusy() ? keel::StringRef("Engine Busy") : keel::StringRef("Engine Connected (IPC)")));
-        sb.Segment({.text = conn_text, .dotColor = led});
+        sb.Segment({.text = conn_text, .dotColor = led, .priority = 10});
+        if (!connected && on_restart_engine) {
+            if (sb.Action({
+                .text = "Restart Engine",
+                .icon = guikit::Icon::Refresh(),
+                .color = guikit::StateColor{led},
+                .tooltip = "Restart the NumKit engine process and reconnect IPC",
+                .priority = 10
+            })) {
+                on_restart_engine();
+            }
+        }
         sb.Separator();
 
         keel::u64 total_bytes = 0u;

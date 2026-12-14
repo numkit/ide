@@ -48,6 +48,12 @@ public:
     static constexpr keel::u64 kMaxClipboardCells = kMaxExportCells;
     using DrillCallback = keel::Function<void(keel::u64 linear_cell_index)>;
 
+    /// Optional callbacks invoked when drilling into a column or cell of a `table` / `timetable`.
+    struct TableDrillCallbacks {
+        keel::Function<void(keel::usize col_idx)> on_drill_column{};
+        keel::Function<void(keel::u64 row_idx, keel::usize col_idx)> on_drill_cell{};
+    };
+
     /// Internal persistent state owned by `MatrixGridView`.
     struct State {
         static constexpr keel::u64 kInvalidPage = MatrixGridView::kInvalidPage;
@@ -117,6 +123,13 @@ public:
         guikit::ScrollbarState hscroll{};
         guikit::Rect last_grid_bounds{};
         guikit::Id last_grid_id{guikit::Id::Null()};
+
+        bool table_mode = false;
+        bool table_is_timetable = false;
+        bool table_has_row_names = false;
+        keel::u64 table_total_rows = 0u;
+        keel::Array<TableColumnMeta> table_columns{};
+        keel::Optional<keel::u64> context_header_col{};
     };
 
     MatrixGridView() = default;
@@ -126,6 +139,12 @@ public:
     MatrixGridView& operator=(const MatrixGridView&) = delete;
 
     void resetForTarget() noexcept;
+
+    /// Configures tabular headers, types, units, and row-name mode from an `InspectPathResponse` (`Table`),
+    /// or clears tabular mode if `inspect.node_kind != InspectNodeKind::Table`.
+    void setTableMeta(const InspectPathResponse& inspect);
+    void clearTableMeta() noexcept;
+    [[nodiscard]] bool isTableMode() const noexcept { return m_state.table_mode; }
 
     /// Synchronizes workspace generation, clamps active page/cell, and fetches slice stats.
     /// Call before `renderToolbarControls` / `renderSliceControls` / `renderStatsStripItems`.
@@ -172,7 +191,8 @@ public:
         DrillCallback on_drill = {},
         bool can_escape_back = false,
         bool read_only = false,
-        bool render_internal_chrome = true
+        bool render_internal_chrome = true,
+        TableDrillCallbacks table_drill = {}
     );
 
     /// Exports the currently displayed 2D slice asynchronously to `file_path` in the given format.

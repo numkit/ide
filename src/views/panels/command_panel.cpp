@@ -1,6 +1,13 @@
 #include <numkit/ide/views/panels/command_panel.hpp>
 
+#include <guikit/actions/button.hpp>
+#include <guikit/display/separator.hpp>
+#include <guikit/display/tag.hpp>
+#include <guikit/display/text.hpp>
+#include <guikit/layout/column.hpp>
+#include <guikit/layout/spacer.hpp>
 #include <guikit/style/syntax.hpp>
+#include <guikit/surfaces/box.hpp>
 #include <keel/math.h>
 
 namespace numkit::ide {
@@ -36,7 +43,8 @@ void CommandPanel::requestCompletion(EngineSession& session, keel::StringRef inp
 void CommandPanel::render(
     guikit::Context& ui,
     EngineSession& session,
-    LocationClickCallback on_location_click
+    LocationClickCallback on_location_click,
+    RestartCallback on_restart_engine
 ) {
     guikit::ConsoleBuffer& buf = session.consoleBuffer();
     m_boundBuffer = &buf;
@@ -49,16 +57,64 @@ void CommandPanel::render(
     const bool paused = session.isDebugPaused();
     const bool busy = session.isBusy();
 
-    m_lastResponse = guikit::Console(ui, buf, {
-        .prompt = paused ? "K>> " : ">> ",
-        .emptyPlaceholder = "Engine disconnected...",
-        .promptVariant = paused ? guikit::UiVariant::Warning : guikit::UiVariant::Primary,
-        .syntax = guikit::SyntaxConfig::Matlab(),
-        .diagnosticStyle = guikit::ConsoleDiagnosticStyle::Callout,
-        .showPrompt = connected && (!busy || paused),
-        .busy = busy || paused,
-        .size = guikit::UiSize::Sm
-    });
+    auto renderConsole = [&]() {
+        m_lastResponse = guikit::Console(ui, buf, {
+            .prompt = paused ? "K>> " : ">> ",
+            .emptyPlaceholder = "Engine disconnected...",
+            .promptVariant = paused ? guikit::UiVariant::Warning : guikit::UiVariant::Primary,
+            .syntax = guikit::SyntaxConfig::Matlab(),
+            .diagnosticStyle = guikit::ConsoleDiagnosticStyle::Callout,
+            .showPrompt = connected && (!busy || paused),
+            .busy = busy || paused,
+            .size = guikit::UiSize::Sm
+        });
+    };
+
+    if (!connected && on_restart_engine) {
+        const guikit::ThemePalette& pal = ui.GetTheme().palette;
+        if (auto col = guikit::Column(ui, {
+            .gap = 0.0f,
+            .padding = guikit::Padding::All(0.0f),
+            .width = guikit::SizeMode::Stretch,
+            .height = guikit::SizeMode::Stretch
+        })) {
+            if (auto banner = guikit::Box(ui, {
+                .direction = guikit::FlexDirection::Row,
+                .gap = 8.0f,
+                .padding = guikit::Padding::Symmetric(10.0f, 4.0f),
+                .align = guikit::Alignment::Center,
+                .width = guikit::SizeMode::Stretch,
+                .height = guikit::SizeMode::Fit,
+                .background = guikit::StateColor{pal.surface}
+            })) {
+                guikit::Tag(ui, "Engine disconnected", {
+                    .size = guikit::UiSize::Sm,
+                    .variant = guikit::UiVariant::Danger
+                });
+                if (!session.lastError().empty()) {
+                    guikit::Text(ui, session.lastError(), {
+                        .role = guikit::TextRole::BodySmall,
+                        .variant = guikit::UiVariant::Muted
+                    });
+                }
+                guikit::Spacer(ui);
+                if (guikit::Button(ui, {
+                    .text = "Restart Engine",
+                    .icon = guikit::Icon::Refresh(),
+                    .tooltip = "Restart the NumKit engine process",
+                    .size = guikit::UiSize::Sm,
+                    .style = guikit::ButtonStyle::Soft,
+                    .variant = guikit::UiVariant::Primary
+                })) {
+                    on_restart_engine();
+                }
+            }
+            guikit::Separator(ui);
+            renderConsole();
+        }
+    } else {
+        renderConsole();
+    }
 
     if (m_lastResponse.submitted) {
         keel::discard(session.eval(m_lastResponse.submittedCommand, false, {}, {}, /*echo_command=*/false));

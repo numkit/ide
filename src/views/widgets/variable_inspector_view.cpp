@@ -203,6 +203,33 @@ void fillDepthCacheSlot(
                 .step = keel::move(st)
             });
         }
+    } else if (ir.node_kind == InspectNodeKind::Table) {
+        const keel::usize n_cols = !ir.children.empty() ? ir.children.size() : ir.fields.size();
+        slot.children.reserve(n_cols + 1u);
+        for (keel::usize i = 0u; i < n_cols; ++i) {
+            const keel::StringRef col_name = (i < ir.children.size())
+                ? ir.children[i].name.as_ref()
+                : ir.fields[i].as_ref();
+            InspectStep st;
+            st.kind = StepKind::Field;
+            st.field_name = keel::String::from(col_name);
+            keel::String sfx = (i < ir.children.size())
+                ? formatEntryMetaSuffix(ir.children[i], scratch)
+                : keel::String{};
+            slot.children.push_back(InspectorChildOption{
+                .label = keel::format(".{}", col_name),
+                .suffix = keel::move(sfx),
+                .step = keel::move(st)
+            });
+        }
+        InspectStep props_step;
+        props_step.kind = StepKind::Field;
+        props_step.field_name = keel::String::from("Properties");
+        slot.children.push_back(InspectorChildOption{
+            .label = keel::String::from(".Properties"),
+            .suffix = keel::String::from("1x1 struct"),
+            .step = keel::move(props_step)
+        });
     }
 }
 
@@ -366,6 +393,12 @@ void VariableInspectorView::computeDesiredChildStats(
         out_scope = list_scope;
         return;
     }
+    if (doc.inspect_data.node_kind == InspectNodeKind::Table &&
+        m_tableViewMode == InspectorTableViewMode::Columns) {
+        out_target = InspectStatsTarget::TableOnly;
+        out_scope = list_scope;
+        return;
+    }
     out_target = InspectStatsTarget::None;
     out_scope = VarStatsScope::None;
 }
@@ -419,9 +452,12 @@ void VariableInspectorView::requestDocumentInspect(EngineSession& session, Inspe
                 const bool computed_for_kind =
                     (req_stats_scope != VarStatsScope::None) &&
                     ((ir.node_kind == InspectNodeKind::StructScalar &&
-                      req_stats_target != InspectStatsTarget::None) ||
+                      (req_stats_target == InspectStatsTarget::StructOnly ||
+                       req_stats_target == InspectStatsTarget::StructAndCell)) ||
                      (ir.node_kind == InspectNodeKind::CellArray &&
-                      req_stats_target == InspectStatsTarget::StructAndCell));
+                      req_stats_target == InspectStatsTarget::StructAndCell) ||
+                     (ir.node_kind == InspectNodeKind::Table &&
+                      req_stats_target == InspectStatsTarget::TableOnly));
                 doc_ptr->synced_child_stats_scope = computed_for_kind ? req_stats_scope : VarStatsScope::None;
                 doc_ptr->inspect_data = keel::move(ir);
                 doc_ptr->has_data = true;
@@ -535,6 +571,9 @@ void VariableInspectorView::populatePathCompletions(
                 tab_val.push_back(v.numel <= 1u ? '.' : '(');
             } else if (v.kind == VarKind::Cell) {
                 tab_val.push_back('{');
+            } else if (v.kind == VarKind::Object &&
+                       (v.class_name == "table" || v.class_name == "timetable")) {
+                tab_val.push_back('.');
             }
             out.push_back(guikit::AddressBarEntry{
                 .text = v.name.clone(),
@@ -690,6 +729,8 @@ void VariableInspectorView::populatePathCompletions(
             tab_val.push_back(sfx.starts_with("1x1 ") ? '.' : '(');
         } else if (sfx.ends_with("cell")) {
             tab_val.push_back('{');
+        } else if (sfx.ends_with("table")) {
+            tab_val.push_back('.');
         }
         out.push_back(guikit::AddressBarEntry{
             .text = full.clone(),
@@ -751,13 +792,23 @@ void VariableInspectorView::render(
             keel::discard(goBack(session));
         }
 
+        const bool uses_table_grid_pre = doc.has_data &&
+            doc.error_msg.empty() &&
+            doc.inspect_data.node_kind == InspectNodeKind::Table &&
+            m_tableViewMode == InspectorTableViewMode::Data;
         const bool uses_matrix_view_pre = doc.has_data &&
             doc.error_msg.empty() &&
             (doc.inspect_data.node_kind == InspectNodeKind::MatrixOrScalar ||
+             uses_table_grid_pre ||
              (doc.inspect_data.node_kind == InspectNodeKind::CellArray &&
               m_cellViewMode == InspectorArrayViewMode::Grid) ||
              (doc.inspect_data.node_kind == InspectNodeKind::StructArray &&
               m_structViewMode == InspectorArrayViewMode::Grid));
+        if (uses_table_grid_pre) {
+            doc.matrix_view.setTableMeta(doc.inspect_data);
+        } else {
+            doc.matrix_view.clearTableMeta();
+        }
         if (uses_matrix_view_pre) {
             doc.matrix_view.prepareFrame(
                 session,
@@ -792,6 +843,25 @@ void VariableInspectorView::render(
         }
         has_pending_nav = true;
         pending_nav_record_history = record_hist;
+    };
+
+    auto renderDisconnectedIndicator = [&ui](keel::FunctionRef<void()> on_restart) {
+        guikit::Tag(ui, "Engine disconnected", {
+            .size = guikit::UiSize::Sm,
+            .variant = guikit::UiVariant::Danger
+        });
+        if (on_restart) {
+            if (guikit::Button(ui, {
+                .text = "Restart Engine",
+                .icon = guikit::Icon::Refresh(),
+                .tooltip = "Restart the NumKit engine process",
+                .size = guikit::UiSize::Sm,
+                .style = guikit::ButtonStyle::Soft,
+                .variant = guikit::UiVariant::Primary
+            })) {
+                on_restart();
+            }
+        }
     };
 
     if (auto shell = guikit::Card(ui, {
@@ -894,10 +964,7 @@ void VariableInspectorView::render(
                     .background = guikit::StateColor{pal.surface}
                 })) {
                     guikit::Spacer(ui);
-                    guikit::Tag(ui, "Engine disconnected", {
-                        .size = guikit::UiSize::Sm,
-                        .variant = guikit::UiVariant::Danger
-                    });
+                    renderDisconnectedIndicator(opts.on_restart_engine);
                 }
                 guikit::Separator(ui);
             }
@@ -1150,10 +1217,7 @@ void VariableInspectorView::render(
             }
 
             if (!session.isConnected()) {
-                guikit::Tag(ui, "Engine disconnected", {
-                    .size = guikit::UiSize::Sm,
-                    .variant = guikit::UiVariant::Danger
-                });
+                renderDisconnectedIndicator(opts.on_restart_engine);
             }
 
             if (!opts.show_title_bar && opts.show_popout_button) {
@@ -1176,14 +1240,17 @@ void VariableInspectorView::render(
 
         // ── 2b. Unified Inspector Toolbar (always shown for every loaded variable type) ─
         const bool has_toolbar = doc.has_data && doc.error_msg.empty();
-        const bool is_array_grid_kind = has_toolbar &&
+        const bool is_dual_mode_kind = has_toolbar &&
             (doc.inspect_data.node_kind == InspectNodeKind::CellArray ||
-             doc.inspect_data.node_kind == InspectNodeKind::StructArray);
-        const bool was_array_grid = has_toolbar &&
+             doc.inspect_data.node_kind == InspectNodeKind::StructArray ||
+             doc.inspect_data.node_kind == InspectNodeKind::Table);
+        const bool was_grid_mode = has_toolbar &&
             ((doc.inspect_data.node_kind == InspectNodeKind::CellArray &&
               m_cellViewMode == InspectorArrayViewMode::Grid) ||
              (doc.inspect_data.node_kind == InspectNodeKind::StructArray &&
-              m_structViewMode == InspectorArrayViewMode::Grid));
+              m_structViewMode == InspectorArrayViewMode::Grid) ||
+             (doc.inspect_data.node_kind == InspectNodeKind::Table &&
+              m_tableViewMode == InspectorTableViewMode::Data));
 
         if (has_toolbar) {
             const keel::f32 avail_w = opts.width.IsFixed() ? opts.width.Dp() : ui.GetLogicalViewport().x;
@@ -1210,24 +1277,32 @@ void VariableInspectorView::render(
                     m_copySettings = doc.matrix_view.copySettings();
                     m_statsSettings = doc.matrix_view.statsSettings();
                     m_colWidthSettings = doc.matrix_view.columnWidthSettings();
-                } else if (is_array_grid_kind) {
+                } else if (is_dual_mode_kind) {
                     doc.struct_view.renderToolbarControls(
                         ui,
                         doc.inspect_data,
                         m_colWidthSettings,
                         m_cellViewMode,
                         m_structViewMode,
+                        m_tableViewMode,
                         m_listColsMask,
                         m_savedListStatsMask,
                         compact_labels
                     );
-                    const bool is_now_array_grid =
+                    const bool is_now_grid_mode =
                         (doc.inspect_data.node_kind == InspectNodeKind::CellArray &&
                          m_cellViewMode == InspectorArrayViewMode::Grid) ||
                         (doc.inspect_data.node_kind == InspectNodeKind::StructArray &&
-                         m_structViewMode == InspectorArrayViewMode::Grid);
-                    if (is_now_array_grid) {
-                        if (!was_array_grid) {
+                         m_structViewMode == InspectorArrayViewMode::Grid) ||
+                        (doc.inspect_data.node_kind == InspectNodeKind::Table &&
+                         m_tableViewMode == InspectorTableViewMode::Data);
+                    if (is_now_grid_mode) {
+                        if (doc.inspect_data.node_kind == InspectNodeKind::Table) {
+                            doc.matrix_view.setTableMeta(doc.inspect_data);
+                        } else {
+                            doc.matrix_view.clearTableMeta();
+                        }
+                        if (!was_grid_mode) {
                             doc.matrix_view.prepareFrame(
                                 session,
                                 doc.root_name.as_ref(),
@@ -1244,8 +1319,10 @@ void VariableInspectorView::render(
                             doc.inspect_data.self_meta,
                             compact_labels
                         );
+                        m_copySettings = doc.matrix_view.copySettings();
                         m_colWidthSettings = doc.matrix_view.columnWidthSettings();
                     } else {
+                        doc.matrix_view.clearTableMeta();
                         doc.matrix_view.setColumnWidthSettings(m_colWidthSettings);
                     }
                 } else {
@@ -1255,6 +1332,7 @@ void VariableInspectorView::render(
                         m_colWidthSettings,
                         m_cellViewMode,
                         m_structViewMode,
+                        m_tableViewMode,
                         m_listColsMask,
                         m_savedListStatsMask,
                         compact_labels
@@ -1265,12 +1343,15 @@ void VariableInspectorView::render(
             }
         }
 
+        const bool uses_table_grid = has_toolbar &&
+            doc.inspect_data.node_kind == InspectNodeKind::Table &&
+            m_tableViewMode == InspectorTableViewMode::Data;
         const bool uses_array_grid = has_toolbar &&
             ((doc.inspect_data.node_kind == InspectNodeKind::CellArray &&
               m_cellViewMode == InspectorArrayViewMode::Grid) ||
              (doc.inspect_data.node_kind == InspectNodeKind::StructArray &&
               m_structViewMode == InspectorArrayViewMode::Grid));
-        const bool uses_matrix_view = has_toolbar && (is_matrix_doc || uses_array_grid);
+        const bool uses_matrix_view = has_toolbar && (is_matrix_doc || uses_array_grid || uses_table_grid);
         const bool has_slice = uses_matrix_view &&
             doc.matrix_view.hasSliceControls(doc.inspect_data.self_meta);
         const bool has_stats = is_matrix_doc &&
@@ -1360,6 +1441,45 @@ void VariableInspectorView::render(
                     !doc.path.empty() || !opts.can_escape_close,
                     !session.isConnected(),
                     false
+                );
+            } else if (uses_table_grid) {
+                MatrixGridView::TableDrillCallbacks td{};
+                td.on_drill_column = [&doc, &pushDrillStep](keel::usize col_idx) {
+                    if (col_idx < doc.inspect_data.table_columns.size()) {
+                        pushDrillStep(InspectStep{
+                            StepKind::Field,
+                            0u,
+                            doc.inspect_data.table_columns[col_idx].name.clone()
+                        });
+                    }
+                };
+                td.on_drill_cell = [&doc, &scheduleNav](keel::u64 row_idx, keel::usize col_idx) {
+                    if (col_idx >= doc.inspect_data.table_columns.size()) {
+                        return;
+                    }
+                    const TableColumnMeta& tc = doc.inspect_data.table_columns[col_idx];
+                    keel::Array<InspectStep> next_path;
+                    next_path.reserve(doc.path.size() + 2u);
+                    for (keel::usize i = 0u; i < doc.path.size(); ++i) {
+                        next_path.push_back(doc.path[i].clone());
+                    }
+                    next_path.push_back(InspectStep{StepKind::Field, 0u, tc.name.clone()});
+                    if (tc.is_cell) {
+                        next_path.push_back(InspectStep{StepKind::CellElem, row_idx, {}});
+                    }
+                    scheduleNav(doc.root_name.as_ref(), next_path.as_ref(), true);
+                };
+                doc.matrix_view.render(
+                    ui,
+                    session,
+                    doc.root_name.as_ref(),
+                    doc.path.as_ref(),
+                    doc.inspect_data.self_meta,
+                    {},
+                    !doc.path.empty() || !opts.can_escape_close,
+                    !session.isConnected(),
+                    false,
+                    keel::move(td)
                 );
             } else if (uses_array_grid) {
                 const StepKind drill_kind = (doc.inspect_data.node_kind == InspectNodeKind::CellArray)

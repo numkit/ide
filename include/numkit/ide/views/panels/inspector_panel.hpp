@@ -3,6 +3,7 @@
 #include <guikit/context.hpp>
 #include <keel/core.h>
 #include <keel/function.h>
+#include <keel/function_ref.h>
 #include <keel/ref.h>
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
@@ -27,7 +28,12 @@ public:
     void close() noexcept;
 
     /// Renders the modal overlay when open.
-    void render(guikit::Context& ui, EngineSession& session, PopOutCallback on_popout = {});
+    void render(
+        guikit::Context& ui,
+        EngineSession& session,
+        PopOutCallback on_popout = {},
+        keel::FunctionRef<void()> on_restart_engine = {}
+    );
 
     [[nodiscard]] bool isOpen() const noexcept { return m_open && m_view.hasDocument(); }
     [[nodiscard]] bool isFullscreen() const noexcept { return m_fullscreen; }

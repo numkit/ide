@@ -131,6 +131,8 @@ public:
 
 private:
     static void onIpcWake(void* user_data) noexcept;
+    void failAllPendingRequests(keel::StringRef reason);
+    void handleDisconnect(keel::StringRef reason);
     void handleFrame(const keel::ipc::Frame& frame);
     [[nodiscard]] keel::u32 nextReqId() noexcept { return m_nextReqId++; }
 
@@ -183,6 +185,7 @@ private:
     keel::ChildProcess m_child{};
     WakeFn m_wake{};
     bool m_ownsEngine = false;
+    bool m_hasStartedOnce = false;
     bool m_connected = false;
     bool m_busy = false;
     keel::u32 m_nextReqId = 1u;

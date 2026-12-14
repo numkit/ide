@@ -15,6 +15,7 @@ struct RunControlsCallbacks {
     keel::Function<void()> on_run{};
     keel::Function<void()> on_run_section{};
     keel::Function<void()> on_stop{};
+    keel::Function<void()> on_restart{};
 };
 
 /// Icon-only toolbar controls split into two stable groups: `[New Save SaveAs] | [Run RunSection Stop]`.
@@ -34,6 +35,7 @@ public:
     [[nodiscard]] guikit::Id runButtonId() const noexcept { return m_runId; }
     [[nodiscard]] guikit::Id runSectionButtonId() const noexcept { return m_runSectionId; }
     [[nodiscard]] guikit::Id stopButtonId() const noexcept { return m_stopId; }
+    [[nodiscard]] guikit::Id restartButtonId() const noexcept { return m_restartId; }
 
 private:
     guikit::Id m_newId{};
@@ -42,6 +44,7 @@ private:
     guikit::Id m_runId{};
     guikit::Id m_runSectionId{};
     guikit::Id m_stopId{};
+    guikit::Id m_restartId{};
 };
 
 } // namespace numkit::ide

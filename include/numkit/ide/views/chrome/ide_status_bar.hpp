@@ -3,6 +3,7 @@
 #include <guikit/context.hpp>
 #include <guikit/app/main_window.hpp>
 #include <keel/core.h>
+#include <keel/function_ref.h>
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
 
@@ -15,7 +16,8 @@ public:
         guikit::Context& ui,
         const EngineSession& session,
         guikit::MainWindow* window,
-        keel::StringRef backend_summary
+        keel::StringRef backend_summary,
+        keel::FunctionRef<void()> on_restart_engine = {}
     ) const;
 };
 

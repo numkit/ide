@@ -3875,11 +3875,472 @@ int main() {
             drv.Settle(2u);
         }
 
+        // ── Test 16: Table & Timetable Inspector (Real Dims/Bytes, Data Grid, RowNames, Units,
+        //             Columns Summary + Lazy Stats, Drill-In, Inline Edit, CSV Headers & Persistence) ──
+        {
+            const keel::u64 gen_before = app.session().workspaceGeneration();
+            keel::discard(app.session().eval(
+                "t_data = table("
+                "  [1; 2; 3; 4], "
+                "  {'Alpha'; 'Beta'; 'Gamma'; 'Delta'}, "
+                "  [12.5; 27.3; -4.1; 99.9], "
+                "  [\"North\"; string(missing); \"East\"; \"West\"], "
+                "  categorical({'low'; 'med'; 'high'; 'med'}), "
+                "  [10.2, 0.5; NaN, 1.2; 15.8, -0.3; 22.1, 0.0], "
+                "  {magic(3); struct('k', 42); [1+2i, 3-4i]; 'note'}, "
+                "  'RowNames', {'Site_A', 'Site_B', 'Site_C', 'Site_D'}, "
+                "  'VariableNames', {'ID', 'Name', 'Reading', 'Region', 'Level', 'XY', 'Payload'}"
+                "); "
+                "t_data.Properties.VariableUnits = {'#', '', 'mV', '', '', 'm', ''}; "
+                "dt_vec = datetime(2026, 12, 14) + hours(0:3)'; "
+                "tt_data = timetable(dt_vec, [21.4; 22.1; 21.8; 20.9], [101.3; 101.2; 101.0; 100.8], "
+                "  'VariableNames', {'TempC', 'PressKPa'});",
+                false, {}, {}, false
+            ));
+            CHECK(pumpUntil(drv, app, [&]() {
+                return !app.session().isBusy() && app.session().workspaceGeneration() > gen_before;
+            }));
+            CHECK(app.session().lastEvalResponse().ok);
+
+            const auto ws = app.session().workspace();
+            auto findWs16 = [&](keel::StringRef name) -> const WorkspaceVarEntry* {
+                for (keel::usize i = 0u; i < ws.size(); ++i) {
+                    if (ws[i].name == name) return &ws[i];
+                }
+                return nullptr;
+            };
+            const WorkspaceVarEntry* e_tdata = findWs16("t_data");
+            const WorkspaceVarEntry* e_ttdata = findWs16("tt_data");
+            const WorkspaceVarEntry* e_dt = findWs16("dt_vec");
+            CHECK(e_tdata != nullptr && e_ttdata != nullptr && e_dt != nullptr);
+            if (e_tdata != nullptr) {
+                CHECK(e_tdata->class_name == "table");
+                CHECK(e_tdata->dims.size() == 2u && e_tdata->dims[0u] == 4u && e_tdata->dims[1u] == 7u);
+                CHECK(e_tdata->preview == "[4x7 table]");
+                CHECK(e_tdata->bytes > 0u);
+            }
+            if (e_ttdata != nullptr) {
+                CHECK(e_ttdata->class_name == "timetable");
+                CHECK(e_ttdata->dims.size() == 2u && e_ttdata->dims[0u] == 4u && e_ttdata->dims[1u] == 2u);
+                CHECK(e_ttdata->preview == "[4x2 timetable]");
+                CHECK(e_ttdata->bytes > 0u);
+            }
+            if (e_dt != nullptr) {
+                CHECK(e_dt->bytes > 0u);
+            }
+
+            // Open t_data in default Data mode -> verify Table metadata, breadcrumbs, RowNames, and zero lazy stats
+            app.inspectorPanel().view().setTableViewMode(InspectorTableViewMode::Data);
+            app.inspectorPanel().openVariable("t_data");
+            CHECK(pumpUntil(drv, app, [&]() {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                return doc && doc->has_data &&
+                       doc->inspect_data.node_kind == InspectNodeKind::Table &&
+                       doc->matrix_view.isTableMode() &&
+                       drv.Exists("Data") && drv.Exists("Columns") &&
+                       drv.Exists("Reading") && drv.Exists("Site_A");
+            }));
+            const InspectorDocument* tdoc = app.inspectorPanel().activeDocument();
+            CHECK(tdoc != nullptr);
+            if (tdoc != nullptr) {
+                CHECK(!tdoc->inspect_data.is_timetable);
+                CHECK(tdoc->inspect_data.has_row_names);
+                CHECK(tdoc->inspect_data.table_columns.size() == 7u);
+                if (tdoc->inspect_data.table_columns.size() == 7u) {
+                    CHECK(tdoc->inspect_data.table_columns[2u].units == "mV");
+                    CHECK(tdoc->inspect_data.table_columns[2u].is_numeric);
+                    CHECK(tdoc->inspect_data.table_columns[2u].is_editable);
+                    CHECK(tdoc->inspect_data.table_columns[5u].sub_cols == 2u);
+                    CHECK(!tdoc->inspect_data.table_columns[5u].is_editable);
+                    CHECK(tdoc->inspect_data.table_columns[6u].is_cell);
+                }
+                // Data mode must NOT compute unused column statistics
+                CHECK(tdoc->inspect_data.children.size() == 7u);
+                if (tdoc->inspect_data.children.size() == 7u) {
+                    CHECK(!tdoc->inspect_data.children[2u].stats.has_basic);
+                }
+                // Breadcrumbs dropdown: 7 columns + .Properties
+                CHECK(!tdoc->depth_cache.empty() && tdoc->depth_cache[0u].children.size() == 8u);
+                if (!tdoc->depth_cache.empty() && tdoc->depth_cache[0u].children.size() == 8u) {
+                    CHECK(tdoc->depth_cache[0u].children[0u].label == ".ID");
+                    CHECK(tdoc->depth_cache[0u].children[7u].label == ".Properties");
+                }
+            }
+
+            // Verify table tile contents, RowNames, cell_flags, and CSV header export
+            VarTileRequest treq;
+            treq.root_name = keel::String::from("t_data");
+            treq.row0 = 0u;
+            treq.col0 = 0u;
+            treq.rows = 4u;
+            treq.cols = 7u;
+            bool tile_done = false;
+            bool tile_ok = false;
+            VarTileResponse ttile{};
+            keel::discard(app.session().requestTile(treq, [&](keel::u32, bool ok, VarTileResponse r, keel::StringRef) {
+                tile_ok = ok;
+                ttile = keel::move(r);
+                tile_done = true;
+            }));
+            CHECK(pumpUntil(drv, app, [&]() { return tile_done; }));
+            CHECK(tile_ok);
+            CHECK(ttile.tile_rows == 4u && ttile.tile_cols == 7u);
+            CHECK(ttile.row_labels.size() == 4u && ttile.row_labels[0u] == "Site_A" && ttile.row_labels[3u] == "Site_D");
+            CHECK(ttile.string_cells.size() == 28u && ttile.cell_flags.size() == 28u);
+            if (ttile.string_cells.size() == 28u && ttile.cell_flags.size() == 28u) {
+                // Column-major: col*4 + row
+                CHECK(ttile.string_cells[1u * 4u + 0u] == "'Alpha'");
+                CHECK((ttile.cell_flags[1u * 4u + 0u] & kTileCellEditable) != 0u);
+                CHECK(ttile.string_cells[2u * 4u + 2u] == "-4.1");
+                CHECK(ttile.string_cells[3u * 4u + 1u] == "<missing>");
+                CHECK((ttile.cell_flags[3u * 4u + 1u] & kTileCellMissing) != 0u);
+                CHECK(ttile.string_cells[4u * 4u + 0u] == "low");
+                CHECK(ttile.string_cells[4u * 4u + 2u] == "high");
+                CHECK(ttile.string_cells[5u * 4u + 0u] == "[10.2 0.5]");
+                CHECK((ttile.cell_flags[5u * 4u + 0u] & kTileCellDrillable) != 0u);
+                CHECK(ttile.string_cells[6u * 4u + 0u].as_ref().starts_with("[3x3 double]"));
+                CHECK((ttile.cell_flags[6u * 4u + 0u] & kTileCellDrillable) != 0u);
+                CHECK((ttile.cell_flags[6u * 4u + 0u] & kTileCellEditable) == 0u);
+                CHECK(ttile.string_cells[6u * 4u + 3u] == "'note'");
+                CHECK((ttile.cell_flags[6u * 4u + 3u] & kTileCellEditable) != 0u);
+            }
+
+            // CSV & typed JSON clipboard serialization + JSON file export with TableColumnMeta
+            if (tdoc != nullptr && tdoc->inspect_data.table_columns.size() == 7u) {
+                const keel::ArrayRef<TableColumnMeta> tcols = tdoc->inspect_data.table_columns.as_ref();
+                const MatrixCopySettings csv_cfg{MatrixCopyFormat::Csv, MatrixCopyPrecisionMode::Full, 15};
+                const keel::String csv_txt = serializeTileForClipboard(ttile, NotationMode::Auto, 4, csv_cfg, tcols);
+                CHECK(csv_txt.as_ref().starts_with("ID,Name,Reading,Region,Level,XY,Payload\n"));
+                CHECK(csv_txt.contains("'Alpha',12.5,North,low"));
+
+                const MatrixCopySettings json_cfg{MatrixCopyFormat::Json, MatrixCopyPrecisionMode::Full, 15};
+                const keel::String json_txt = serializeTileForClipboard(ttile, NotationMode::Auto, 4, json_cfg, tcols);
+                CHECK(json_txt.contains("\"ID\": 1,"));
+                CHECK(json_txt.contains("\"Reading\": 12.5,"));
+                CHECK(json_txt.contains("\"Reading\": -4.1,"));
+                CHECK(json_txt.contains("\"Region\": null,"));
+                CHECK(json_txt.contains("\"Level\": \"low\""));
+
+                if (auto tmp_exp = keel::fs_create_temp_dir("nk_tbl_exp_"); tmp_exp.is_ok()) {
+                    const keel::String json_path = keel::path_join(tmp_exp.value().as_ref(), "t_data.json");
+                    keel::String write_err;
+                    CHECK(writeMatrixExportFile(
+                        MatrixExportFormat::Json,
+                        json_path.as_ref(),
+                        "t_data",
+                        tdoc->inspect_data.self_meta,
+                        ttile,
+                        write_err,
+                        tcols
+                    ));
+                    auto file_txt = keel::fs_read_text(json_path.as_ref());
+                    CHECK(file_txt.is_ok());
+                    if (file_txt.is_ok()) {
+                        CHECK(file_txt.value().contains("\"columns\": [\"ID\", \"Name\", \"Reading\""));
+                        CHECK(file_txt.value().contains("\"rowNames\": [\"Site_A\", \"Site_B\""));
+                        CHECK(file_txt.value().contains("{\"ID\": 1, \"Name\": \"'Alpha'\", \"Reading\": 12.5"));
+                        CHECK(file_txt.value().contains("\"Region\": null"));
+                    }
+                    keel::discard(keel::fs_remove_all(tmp_exp.value().as_ref()));
+                }
+            }
+
+            // Switch to Columns mode -> verify persistence and lazy statistics fetch for numeric columns
+            const keel::u32 prev_list_cols = app.inspectorPanel().view().listColumnsMask();
+            app.inspectorPanel().view().setListColumnsMask(
+                prev_list_cols |
+                keel::to_underlying(VarTableColFlag::Min) |
+                keel::to_underlying(VarTableColFlag::Max)
+            );
+            CHECK(drv.Click("Columns"));
+            CHECK(pumpUntil(drv, app, [&]() {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                return app.inspectorPanel().view().tableViewMode() == InspectorTableViewMode::Columns &&
+                       doc != nullptr && doc->has_data &&
+                       doc->inspect_data.children.size() == 7u &&
+                       doc->inspect_data.children[2u].stats.has_basic;
+            }));
+            const InspectorDocument* tcols_doc = app.inspectorPanel().activeDocument();
+            if (tcols_doc != nullptr && tcols_doc->inspect_data.children.size() == 7u) {
+                CHECK(keel::abs(tcols_doc->inspect_data.children[2u].stats.min_val - (-4.1)) < 1e-9);
+                CHECK(keel::abs(tcols_doc->inspect_data.children[2u].stats.max_val - 99.9) < 1e-9);
+            }
+            {
+                const IdeSessionState t_snap = app.captureSessionState(nullptr);
+                CHECK(t_snap.inspector_table_view_mode == InspectorTableViewMode::Columns);
+                const keel::String t_json = serializeIdeSessionJson(t_snap);
+                IdeSessionState t_loaded{};
+                CHECK(parseIdeSessionJson(t_json.as_ref(), t_loaded));
+                CHECK(t_loaded.inspector_table_view_mode == InspectorTableViewMode::Columns);
+            }
+            CHECK(drv.Click("Data"));
+            drv.Settle(2u);
+            CHECK(app.inspectorPanel().view().tableViewMode() == InspectorTableViewMode::Data);
+            app.inspectorPanel().view().setListColumnsMask(prev_list_cols);
+
+            // Inline mutation on table numeric cell (Reading(2) = 42.5) and cell column (Name{2} = 'Beta2')
+            {
+                MutateVarRequest mr1;
+                mr1.kind = MutateKind::SetCellExpr;
+                mr1.root_name = keel::String::from("t_data");
+                mr1.row = 1u;
+                mr1.col = 2u;
+                mr1.new_name = keel::String::from("42.5");
+                bool m1_done = false;
+                MutateVarResponse m1_resp{};
+                keel::discard(app.session().mutateVar(mr1, [&](keel::u32, MutateVarResponse r) {
+                    m1_resp = keel::move(r);
+                    m1_done = true;
+                }));
+                CHECK(pumpUntil(drv, app, [&]() { return m1_done; }));
+                CHECK(m1_resp.ok);
+
+                MutateVarRequest mr2;
+                mr2.kind = MutateKind::SetCellExpr;
+                mr2.root_name = keel::String::from("t_data");
+                mr2.row = 1u;
+                mr2.col = 1u;
+                mr2.new_name = keel::String::from("'Beta2'");
+                bool m2_done = false;
+                MutateVarResponse m2_resp{};
+                keel::discard(app.session().mutateVar(mr2, [&](keel::u32, MutateVarResponse r) {
+                    m2_resp = keel::move(r);
+                    m2_done = true;
+                }));
+                CHECK(pumpUntil(drv, app, [&]() { return m2_done; }));
+                CHECK(m2_resp.ok);
+
+                bool rt_done = false;
+                VarTileResponse rt{};
+                keel::discard(app.session().requestTile(treq, [&](keel::u32, bool, VarTileResponse r, keel::StringRef) {
+                    rt = keel::move(r);
+                    rt_done = true;
+                }));
+                CHECK(pumpUntil(drv, app, [&]() { return rt_done; }));
+                if (rt.string_cells.size() == 28u) {
+                    CHECK(rt.string_cells[1u * 4u + 1u] == "'Beta2'");
+                    CHECK(rt.string_cells[2u * 4u + 1u] == "42.5");
+                }
+            }
+
+            // Drill-in paths: t_data.Reading, t_data.Payload{1}, t_data.Properties
+            {
+                InspectStep s_col{StepKind::Field, 0u, keel::String::from("Reading")};
+                app.inspectorPanel().view().openVariable("t_data", keel::ArrayRef<InspectStep>(&s_col, 1u));
+                CHECK(pumpUntil(drv, app, [&]() {
+                    const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                    return doc && doc->has_data &&
+                           doc->inspect_data.node_kind == InspectNodeKind::MatrixOrScalar &&
+                           doc->inspect_data.self_meta.dtype == WireDType::Float64 &&
+                           drv.Exists("42.5000");
+                }));
+
+                InspectStep s_cell[2] = {
+                    InspectStep{StepKind::Field, 0u, keel::String::from("Payload")},
+                    InspectStep{StepKind::CellElem, 0u, {}}
+                };
+                app.inspectorPanel().view().openVariable("t_data", keel::ArrayRef<InspectStep>(s_cell, 2u));
+                CHECK(pumpUntil(drv, app, [&]() {
+                    const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                    return doc && doc->has_data &&
+                           doc->inspect_data.node_kind == InspectNodeKind::MatrixOrScalar &&
+                           doc->inspect_data.self_meta.dims.size() == 2u &&
+                           doc->inspect_data.self_meta.dims[0u] == 3u &&
+                           doc->inspect_data.self_meta.dims[1u] == 3u;
+                }));
+
+                InspectStep s_props{StepKind::Field, 0u, keel::String::from("Properties")};
+                app.inspectorPanel().view().openVariable("t_data", keel::ArrayRef<InspectStep>(&s_props, 1u));
+                CHECK(pumpUntil(drv, app, [&]() {
+                    const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                    return doc && doc->has_data &&
+                           doc->inspect_data.node_kind == InspectNodeKind::StructScalar &&
+                           drv.Exists("VariableNames") && drv.Exists("VariableUnits");
+                }));
+            }
+
+            // Timetable inspection: leading Time column with real formatted datetimes (not <datetime>)
+            app.inspectorPanel().openVariable("tt_data");
+            CHECK(pumpUntil(drv, app, [&]() {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                return doc && doc->has_data &&
+                       doc->inspect_data.node_kind == InspectNodeKind::Table &&
+                       doc->inspect_data.is_timetable &&
+                       doc->inspect_data.table_columns.size() == 3u &&
+                       drv.Exists("Time") && drv.Exists("TempC") && drv.Exists("14-Dec-2026");
+            }));
+            const InspectorDocument* tt_doc = app.inspectorPanel().activeDocument();
+            if (tt_doc != nullptr && tt_doc->inspect_data.table_columns.size() == 3u) {
+                CHECK(tt_doc->inspect_data.table_columns[0u].is_time_col);
+                CHECK(!tt_doc->inspect_data.table_columns[0u].is_editable);
+                CHECK(tt_doc->inspect_data.table_columns[1u].name == "TempC");
+            }
+            VarTileRequest tt_treq;
+            tt_treq.root_name = keel::String::from("tt_data");
+            tt_treq.row0 = 0u;
+            tt_treq.col0 = 0u;
+            tt_treq.rows = 4u;
+            tt_treq.cols = 3u;
+            bool tt_tile_done = false;
+            VarTileResponse tt_tile{};
+            keel::discard(app.session().requestTile(tt_treq, [&](keel::u32, bool, VarTileResponse r, keel::StringRef) {
+                tt_tile = keel::move(r);
+                tt_tile_done = true;
+            }));
+            CHECK(pumpUntil(drv, app, [&]() { return tt_tile_done; }));
+            CHECK(tt_tile.tile_rows == 4u && tt_tile.tile_cols == 3u);
+            if (tt_tile.string_cells.size() == 12u) {
+                CHECK(tt_tile.string_cells[0u].contains("14-Dec-2026"));
+                CHECK(tt_tile.string_cells[1u].contains("01:00:00"));
+                CHECK(!tt_tile.string_cells[0u].contains("<datetime>"));
+                CHECK(tt_tile.string_cells[1u * 4u + 0u] == "21.4");
+            }
+
+            app.inspectorPanel().close();
+            drv.Settle(2u);
+        }
+
+        // ── Test 17: Full `inspect_types_showcase.m` (Plugin ABI / NativePayload vtable)
+        //             & Disconnect / 1-Click Restart Engine Recovery ──────────────────
+        {
+            // Locate `examples/inspect_types_showcase.m` relative to this test source file.
+            const keel::String showcase_path = keel::path_normalize(
+                keel::path_join(keel::path_dirname(__FILE__), "..", "examples", "inspect_types_showcase.m").as_ref()
+            );
+            CHECK(keel::fs_exists(showcase_path.as_ref()));
+            auto showcase_text = keel::fs_read_text(showcase_path.as_ref());
+            CHECK(showcase_text.is_ok());
+            if (showcase_text.is_ok()) {
+                const keel::u64 gen_before = app.session().workspaceGeneration();
+                const keel::String showcase_dir = keel::String::from(keel::path_dirname(showcase_path.as_ref()));
+                keel::discard(app.session().eval(
+                    showcase_text.value().as_ref(),
+                    false,
+                    showcase_dir.as_ref(),
+                    showcase_path.as_ref(),
+                    false
+                ));
+                CHECK(pumpUntil(drv, app, [&]() {
+                    return !app.session().isBusy() && app.session().workspaceGeneration() > gen_before;
+                }, 10000ULL));
+                CHECK(app.session().isConnected());
+                CHECK(app.session().lastEvalResponse().ok);
+
+                const auto ws = app.session().workspace();
+                CHECK(ws.size() >= 65u);
+                auto findWs17 = [&](keel::StringRef name) -> const WorkspaceVarEntry* {
+                    for (keel::usize i = 0u; i < ws.size(); ++i) {
+                        if (ws[i].name == name) return &ws[i];
+                    }
+                    return nullptr;
+                };
+                const WorkspaceVarEntry* e_sym = findWs17("t11_obj_sym");
+                const WorkspaceVarEntry* e_tf = findWs17("t11_obj_tf");
+                const WorkspaceVarEntry* e_ss = findWs17("t11_obj_ss");
+                const WorkspaceVarEntry* e_tbl = findWs17("t11_obj_table");
+                const WorkspaceVarEntry* e_tbl_rich = findWs17("t11_obj_table_rich");
+                const WorkspaceVarEntry* e_tt = findWs17("t11_obj_timetable");
+                const WorkspaceVarEntry* e_map = findWs17("t11_obj_map");
+                const WorkspaceVarEntry* e_dict = findWs17("t11_obj_dict");
+                const WorkspaceVarEntry* e_sp = findWs17("t12_sparse_mat");
+                CHECK(e_sym != nullptr && e_tf != nullptr && e_ss != nullptr);
+                CHECK(e_tbl != nullptr && e_tbl_rich != nullptr && e_tt != nullptr);
+                CHECK(e_map != nullptr && e_dict != nullptr && e_sp != nullptr);
+                if (e_tbl != nullptr) {
+                    CHECK(e_tbl->preview == "[4x4 table]");
+                    CHECK(e_tbl->bytes > 0u);
+                }
+                if (e_tt != nullptr) {
+                    CHECK(e_tt->preview == "[4x2 timetable]");
+                    CHECK(e_tt->bytes > 0u);
+                }
+                if (e_map != nullptr) {
+                    CHECK(e_map->bytes > 0u);
+                }
+                if (e_dict != nullptr) {
+                    CHECK(e_dict->bytes > 0u);
+                }
+            }
+
+            // While connected: toolbar exposes restart button, disconnected banners are absent.
+            CHECK(app.toolbar().runControls().restartButtonId().IsValid());
+            CHECK(!drv.Exists("Engine disconnected"));
+            CHECK(!drv.Exists("Restart Engine"));
+
+            // 17a. Disconnect while Variable Inspector modal is open -> modal shows
+            //      "Engine disconnected" + "Restart Engine" button; clicking it reconnects!
+            app.inspectorPanel().openVariable("t11_obj_table");
+            CHECK(pumpUntil(drv, app, [&]() {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                return doc && doc->has_data && doc->inspect_data.node_kind == InspectNodeKind::Table;
+            }));
+            app.session().stop();
+            drv.Settle(2u);
+            CHECK(!app.session().isConnected());
+            CHECK(drv.Exists("Engine disconnected"));
+            CHECK(drv.Exists("Restart Engine"));
+
+            // Click the Inspector modal's "Restart Engine" button (modal is rendered last / topmost overlay)
+            const keel::usize restart_lbl_cnt = drv.CountText("Restart Engine");
+            CHECK(restart_lbl_cnt >= 1u);
+            if (restart_lbl_cnt >= 1u) {
+                drv.Click(drv.GetBounds("Restart Engine", restart_lbl_cnt - 1u).Center());
+            }
+            CHECK(pumpUntil(drv, app, [&]() {
+                return app.session().isConnected();
+            }, 8000ULL));
+            app.inspectorPanel().close();
+            drv.Settle(2u);
+
+            // 17b. Disconnect with main workspace visible -> Toolbar shows "Restart",
+            //      Command Window and StatusBar both show "Restart Engine"; clicking Toolbar "Restart"
+            //      restarts child engine and restores full eval capability!
+            app.session().stop();
+            drv.Settle(2u);
+            CHECK(!app.session().isConnected());
+            CHECK(drv.Exists("Engine disconnected"));
+            CHECK(drv.Exists("Restart"));
+            CHECK(drv.CountText("Restart Engine") >= 2u); // Command Window banner + StatusBar action
+
+            const guikit::Rect tb_restart_r = drv.GetBounds(app.toolbar().runControls().restartButtonId());
+            CHECK(tb_restart_r.w > 20.0f && tb_restart_r.h > 10.0f);
+            drv.Click(tb_restart_r.Center());
+            CHECK(pumpUntil(drv, app, [&]() {
+                return app.session().isConnected();
+            }, 8000ULL));
+            CHECK(!drv.Exists("Engine disconnected"));
+
+            bool saw_restart_log = false;
+            for (keel::usize li = 0u; li < app.session().consoleBuffer().LineCount(); ++li) {
+                if (app.session().consoleBuffer().Line(li).text.contains("Engine restarted and connected")) {
+                    saw_restart_log = true;
+                    break;
+                }
+            }
+            CHECK(saw_restart_log);
+
+            const keel::u64 gen_after_restart = app.session().workspaceGeneration();
+            keel::discard(app.session().eval("restart_probe = 12345;", false, {}, {}, false));
+            CHECK(pumpUntil(drv, app, [&]() {
+                if (app.session().isBusy() || app.session().workspaceGeneration() <= gen_after_restart) {
+                    return false;
+                }
+                const auto ws2 = app.session().workspace();
+                for (keel::usize i = 0u; i < ws2.size(); ++i) {
+                    if (ws2[i].name == "restart_probe") {
+                        return ws2[i].preview == "12345";
+                    }
+                }
+                return false;
+            }));
+            CHECK(app.session().lastEvalResponse().ok);
+        }
+
         app.session().stop();
     }
 
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 15 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 17 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

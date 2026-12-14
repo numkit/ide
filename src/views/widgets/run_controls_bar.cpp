@@ -100,6 +100,26 @@ void RunControlsBar::render(
     if (stop_res && cb.on_stop) {
         cb.on_stop();
     }
+
+    if (cb.on_restart) {
+        const guikit::Response restart_res = guikit::Button(ui, {
+            .text = connected ? keel::StringRef{} : keel::StringRef("Restart"),
+            .icon = guikit::Icon::Refresh(),
+            .square = connected,
+            .tooltip = connected
+                ? "Restart Engine Process"
+                : "Engine disconnected — click to restart NumKit engine",
+            .size = guikit::UiSize::Sm,
+            .style = connected ? guikit::ButtonStyle::Ghost : guikit::ButtonStyle::Soft,
+            .variant = connected ? guikit::UiVariant::Default : guikit::UiVariant::Danger
+        });
+        m_restartId = restart_res.id;
+        if (restart_res) {
+            cb.on_restart();
+        }
+    } else {
+        m_restartId = guikit::Id::Null();
+    }
 }
 
 } // namespace numkit::ide

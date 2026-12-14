@@ -28,7 +28,8 @@ void InspectorPanel::close() noexcept {
 void InspectorPanel::render(
     guikit::Context& ui,
     EngineSession& session,
-    PopOutCallback on_popout
+    PopOutCallback on_popout,
+    keel::FunctionRef<void()> on_restart_engine
 ) {
     if (!m_view.hasDocument()) {
         m_open = false;
@@ -94,6 +95,7 @@ void InspectorPanel::render(
         vopts.on_close = [&modal]() {
             modal.Close();
         };
+        vopts.on_restart_engine = on_restart_engine;
 
         m_view.render(ui, session, vopts);
     }

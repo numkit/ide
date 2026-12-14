@@ -86,6 +86,7 @@ int main(int argc, char* argv[]) {
             inspector.setColumnWidthSettings(saved_session.inspector_col_widths);
             inspector.setCellViewMode(saved_session.inspector_cell_view_mode);
             inspector.setStructViewMode(saved_session.inspector_struct_view_mode);
+            inspector.setTableViewMode(saved_session.inspector_table_view_mode);
             inspector.setListColumnsMask(saved_session.inspector_list_columns_mask);
         }
     }
