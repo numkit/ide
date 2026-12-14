@@ -243,7 +243,11 @@ keel::String serializeIdeSessionJson(const IdeSessionState& state) {
 
     w.field(
         "inspectorCellViewMode",
-        (state.inspector_cell_view_mode == InspectorCellViewMode::List) ? "List" : "Grid"
+        (state.inspector_cell_view_mode == InspectorArrayViewMode::List) ? "List" : "Grid"
+    );
+    w.field(
+        "inspectorStructViewMode",
+        (state.inspector_struct_view_mode == InspectorArrayViewMode::Grid) ? "Grid" : "List"
     );
 
     writeVarTableColArray(w, "workspaceColumns", state.workspace_columns_mask & kAllVarTableColMask);
@@ -395,9 +399,16 @@ bool parseIdeSessionJson(keel::StringRef json_text, IdeSessionState& out_state) 
     }
     if (const auto cvm = root["inspectorCellViewMode"].as_str(); cvm.has_value()) {
         if (keel::ascii_equals_ignore_case(*cvm, "List")) {
-            st.inspector_cell_view_mode = InspectorCellViewMode::List;
+            st.inspector_cell_view_mode = InspectorArrayViewMode::List;
         } else if (keel::ascii_equals_ignore_case(*cvm, "Grid")) {
-            st.inspector_cell_view_mode = InspectorCellViewMode::Grid;
+            st.inspector_cell_view_mode = InspectorArrayViewMode::Grid;
+        }
+    }
+    if (const auto svm = root["inspectorStructViewMode"].as_str(); svm.has_value()) {
+        if (keel::ascii_equals_ignore_case(*svm, "Grid")) {
+            st.inspector_struct_view_mode = InspectorArrayViewMode::Grid;
+        } else if (keel::ascii_equals_ignore_case(*svm, "List")) {
+            st.inspector_struct_view_mode = InspectorArrayViewMode::List;
         }
     }
     parseVarTableColArray(root["workspaceColumns"], st.workspace_columns_mask);

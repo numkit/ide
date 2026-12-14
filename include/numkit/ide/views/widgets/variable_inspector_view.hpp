@@ -167,8 +167,11 @@ public:
         }
     }
 
-    [[nodiscard]] InspectorCellViewMode cellViewMode() const noexcept { return m_cellViewMode; }
-    void setCellViewMode(InspectorCellViewMode mode) noexcept { m_cellViewMode = mode; }
+    [[nodiscard]] InspectorArrayViewMode cellViewMode() const noexcept { return m_cellViewMode; }
+    void setCellViewMode(InspectorArrayViewMode mode) noexcept { m_cellViewMode = mode; }
+
+    [[nodiscard]] InspectorArrayViewMode structViewMode() const noexcept { return m_structViewMode; }
+    void setStructViewMode(InspectorArrayViewMode mode) noexcept { m_structViewMode = mode; }
 
     [[nodiscard]] keel::u32 listColumnsMask() const noexcept { return m_listColsMask; }
     void setListColumnsMask(keel::u32 mask) noexcept {
@@ -210,7 +213,8 @@ private:
     MatrixCopySettings m_copySettings{};
     MatrixStatsSettings m_statsSettings{};
     InspectorColumnWidthSettings m_colWidthSettings{};
-    InspectorCellViewMode m_cellViewMode = InspectorCellViewMode::Grid;
+    InspectorArrayViewMode m_cellViewMode = InspectorArrayViewMode::Grid;
+    InspectorArrayViewMode m_structViewMode = InspectorArrayViewMode::List;
     keel::u32 m_listColsMask = kDefaultInspectorListColMask;
     keel::u32 m_savedListStatsMask = 0u;
 };

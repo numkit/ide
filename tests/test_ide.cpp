@@ -3504,7 +3504,7 @@ int main() {
                 CHECK(app.inspectorPanel().view().columnWidthSettings().cell_chars == 22);
             }
 
-            // 13d. StructArray unified toolbar has `Fit` & header RMB field toggles (no info badge)
+            // 13d. StructArray unified toolbar has `[ Grid | List ]`, `#`, `Index`, `Fit`, & header RMB field toggles
             InspectStep arr_step[1];
             arr_step[0u].kind = StepKind::Field;
             arr_step[0u].field_name = keel::String::from("arr");
@@ -3512,17 +3512,18 @@ int main() {
             CHECK(pumpUntil(drv, app, [&]() {
                 const InspectorDocument* doc = app.inspectorPanel().activeDocument();
                 return doc && doc->has_data && doc->inspect_data.node_kind == InspectNodeKind::StructArray &&
-                       drv.Exists("Element") && drv.Exists("Fit") && drv.Exists("mat");
+                       drv.Exists("Grid") && drv.Exists("List") &&
+                       drv.Exists("#") && drv.Exists("Index") && drv.Exists("Fit") && drv.Exists("mat");
             }));
             CHECK(!drv.ContainsText("elems,"));
             CHECK(drv.Click("Fit"));
             drv.Settle(2u);
             CHECK(app.inspectorPanel().view().columnWidthSettings().cell_chars == 22);
 
-            // Right-click StructArray `Element` header -> uncheck `mat` field -> click `Show All Fields`
-            const guikit::Rect elem_hdr = drv.GetBounds("Element");
-            CHECK(elem_hdr.w > 1.0f);
-            drv.RightClick(elem_hdr.Center());
+            // Right-click StructArray `Index` header -> uncheck `mat` field -> click `Show All Fields`
+            const guikit::Rect idx_hdr = drv.GetBounds("Index");
+            CHECK(idx_hdr.w > 1.0f);
+            drv.RightClick(idx_hdr.Center());
             drv.Settle(2u);
             CHECK(drv.Exists("Show All Fields") && drv.Exists("Auto-Fit Columns") && drv.Exists("Reset Default Columns"));
             {
@@ -3704,11 +3705,181 @@ int main() {
             CHECK(app.session().workspaceStatsScope() == VarStatsScope::BasicOnly);
         }
 
+        // ── Test 15: Sparse Matrices (Double/Complex/Logical), CSC Tiles, Exact O(nnz) Stats,
+        //             String <missing>, UTF-8 Truncation, Anonymous Handles & Object Previews ──
+        {
+            const keel::u64 gen_before = app.session().workspaceGeneration();
+            keel::discard(app.session().eval(
+                "sp_eye = speye(8); "
+                "sp_mat = sparse([1,2,3,4],[1,3,2,4],[10,20,30,40],5,5); "
+                "sp_cplx = sparse([1,2],[1,2],[3+4i, -5i],4,4); "
+                "sp_log = sparse(eye(3) > 0); "
+                "str_miss = [\"present\", string(missing), \"\"]; "
+                "str_cyr_long = \"Длинная русская строка для проверки безопасной UTF-8 обрезки превью в Workspace!\"; "
+                "fn_anon = @(x, y) x.^2 + y.^2; "
+                "tbl_obj = table([1;2], {'A';'B'}, 'VariableNames', {'ID','Tag'}); "
+                "sa_test = struct('id',{1,2,3,4},'name',{'A','B','C','D'},'data',{magic(2),eye(2),[1+1i,2-2i],0});",
+                false, {}, {}, false
+            ));
+            CHECK(pumpUntil(drv, app, [&]() {
+                return !app.session().isBusy() && app.session().workspaceGeneration() > gen_before;
+            }));
+            CHECK(app.session().lastEvalResponse().ok);
+            CHECK(app.session().isConnected());
+
+            const auto ws = app.session().workspace();
+            auto findWs = [&](keel::StringRef name) -> const WorkspaceVarEntry* {
+                for (keel::usize i = 0u; i < ws.size(); ++i) {
+                    if (ws[i].name == name) return &ws[i];
+                }
+                return nullptr;
+            };
+
+            const WorkspaceVarEntry* e_eye = findWs("sp_eye");
+            const WorkspaceVarEntry* e_mat = findWs("sp_mat");
+            const WorkspaceVarEntry* e_cplx = findWs("sp_cplx");
+            const WorkspaceVarEntry* e_log = findWs("sp_log");
+            const WorkspaceVarEntry* e_str = findWs("str_miss");
+            const WorkspaceVarEntry* e_cyr = findWs("str_cyr_long");
+            const WorkspaceVarEntry* e_fn = findWs("fn_anon");
+            const WorkspaceVarEntry* e_tbl = findWs("tbl_obj");
+            CHECK(e_eye != nullptr && e_mat != nullptr && e_cplx != nullptr && e_log != nullptr);
+            CHECK(e_str != nullptr && e_cyr != nullptr && e_fn != nullptr && e_tbl != nullptr);
+            if (e_eye != nullptr) {
+                CHECK(e_eye->preview.contains("sparse double"));
+                CHECK(e_eye->bytes > 0u);
+                CHECK(e_eye->stats.has_basic);
+                CHECK(keel::abs(e_eye->stats.min_val - 0.0) < 1e-12);
+                CHECK(keel::abs(e_eye->stats.max_val - 1.0) < 1e-12);
+                CHECK(keel::abs(e_eye->stats.mean_val - 0.125) < 1e-12);
+                CHECK(keel::abs(e_eye->stats.var_val - (1.0 / 9.0)) < 1e-9);
+                CHECK(keel::abs(e_eye->stats.std_val - (1.0 / 3.0)) < 1e-9);
+            }
+            if (e_mat != nullptr) {
+                CHECK(e_mat->preview.contains("sparse double"));
+                CHECK(e_mat->bytes > 0u);
+                CHECK(e_mat->stats.has_basic);
+                CHECK(keel::abs(e_mat->stats.min_val - 0.0) < 1e-12);
+                CHECK(keel::abs(e_mat->stats.max_val - 40.0) < 1e-12);
+                CHECK(keel::abs(e_mat->stats.mean_val - 4.0) < 1e-12);
+            }
+            if (e_cplx != nullptr) {
+                CHECK(e_cplx->preview.contains("sparse complex double"));
+                CHECK(e_cplx->bytes > 0u);
+                CHECK(e_cplx->stats.has_basic);
+                CHECK(keel::abs(e_cplx->stats.max_val - 5.0) < 1e-9);
+            }
+            if (e_log != nullptr) {
+                CHECK(e_log->preview.contains("sparse logical"));
+                CHECK(e_log->bytes > 0u);
+                CHECK(e_log->stats.has_basic);
+                CHECK(keel::abs(e_log->stats.mean_val - (1.0 / 3.0)) < 1e-9);
+            }
+            if (e_str != nullptr) {
+                CHECK(e_str->bytes >= 7u); // "present"
+            }
+            if (e_cyr != nullptr) {
+                CHECK(e_cyr->preview.ends_with("...\""));
+            }
+            if (e_fn != nullptr) {
+                CHECK(e_fn->preview.contains("@("));
+            }
+            if (e_tbl != nullptr) {
+                CHECK(e_tbl->preview.contains("table"));
+            }
+
+            // Request explicit Full stats on sp_mat: verify exact O(nnz log nnz) median & mode = 0
+            VarStatsRequest sp_sreq;
+            sp_sreq.root_name = keel::String::from("sp_mat");
+            sp_sreq.scope = VarStatsScope::Full;
+            bool sp_stats_done = false;
+            bool sp_stats_ok = false;
+            VarStatsData sp_stats{};
+            keel::discard(app.session().requestStats(sp_sreq, [&](keel::u32, bool ok, VarStatsResponse sr, keel::StringRef) {
+                sp_stats_ok = ok;
+                sp_stats = sr.stats;
+                sp_stats_done = true;
+            }));
+            CHECK(pumpUntil(drv, app, [&]() { return sp_stats_done; }));
+            CHECK(sp_stats_ok);
+            CHECK(sp_stats.has_basic && sp_stats.has_order);
+            CHECK(keel::abs(sp_stats.median_val - 0.0) < 1e-12);
+            CHECK(keel::abs(sp_stats.mode_val - 0.0) < 1e-12);
+
+            // Inspect sp_mat: verify CSC tile shows real nonzero values (not all zeros)
+            app.inspectorPanel().openVariable("sp_mat");
+            CHECK(pumpUntil(drv, app, [&]() {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                return doc && doc->has_data && drv.Exists("10.0000") && drv.Exists("40.0000");
+            }));
+
+            // Inspect str_miss: verify missing element renders as "<missing>"
+            app.inspectorPanel().openVariable("str_miss");
+            CHECK(pumpUntil(drv, app, [&]() {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                return doc && doc->has_data && drv.Exists("present") && drv.Exists("<missing>");
+            }));
+
+            // Inspect sa_test (1x4 struct with 3 fields):
+            // 1) Breadcrumb dropdown must contain EXACTLY 4 struct elements (1)..(4), NOT 4*3=12 flattened field cells!
+            // 2) Element (3).data = [1+1i, 2-2i] preview must keep imaginary parts ("complex double" + "1+1i" + "2-2i").
+            // 3) List mode shows both `#` (linear) and `Index` (`(1,1)`..`(1,4)`), while Grid mode renders compact field
+            //    summaries (`id=1, name='A', ...`) and persists `inspector_struct_view_mode` in IdeSessionState.
+            app.inspectorPanel().openVariable("sa_test");
+            CHECK(pumpUntil(drv, app, [&]() {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                return doc && doc->has_data &&
+                       doc->inspect_data.node_kind == InspectNodeKind::StructArray &&
+                       !doc->depth_cache.empty() &&
+                       drv.Exists("#") && drv.Exists("Index") && drv.Exists("(1,1)") && drv.Exists("(1,4)");
+            }));
+            const InspectorDocument* sa_doc = app.inspectorPanel().activeDocument();
+            CHECK(sa_doc != nullptr);
+            if (sa_doc != nullptr && !sa_doc->depth_cache.empty()) {
+                const auto& opts = sa_doc->depth_cache[0u].children;
+                CHECK(opts.size() == 4u);
+                if (opts.size() == 4u) {
+                    CHECK(opts[0u].label == "(1)");
+                    CHECK(opts[3u].label == "(4)");
+                    CHECK(opts[0u].suffix == "1x1 struct (3 fields)");
+                }
+                // Element 2 (0-based), field 2 ('data') -> flat index 2*3 + 2 = 8
+                CHECK(sa_doc->inspect_data.children.size() == 12u);
+                if (sa_doc->inspect_data.children.size() > 8u) {
+                    const keel::String& cplx_prev = sa_doc->inspect_data.children[8u].preview;
+                    CHECK(cplx_prev.contains("complex double"));
+                    CHECK(cplx_prev.contains("1+1i"));
+                    CHECK(cplx_prev.contains("2-2i"));
+                }
+            }
+
+            // Switch StructArray to Grid mode -> compact field summary renders and persists in IdeSessionState
+            CHECK(drv.Click("Grid"));
+            CHECK(pumpUntil(drv, app, [&]() {
+                return app.inspectorPanel().view().structViewMode() == InspectorArrayViewMode::Grid &&
+                       drv.ContainsText("id=1, name='A'");
+            }));
+            {
+                const IdeSessionState s_snap = app.captureSessionState(nullptr);
+                CHECK(s_snap.inspector_struct_view_mode == InspectorArrayViewMode::Grid);
+                const keel::String s_json = serializeIdeSessionJson(s_snap);
+                IdeSessionState s_loaded{};
+                CHECK(parseIdeSessionJson(s_json.as_ref(), s_loaded));
+                CHECK(s_loaded.inspector_struct_view_mode == InspectorArrayViewMode::Grid);
+            }
+            CHECK(drv.Click("List"));
+            drv.Settle(2u);
+            CHECK(app.inspectorPanel().view().structViewMode() == InspectorArrayViewMode::List);
+
+            app.inspectorPanel().close();
+            drv.Settle(2u);
+        }
+
         app.session().stop();
     }
 
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 14 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 15 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

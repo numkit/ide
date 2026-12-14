@@ -39,13 +39,14 @@ struct VarTableBuiltColumns {
     keel::Array<VarTableSortKey> sort_keys{};      ///< Parallel to `columns` (index 0 = `VarTableSortKey::Name`)
 };
 
-/// Builds the column list starting with `primary_col`, followed by all columns enabled in `col_mask`.
-/// When `inspector_layout` is true, uses comfortable fixed inspector widths (no flex stretch on `Value`).
+/// Builds the column list starting with `primary_col` (and optional `secondary_primary_col`), followed by
+/// all columns enabled in `col_mask`. When `inspector_layout` is true, uses comfortable fixed inspector widths.
 void buildVarTableColumns(
     const guikit::TableColumn& primary_col,
     keel::u32 col_mask,
     bool inspector_layout,
-    VarTableBuiltColumns& out
+    VarTableBuiltColumns& out,
+    const guikit::TableColumn* secondary_primary_col = nullptr
 );
 
 /// Resets `sort_key` to `VarTableSortKey::Name` if the column it references is no longer enabled in `col_mask`.

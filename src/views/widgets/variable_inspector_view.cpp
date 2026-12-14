@@ -57,13 +57,18 @@ namespace {
 
 [[nodiscard]] keel::String formatEntryMetaSuffix(const WorkspaceVarEntry& entry, keel::Arena& arena) {
     const keel::StringRef dims_str = formatDims(entry.dims, arena);
+    const bool is_complex = (entry.dtype == WireDType::Complex64);
     if (dims_str.empty()) {
-        return entry.class_name.clone();
+        return is_complex
+            ? keel::format("complex {}", entry.class_name.empty() ? keel::StringRef("double") : entry.class_name.as_ref())
+            : entry.class_name.clone();
     }
     if (entry.class_name.empty()) {
-        return keel::String::from(dims_str);
+        return is_complex ? keel::format("{} complex", dims_str) : keel::String::from(dims_str);
     }
-    return keel::format("{} {}", dims_str, entry.class_name);
+    return is_complex
+        ? keel::format("{} complex {}", dims_str, entry.class_name)
+        : keel::format("{} {}", dims_str, entry.class_name);
 }
 
 [[nodiscard]] constexpr char asciiLowerInsp(char c) noexcept {
@@ -157,20 +162,26 @@ void fillDepthCacheSlot(
             }
         }
     } else if (ir.node_kind == InspectNodeKind::StructArray) {
-        const keel::u64 total = keel::max<keel::u64>(ir.self_meta.numel, ir.children.size());
+        // Note: `ir.children` for `StructArray` is the flattened `(emit_elems * n_fields)` table of
+        // field cells, NOT the 1-to-1 list of struct elements. Derive the element count from
+        // `self_meta.numel` (or `children.size() / n_fields`) and label each child as a scalar struct.
+        const keel::usize n_fields = ir.fields.size();
+        const keel::u64 inferred_elems = (n_fields > 0u)
+            ? keel::as<keel::u64>(ir.children.size() / n_fields)
+            : 0u;
+        const keel::u64 total = keel::max<keel::u64>(ir.self_meta.numel, inferred_elems);
         const keel::u64 count = keel::min<keel::u64>(total, kMaxIndexedDropdown);
+        const keel::String elem_suffix = (n_fields > 0u)
+            ? keel::format("1x1 struct ({} {})", n_fields, (n_fields == 1u) ? "field" : "fields")
+            : keel::String::from("1x1 struct");
         slot.children.reserve(keel::as<keel::usize>(count));
         for (keel::u64 i = 0u; i < count; ++i) {
             InspectStep st;
             st.kind = StepKind::StructElem;
             st.index = i;
-            keel::String sfx;
-            if (i < ir.children.size()) {
-                sfx = formatEntryMetaSuffix(ir.children[keel::as<keel::usize>(i)], scratch);
-            }
             slot.children.push_back(InspectorChildOption{
                 .label = keel::format("({})", i + 1u),
-                .suffix = keel::move(sfx),
+                .suffix = elem_suffix.clone(),
                 .step = keel::move(st)
             });
         }
@@ -744,7 +755,9 @@ void VariableInspectorView::render(
             doc.error_msg.empty() &&
             (doc.inspect_data.node_kind == InspectNodeKind::MatrixOrScalar ||
              (doc.inspect_data.node_kind == InspectNodeKind::CellArray &&
-              m_cellViewMode == InspectorCellViewMode::Grid));
+              m_cellViewMode == InspectorArrayViewMode::Grid) ||
+             (doc.inspect_data.node_kind == InspectNodeKind::StructArray &&
+              m_structViewMode == InspectorArrayViewMode::Grid));
         if (uses_matrix_view_pre) {
             doc.matrix_view.prepareFrame(
                 session,
@@ -1163,9 +1176,14 @@ void VariableInspectorView::render(
 
         // ── 2b. Unified Inspector Toolbar (always shown for every loaded variable type) ─
         const bool has_toolbar = doc.has_data && doc.error_msg.empty();
-        const bool was_cell_grid = has_toolbar &&
-            doc.inspect_data.node_kind == InspectNodeKind::CellArray &&
-            m_cellViewMode == InspectorCellViewMode::Grid;
+        const bool is_array_grid_kind = has_toolbar &&
+            (doc.inspect_data.node_kind == InspectNodeKind::CellArray ||
+             doc.inspect_data.node_kind == InspectNodeKind::StructArray);
+        const bool was_array_grid = has_toolbar &&
+            ((doc.inspect_data.node_kind == InspectNodeKind::CellArray &&
+              m_cellViewMode == InspectorArrayViewMode::Grid) ||
+             (doc.inspect_data.node_kind == InspectNodeKind::StructArray &&
+              m_structViewMode == InspectorArrayViewMode::Grid));
 
         if (has_toolbar) {
             const keel::f32 avail_w = opts.width.IsFixed() ? opts.width.Dp() : ui.GetLogicalViewport().x;
@@ -1192,18 +1210,24 @@ void VariableInspectorView::render(
                     m_copySettings = doc.matrix_view.copySettings();
                     m_statsSettings = doc.matrix_view.statsSettings();
                     m_colWidthSettings = doc.matrix_view.columnWidthSettings();
-                } else if (doc.inspect_data.node_kind == InspectNodeKind::CellArray) {
+                } else if (is_array_grid_kind) {
                     doc.struct_view.renderToolbarControls(
                         ui,
                         doc.inspect_data,
                         m_colWidthSettings,
                         m_cellViewMode,
+                        m_structViewMode,
                         m_listColsMask,
                         m_savedListStatsMask,
                         compact_labels
                     );
-                    if (m_cellViewMode == InspectorCellViewMode::Grid) {
-                        if (!was_cell_grid) {
+                    const bool is_now_array_grid =
+                        (doc.inspect_data.node_kind == InspectNodeKind::CellArray &&
+                         m_cellViewMode == InspectorArrayViewMode::Grid) ||
+                        (doc.inspect_data.node_kind == InspectNodeKind::StructArray &&
+                         m_structViewMode == InspectorArrayViewMode::Grid);
+                    if (is_now_array_grid) {
+                        if (!was_array_grid) {
                             doc.matrix_view.prepareFrame(
                                 session,
                                 doc.root_name.as_ref(),
@@ -1221,6 +1245,8 @@ void VariableInspectorView::render(
                             compact_labels
                         );
                         m_colWidthSettings = doc.matrix_view.columnWidthSettings();
+                    } else {
+                        doc.matrix_view.setColumnWidthSettings(m_colWidthSettings);
                     }
                 } else {
                     doc.struct_view.renderToolbarControls(
@@ -1228,6 +1254,7 @@ void VariableInspectorView::render(
                         doc.inspect_data,
                         m_colWidthSettings,
                         m_cellViewMode,
+                        m_structViewMode,
                         m_listColsMask,
                         m_savedListStatsMask,
                         compact_labels
@@ -1238,10 +1265,12 @@ void VariableInspectorView::render(
             }
         }
 
-        const bool uses_matrix_view = has_toolbar &&
-            (is_matrix_doc ||
-             (doc.inspect_data.node_kind == InspectNodeKind::CellArray &&
-              m_cellViewMode == InspectorCellViewMode::Grid));
+        const bool uses_array_grid = has_toolbar &&
+            ((doc.inspect_data.node_kind == InspectNodeKind::CellArray &&
+              m_cellViewMode == InspectorArrayViewMode::Grid) ||
+             (doc.inspect_data.node_kind == InspectNodeKind::StructArray &&
+              m_structViewMode == InspectorArrayViewMode::Grid));
+        const bool uses_matrix_view = has_toolbar && (is_matrix_doc || uses_array_grid);
         const bool has_slice = uses_matrix_view &&
             doc.matrix_view.hasSliceControls(doc.inspect_data.self_meta);
         const bool has_stats = is_matrix_doc &&
@@ -1332,16 +1361,18 @@ void VariableInspectorView::render(
                     !session.isConnected(),
                     false
                 );
-            } else if (doc.inspect_data.node_kind == InspectNodeKind::CellArray &&
-                       m_cellViewMode == InspectorCellViewMode::Grid) {
+            } else if (uses_array_grid) {
+                const StepKind drill_kind = (doc.inspect_data.node_kind == InspectNodeKind::CellArray)
+                    ? StepKind::CellElem
+                    : StepKind::StructElem;
                 doc.matrix_view.render(
                     ui,
                     session,
                     doc.root_name.as_ref(),
                     doc.path.as_ref(),
                     doc.inspect_data.self_meta,
-                    [&pushDrillStep](keel::u64 lin) {
-                        pushDrillStep(InspectStep{StepKind::CellElem, lin, {}});
+                    [&pushDrillStep, drill_kind](keel::u64 lin) {
+                        pushDrillStep(InspectStep{drill_kind, lin, {}});
                     },
                     !doc.path.empty() || !opts.can_escape_close,
                     true,

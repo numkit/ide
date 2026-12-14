@@ -60,8 +60,10 @@ void StructInspectorView::setStructArrayFieldHidden(keel::StringRef field_name, 
 
 void StructInspectorView::autoFitStructArrayColumns(guikit::Context& ui, const InspectPathResponse& inspect) {
     const keel::usize n_fields = inspect.fields.size();
-    const keel::usize n_elems = (n_fields > 0u) ? (inspect.children.size() / n_fields) : 0u;
-    const keel::usize total_cols = 1u + n_fields;
+    const keel::usize n_elems = (n_fields > 0u)
+        ? (inspect.children.size() / n_fields)
+        : keel::as<keel::usize>(inspect.self_meta.numel);
+    const keel::usize total_cols = 2u + n_fields;
 
     guikit::ICanvas* canvas = ui.GetCanvas();
     m_monoCharPx = measureInspectorMonoCharPx(canvas, m_monoCharPx);
@@ -89,14 +91,29 @@ void StructInspectorView::autoFitStructArrayColumns(guikit::Context& ui, const I
     keel::Arena scratch(4096u);
     const keel::usize scan_elems = keel::min<keel::usize>(n_elems, 256u);
 
-    // Column 0: Element index `(1)` .. `(N)`
-    keel::f32 elem_w = measureTextWidth("Element", hdr_fs, guikit::FontStyle::Bold) + 22.0f;
+    // Column 0: Linear index `#` (`1` .. `N`)
+    keel::f32 lin_w = measureTextWidth("#", hdr_fs, guikit::FontStyle::Bold) + 22.0f;
     if (n_elems > 0u) {
         scratch.reset();
-        const keel::StringRef last_idx = keel::format_arena(scratch, "({})", n_elems);
-        elem_w = keel::max(elem_w, measureTextWidth(last_idx, body_fs, guikit::FontStyle::Regular) + 20.0f);
+        const keel::StringRef last_lin = keel::format_arena(scratch, "{}", n_elems);
+        lin_w = keel::max(lin_w, measureTextWidth(last_lin, body_fs, guikit::FontStyle::Regular) + 20.0f);
     }
-    m_structArrayAutoWidths.push_back(keel::clamp(keel::ceil(elem_w), 64.0f, 180.0f));
+    m_structArrayAutoWidths.push_back(keel::clamp(keel::ceil(lin_w), 44.0f, 120.0f));
+
+    // Column 1: Multi-dimensional subscript `Index` (`(1,1)` .. `(M,N)`)
+    keel::f32 sub_w = measureTextWidth("Index", hdr_fs, guikit::FontStyle::Bold) + 22.0f;
+    if (n_elems > 0u) {
+        scratch.reset();
+        const keel::StringRef last_sub = formatMultiDimSubscript(
+            keel::as<keel::u64>(n_elems - 1u),
+            inspect.self_meta.dims.as_ref(),
+            '(',
+            ')',
+            scratch
+        );
+        sub_w = keel::max(sub_w, measureTextWidth(last_sub, body_fs, guikit::FontStyle::Regular) + 20.0f);
+    }
+    m_structArrayAutoWidths.push_back(keel::clamp(keel::ceil(sub_w), 64.0f, 180.0f));
 
     for (keel::usize f = 0u; f < n_fields; ++f) {
         keel::f32 best_w = measureTextWidth(inspect.fields[f].as_ref(), hdr_fs, guikit::FontStyle::Bold) + 24.0f;
@@ -127,7 +144,10 @@ keel::f32 StructInspectorView::structArrayColumnWidthFor(
         return m_structArrayAutoWidths[col];
     }
     if (col == 0u) {
-        return 88.0f;
+        return 52.0f;
+    }
+    if (col == 1u) {
+        return 84.0f;
     }
     return inspectorCharsToPx(col_widths.cell_chars, m_monoCharPx);
 }
@@ -168,7 +188,8 @@ void StructInspectorView::renderToolbarControls(
     guikit::Context& ui,
     const InspectPathResponse& inspect,
     InspectorColumnWidthSettings& col_widths,
-    InspectorCellViewMode& cell_view_mode,
+    InspectorArrayViewMode& cell_view_mode,
+    InspectorArrayViewMode& struct_view_mode,
     keel::u32& list_cols_mask,
     keel::u32& saved_list_stats_mask,
     bool compact_labels
@@ -190,53 +211,64 @@ void StructInspectorView::renderToolbarControls(
             break;
         }
         case InspectNodeKind::StructArray: {
-            const keel::usize n_fields = inspect.fields.size();
-            m_monoCharPx = measureInspectorMonoCharPx(ui.GetCanvas(), m_monoCharPx);
-            const InspectorColWidthToolbarResult cw_res = renderInspectorColWidthControls(
-                ui,
-                col_widths.cell_chars,
-                compact_labels,
-                (n_fields == 0u),
-                "Default field column width in characters (6..48)",
-                "Auto-fit field columns to content"
-            );
-            if (cw_res.width_changed) {
-                m_structArrayAutoWidths.clear();
-                ++m_structArrayColRev;
-                ui.RequestRepaint(2);
-            }
-            if (cw_res.fit_clicked) {
-                autoFitStructArrayColumns(ui, inspect);
-            }
-            if (auto cmenu = guikit::MenuButton(ui, {
-                .text = "Columns",
-                .trailingIcon = guikit::Icon::ChevronDown(),
-                .tooltip = "Show or hide struct fields",
-                .disabled = (n_fields == 0u),
-                .size = guikit::UiSize::Sm,
-                .style = guikit::ButtonStyle::Outline
-            })) {
-                emitStructArrayColumnsMenuItems(ui, cmenu, inspect);
-            }
-            if (inspect.truncated) {
-                guikit::Tag(ui, "Truncated", {
-                    .size = guikit::UiSize::Sm,
-                    .variant = guikit::UiVariant::Warning
-                });
-            }
-            break;
-        }
-        case InspectNodeKind::CellArray: {
             const keel::StringRef modes[2] = {"Grid", "List"};
-            keel::i32 mode_idx = (cell_view_mode == InspectorCellViewMode::List) ? 1 : 0;
+            keel::i32 mode_idx = (struct_view_mode == InspectorArrayViewMode::List) ? 1 : 0;
             keel::discard(guikit::Segmented(
                 ui,
                 mode_idx,
                 keel::ArrayRef<keel::StringRef>(modes, 2u),
                 {.equalWidth = false, .size = guikit::UiSize::Sm, .width = guikit::SizeMode::Fit}
             ));
-            cell_view_mode = (mode_idx == 1) ? InspectorCellViewMode::List : InspectorCellViewMode::Grid;
-            if (cell_view_mode == InspectorCellViewMode::List) {
+            struct_view_mode = (mode_idx == 1) ? InspectorArrayViewMode::List : InspectorArrayViewMode::Grid;
+            if (struct_view_mode == InspectorArrayViewMode::List) {
+                const keel::usize n_fields = inspect.fields.size();
+                m_monoCharPx = measureInspectorMonoCharPx(ui.GetCanvas(), m_monoCharPx);
+                const InspectorColWidthToolbarResult cw_res = renderInspectorColWidthControls(
+                    ui,
+                    col_widths.cell_chars,
+                    compact_labels,
+                    (n_fields == 0u),
+                    "Default field column width in characters (6..48)",
+                    "Auto-fit field columns to content"
+                );
+                if (cw_res.width_changed) {
+                    m_structArrayAutoWidths.clear();
+                    ++m_structArrayColRev;
+                    ui.RequestRepaint(2);
+                }
+                if (cw_res.fit_clicked) {
+                    autoFitStructArrayColumns(ui, inspect);
+                }
+                if (auto cmenu = guikit::MenuButton(ui, {
+                    .text = "Columns",
+                    .trailingIcon = guikit::Icon::ChevronDown(),
+                    .tooltip = "Show or hide struct fields",
+                    .disabled = (n_fields == 0u),
+                    .size = guikit::UiSize::Sm,
+                    .style = guikit::ButtonStyle::Outline
+                })) {
+                    emitStructArrayColumnsMenuItems(ui, cmenu, inspect);
+                }
+                if (inspect.truncated) {
+                    guikit::Tag(ui, "Truncated", {
+                        .size = guikit::UiSize::Sm,
+                        .variant = guikit::UiVariant::Warning
+                    });
+                }
+            }
+            break;
+        }
+        case InspectNodeKind::CellArray: {
+            const keel::StringRef modes[2] = {"Grid", "List"};
+            keel::i32 mode_idx = (cell_view_mode == InspectorArrayViewMode::List) ? 1 : 0;
+            keel::discard(guikit::Segmented(
+                ui,
+                mode_idx,
+                keel::ArrayRef<keel::StringRef>(modes, 2u),
+                {.equalWidth = false, .size = guikit::UiSize::Sm, .width = guikit::SizeMode::Fit}
+            ));
+            cell_view_mode = (mode_idx == 1) ? InspectorArrayViewMode::List : InspectorArrayViewMode::Grid;
+            if (cell_view_mode == InspectorArrayViewMode::List) {
                 if (renderVarTableToolbarControls(
                     ui, "Index", list_cols_mask, saved_list_stats_mask, m_sortKey, m_sortAsc, kDefaultInspectorListColMask
                 )) {
@@ -440,17 +472,26 @@ void StructInspectorView::renderStructArray(
     const InspectorColumnWidthSettings& col_widths,
     const DrillStepCallback& on_drill
 ) {
+    keel::Arena& arena = ui.GetArena();
     const keel::usize n_fields = inspect.fields.size();
-    const keel::usize n_elems = (n_fields > 0u) ? (inspect.children.size() / n_fields) : 0u;
+    const keel::usize n_elems = (n_fields > 0u)
+        ? (inspect.children.size() / n_fields)
+        : keel::as<keel::usize>(inspect.self_meta.numel);
 
     keel::Array<guikit::TableColumn> cols;
     keel::Array<keel::usize> visible_field_indices;
-    cols.reserve(1u + n_fields);
+    cols.reserve(2u + n_fields);
     visible_field_indices.reserve(n_fields);
     cols.push_back({
-        .title = "Element",
+        .title = "#",
         .width = structArrayColumnWidthFor(0u, col_widths),
-        .minWidth = 64.0f
+        .minWidth = 44.0f,
+        .align = guikit::Alignment::End
+    });
+    cols.push_back({
+        .title = "Index",
+        .width = structArrayColumnWidthFor(1u, col_widths),
+        .minWidth = 60.0f
     });
     for (keel::usize f = 0u; f < n_fields; ++f) {
         if (isStructArrayFieldHidden(inspect.fields[f].as_ref())) {
@@ -459,7 +500,7 @@ void StructInspectorView::renderStructArray(
         visible_field_indices.push_back(f);
         cols.push_back({
             .title = inspect.fields[f].as_ref(),
-            .width = structArrayColumnWidthFor(1u + f, col_widths),
+            .width = structArrayColumnWidthFor(2u + f, col_widths),
             .minWidth = inspectorCharsToPx(kMinInspectorColChars, m_monoCharPx)
         });
     }
@@ -485,12 +526,23 @@ void StructInspectorView::renderStructArray(
             tbl_id = tbl.GetResponse().id;
             while (auto row = tbl.NextRow()) {
                 const keel::usize e = row.RowIndex();
-                tbl.TextCellAt(0u, ui.Format("({})", e + 1u), {});
+                tbl.TextCellAt(0u, ui.Format("{}", e + 1u), {});
+                tbl.TextCellAt(
+                    1u,
+                    formatMultiDimSubscript(
+                        keel::as<keel::u64>(e),
+                        inspect.self_meta.dims.as_ref(),
+                        '(',
+                        ')',
+                        arena
+                    ),
+                    {}
+                );
                 for (keel::usize vc = 0u; vc < visible_field_indices.size(); ++vc) {
                     const keel::usize f = visible_field_indices[vc];
                     const keel::usize ci = e * n_fields + f;
                     if (ci < inspect.children.size()) {
-                        tbl.TextCellAt(1u + vc, inspect.children[ci].preview.as_ref(), {});
+                        tbl.TextCellAt(2u + vc, inspect.children[ci].preview.as_ref(), {});
                     }
                 }
                 if (row.DoubleClicked()) {
@@ -527,11 +579,25 @@ void StructInspectorView::renderCellElementList(
     keel::Arena& arena = ui.GetArena();
 
     VarTableBuiltColumns built{};
+    const guikit::TableColumn linear_col = {
+        .title = "#",
+        .width = 52.0f,
+        .minWidth = 44.0f,
+        .align = guikit::Alignment::End,
+        .sortable = true
+    };
+    const guikit::TableColumn sub_col = {
+        .title = "Index",
+        .width = 88.0f,
+        .minWidth = 60.0f,
+        .sortable = false
+    };
     buildVarTableColumns(
-        {.title = "Index", .width = 88.0f, .minWidth = 60.0f, .sortable = true},
+        linear_col,
         list_cols_mask,
         true,
-        built
+        built,
+        &sub_col
     );
     syncVarTableSortState(m_tableState, built.sort_keys.as_ref(), m_sortKey, m_sortAsc);
 
@@ -552,10 +618,6 @@ void StructInspectorView::renderCellElementList(
     topts.hoverableRows = true;
     topts.border = {.width = 0.0f, .radius = 0.0f};
 
-    const keel::u64 rows_dim = (!inspect.self_meta.dims.empty() && inspect.self_meta.dims[0u] > 0u)
-        ? inspect.self_meta.dims[0u]
-        : 1u;
-
     guikit::Rect tbl_rect{};
     guikit::Id tbl_id{guikit::Id::Null()};
     keel::Optional<InspectStep> pending_drill;
@@ -575,12 +637,21 @@ void StructInspectorView::renderCellElementList(
             while (auto row = tbl.NextRow()) {
                 const keel::usize orig_idx = row_order[row.RowIndex()];
                 const WorkspaceVarEntry& entry = inspect.children[orig_idx];
-                const keel::u64 r = (keel::as<keel::u64>(orig_idx) % rows_dim) + 1u;
-                const keel::u64 c = (keel::as<keel::u64>(orig_idx) / rows_dim) + 1u;
 
-                tbl.TextCellAt(0u, ui.Format("{{{},{}}}", r, c), {});
+                tbl.TextCellAt(0u, ui.Format("{}", orig_idx + 1u), {});
+                tbl.TextCellAt(
+                    1u,
+                    formatMultiDimSubscript(
+                        keel::as<keel::u64>(orig_idx),
+                        inspect.self_meta.dims.as_ref(),
+                        '{',
+                        '}',
+                        arena
+                    ),
+                    {}
+                );
                 for (keel::usize col = 0u; col < built.active_col_indices.size(); ++col) {
-                    tbl.TextCellAt(1u + col, formatVarTableCell(entry, built.active_col_indices[col], arena), {});
+                    tbl.TextCellAt(2u + col, formatVarTableCell(entry, built.active_col_indices[col], arena), {});
                 }
 
                 if (row.DoubleClicked() && entry.can_drill) {

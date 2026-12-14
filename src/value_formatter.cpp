@@ -715,4 +715,35 @@ keel::f32 inspectorCharsToPx(keel::i32 chars, keel::f32 mono_char_px) noexcept {
     return keel::ceil(keel::as<keel::f32>(clamped) * cw + 16.0f);
 }
 
+keel::StringRef formatMultiDimSubscript(
+    keel::u64 lin_idx,
+    keel::ArrayRef<keel::u64> dims,
+    char open_ch,
+    char close_ch,
+    keel::Arena& arena
+) {
+    if (dims.empty()) {
+        return keel::format_arena(arena, "{}{}{}", open_ch, lin_idx + 1u, close_ch);
+    }
+    keel::String out;
+    out.push_back(open_ch);
+    keel::u64 rem = lin_idx;
+    for (keel::usize d = 0u; d < dims.size(); ++d) {
+        if (d > 0u) {
+            out.push_back(',');
+        }
+        const keel::u64 dim_sz = (dims[d] > 0u) ? dims[d] : 1u;
+        const keel::u64 coord = (d + 1u < dims.size()) ? (rem % dim_sz) : rem;
+        rem /= dim_sz;
+        keel::format_into(out, "{}", coord + 1u);
+    }
+    out.push_back(close_ch);
+    char* buf = arena.alloc_array<char>(out.size());
+    if (buf != nullptr && !out.empty()) {
+        keel::mem_copy(buf, out.data(), out.size());
+        return keel::StringRef(buf, out.size());
+    }
+    return {};
+}
+
 } // namespace numkit::ide

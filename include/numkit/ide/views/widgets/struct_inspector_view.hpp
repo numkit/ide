@@ -34,7 +34,8 @@ public:
         guikit::Context& ui,
         const InspectPathResponse& inspect,
         InspectorColumnWidthSettings& col_widths,
-        InspectorCellViewMode& cell_view_mode,
+        InspectorArrayViewMode& cell_view_mode,
+        InspectorArrayViewMode& struct_view_mode,
         keel::u32& list_cols_mask,
         keel::u32& saved_list_stats_mask,
         bool compact_labels = false

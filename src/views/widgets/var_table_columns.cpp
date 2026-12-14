@@ -89,7 +89,8 @@ void buildVarTableColumns(
     const guikit::TableColumn& primary_col,
     keel::u32 col_mask,
     bool inspector_layout,
-    VarTableBuiltColumns& out
+    VarTableBuiltColumns& out,
+    const guikit::TableColumn* secondary_primary_col
 ) {
     out.columns.clear();
     out.active_col_indices.clear();
@@ -97,6 +98,10 @@ void buildVarTableColumns(
 
     out.columns.push_back(primary_col);
     out.sort_keys.push_back(VarTableSortKey::Name);
+    if (secondary_primary_col != nullptr) {
+        out.columns.push_back(*secondary_primary_col);
+        out.sort_keys.push_back(VarTableSortKey::Name);
+    }
 
     for (keel::usize i = 0u; i < kVarTableColCount; ++i) {
         const keel::u32 bit = keel::to_underlying(kVarTableCols[i].flag);

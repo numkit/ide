@@ -118,11 +118,12 @@ inline constexpr keel::i32 kMaxInspectorColChars = 48;
 inline constexpr keel::i32 kDefaultNumericColChars = 10;
 inline constexpr keel::i32 kDefaultCellColChars = 18;
 
-/// Active display mode for `CellArray` variables in the Variable Inspector (`Grid` vs `List`).
-enum class InspectorCellViewMode : keel::u8 {
+/// Active display mode for `CellArray` and `StructArray` variables in the Variable Inspector (`Grid` vs `List`).
+enum class InspectorArrayViewMode : keel::u8 {
     Grid = 0,
     List = 1
 };
+using InspectorCellViewMode = InspectorArrayViewMode;
 
 /// Persisted global column widths (in monospace characters) configured via the inspector toolbar slider
 /// (manual per-column drags and auto-fit overrides remain transient).
@@ -219,6 +220,16 @@ inline constexpr VarTableColSpec kVarTableCols[kVarTableColCount] = {
 
 /// Formats dimension tuple (e.g., "24x24x24") into arena memory.
 [[nodiscard]] keel::StringRef formatDims(keel::ArrayRef<keel::u64> dims, keel::Arena& arena);
+
+/// Formats a 0-based column-major linear index as 1-based multi-dimensional subscript
+/// (e.g., `(1,2)` or `{2,1,3}`) using `dims` into `arena`.
+[[nodiscard]] keel::StringRef formatMultiDimSubscript(
+    keel::u64 lin_idx,
+    keel::ArrayRef<keel::u64> dims,
+    char open_ch,
+    char close_ch,
+    keel::Arena& arena
+);
 
 /// Formats byte count (e.g., "40.0 KB", "1.5 MB") into arena memory.
 [[nodiscard]] keel::StringRef formatBytes(keel::u64 bytes, keel::Arena& arena);

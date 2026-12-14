@@ -52,7 +52,8 @@ struct IdeSessionState {
     MatrixCopySettings inspector_copy{};
     MatrixStatsSettings inspector_stats{};
     InspectorColumnWidthSettings inspector_col_widths{};
-    InspectorCellViewMode inspector_cell_view_mode = InspectorCellViewMode::Grid;
+    InspectorArrayViewMode inspector_cell_view_mode = InspectorArrayViewMode::Grid;
+    InspectorArrayViewMode inspector_struct_view_mode = InspectorArrayViewMode::List;
     keel::u32 workspace_columns_mask = kDefaultWorkspaceColMask;
     keel::u32 inspector_list_columns_mask = kDefaultInspectorListColMask;
 

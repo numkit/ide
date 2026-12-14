@@ -184,6 +184,7 @@ keel::u64 IdeApp::computeSessionDirtyHash() const noexcept {
         m_inspector.view().columnWidthSettings().numeric_chars,
         m_inspector.view().columnWidthSettings().cell_chars,
         keel::to_underlying(m_inspector.view().cellViewMode()),
+        keel::to_underlying(m_inspector.view().structViewMode()),
         m_workspace.columnsMask(),
         m_inspector.view().listColumnsMask(),
         keel::to_underlying(m_inspectMode),
@@ -244,6 +245,7 @@ IdeSessionState IdeApp::captureSessionState(const guikit::MainWindow* window) co
     st.inspector_stats = m_inspector.view().statsSettings();
     st.inspector_col_widths = m_inspector.view().columnWidthSettings();
     st.inspector_cell_view_mode = m_inspector.view().cellViewMode();
+    st.inspector_struct_view_mode = m_inspector.view().structViewMode();
     st.workspace_columns_mask = m_workspace.columnsMask();
     st.inspector_list_columns_mask = m_inspector.view().listColumnsMask();
     st.inspect_mode = m_inspectMode;
@@ -315,6 +317,7 @@ void IdeApp::applySessionState(const IdeSessionState& state) {
     m_inspector.view().setStatsSettings(state.inspector_stats);
     m_inspector.view().setColumnWidthSettings(state.inspector_col_widths);
     m_inspector.view().setCellViewMode(state.inspector_cell_view_mode);
+    m_inspector.view().setStructViewMode(state.inspector_struct_view_mode);
     m_workspace.setColumnsMask(state.workspace_columns_mask);
     m_inspector.view().setListColumnsMask(state.inspector_list_columns_mask);
 
