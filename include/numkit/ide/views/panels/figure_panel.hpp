@@ -12,16 +12,24 @@ namespace numkit::ide {
 /// hosting the shared `FigureView`.
 class FigurePanel {
 public:
-    using PopOutCallback = keel::Function<void(keel::i32 fig_node_id)>;
+    using PopOutCallback = keel::Function<void(keel::i32 fig_node_id, keel::i32 axes_node_id, bool overview)>;
 
-    /// Opens the Figure modal targeting `fig_node_id` (`<= 0` selects current figure).
-    void openFigure(keel::i32 fig_node_id = -1) noexcept;
+    /// Opens the Figure modal at the root `Figures` gallery overview of all open engine figures.
+    void openOverview() noexcept;
+
+    /// Opens the Figure modal targeting `fig_node_id` (`<= 0` selects current figure) and optional `axes_node_id`.
+    void openFigure(keel::i32 fig_node_id = -1, keel::i32 axes_node_id = -1) noexcept;
 
     /// Closes the Figure modal and resets fullscreen state.
     void close() noexcept;
 
     /// Renders the Figure modal overlay when open.
-    void render(guikit::Context& ui, EngineSession& session, PopOutCallback on_popout = {});
+    void render(
+        guikit::Context& ui,
+        EngineSession& session,
+        PopOutCallback on_popout = {},
+        keel::FunctionRef<void()> on_restart_engine = {}
+    );
 
     [[nodiscard]] bool isOpen() const noexcept { return m_open; }
     [[nodiscard]] bool isFullscreen() const noexcept { return m_fullscreen; }

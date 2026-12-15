@@ -926,8 +926,7 @@ void VariableInspectorView::render(
                 .bindToWindow = opts.bind_to_window,
                 .allowDrag = opts.bind_to_window,
                 .allowDoubleClickMaximize = opts.bind_to_window,
-                .size = guikit::UiSize::Sm,
-                .centerText = target_title.as_ref()
+                .size = guikit::UiSize::Sm
             })) {
                 hb.Spacer();
 

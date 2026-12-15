@@ -10,20 +10,31 @@ void AxesLayout::computeFigureLayout(
     guikit::Rect canvas_bounds,
     guikit::ICanvas* canvas,
     guikit::Rect& out_super_title_rect,
-    keel::Array<ResolvedAxesBox>& out_boxes
+    keel::Array<ResolvedAxesBox>& out_boxes,
+    keel::i32 focused_axes_id
 ) {
     out_boxes.clear();
     out_super_title_rect = {};
 
+    const keel::usize n_axes = fig.axes.size();
+    bool single_focus = false;
+    if (focused_axes_id >= 0 && n_axes > 1u) {
+        for (keel::usize i = 0u; i < n_axes; ++i) {
+            if (fig.axes[i].node_id == focused_axes_id) {
+                single_focus = true;
+                break;
+            }
+        }
+    }
+
     guikit::Rect work = canvas_bounds;
-    if (!fig.super_title.empty()) {
+    if (!single_focus && !fig.super_title.empty()) {
         const keel::f32 st_h = keel::max(26.0f, fig.super_title_font_size * 1.9f);
         out_super_title_rect = guikit::Rect(work.x, work.y + 2.0f, work.w, st_h);
         work.y += st_h * 0.55f;
         work.h = keel::max(40.0f, work.h - st_h * 0.55f);
     }
 
-    const keel::usize n_axes = fig.axes.size();
     out_boxes.reserve(n_axes);
 
     for (keel::usize i = 0u; i < n_axes; ++i) {
@@ -31,20 +42,31 @@ void AxesLayout::computeFigureLayout(
         ResolvedAxesBox box;
         box.axes_node_id = ax.node_id;
 
-        // MATLAB normalized Position [left, bottom, width, height] has origin at bottom-left!
-        const keel::f32 px_left = work.x + keel::as<keel::f32>(ax.pos_left) * work.w;
-        const keel::f32 px_w = keel::max(24.0f, keel::as<keel::f32>(ax.pos_width) * work.w);
-        const keel::f32 px_h = keel::max(24.0f, keel::as<keel::f32>(ax.pos_height) * work.h);
-        const keel::f32 px_top = work.y + work.h - keel::as<keel::f32>(ax.pos_bottom + ax.pos_height) * work.h;
+        if (single_focus && ax.node_id != focused_axes_id) {
+            out_boxes.push_back(box);
+            continue;
+        }
 
-        // Clamp inside canvas with comfortable label margins when single-axes default Position is used
+        // MATLAB normalized Position [left, bottom, width, height] has origin at bottom-left!
+        // When a single subplot is focused from a multi-subplot figure, expand it across the full single-axes box.
+        const keel::f64 norm_left = single_focus ? 0.13 : ax.pos_left;
+        const keel::f64 norm_bottom = single_focus ? 0.11 : ax.pos_bottom;
+        const keel::f64 norm_width = single_focus ? 0.775 : ax.pos_width;
+        const keel::f64 norm_height = single_focus ? 0.815 : ax.pos_height;
+
+        const keel::f32 px_left = work.x + keel::as<keel::f32>(norm_left) * work.w;
+        const keel::f32 px_w = keel::max(24.0f, keel::as<keel::f32>(norm_width) * work.w);
+        const keel::f32 px_h = keel::max(24.0f, keel::as<keel::f32>(norm_height) * work.h);
+        const keel::f32 px_top = work.y + work.h - keel::as<keel::f32>(norm_bottom + norm_height) * work.h;
+
+        // Clamp inside canvas with comfortable label margins when single-axes or focused-subplot Position is used
         guikit::Rect plot_r(px_left, px_top, px_w, px_h);
         const keel::f32 min_left_pad = ax.ylabel.empty() ? 46.0f : 62.0f;
         const keel::f32 min_right_pad = ax.yy_enabled ? (ax.ylabel2.empty() ? 46.0f : 62.0f) : 20.0f;
         const keel::f32 min_top_pad = (!ax.title.empty() || !ax.subtitle.empty()) ? 34.0f : 16.0f;
         const keel::f32 min_bot_pad = ax.xlabel.empty() ? 32.0f : 48.0f;
 
-        if (n_axes == 1u) {
+        if (n_axes == 1u || single_focus) {
             const keel::f32 target_l = keel::max(plot_r.x, work.x + min_left_pad);
             const keel::f32 target_r = keel::min(plot_r.Right(), work.Right() - min_right_pad);
             const keel::f32 target_t = keel::max(plot_r.y, work.y + min_top_pad);

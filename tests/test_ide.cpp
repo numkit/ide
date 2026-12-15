@@ -1871,23 +1871,25 @@ int main() {
         CHECK(drv.ContainsText("Carrier"));
         CHECK(drv.ContainsText("LOD"));
 
-        // Verify Figure Switcher combo sits flush right on the FigureToolbar row (to the right of Pan and Export)
+        // Verify hierarchical AddressBar sits right above FigureToolbar ("Figures" > "Figure 1: Million Signal")
         {
             const guikit::Rect pan_r = drv.GetBounds("Pan");
             const guikit::Rect exp_r = drv.GetBounds("Export");
-            CHECK(pan_r.w > 1.0f && exp_r.w > 1.0f);
+            const guikit::Rect figs_seg_r = drv.GetBounds("Figures");
+            CHECK(pan_r.w > 1.0f && exp_r.w > 1.0f && figs_seg_r.w > 1.0f);
             CHECK(keel::abs(pan_r.Center().y - exp_r.Center().y) < 8.0f);
             CHECK(exp_r.x > pan_r.Right());
-            bool found_right_switcher = false;
+            CHECK(figs_seg_r.Bottom() <= pan_r.y + 4.0f);
+            bool found_addr_fig = false;
             for (const guikit::FoundText& ft : drv.RenderedTexts()) {
                 if (ft.Text().starts_with("Figure 1") &&
-                    keel::abs(ft.bounds.Center().y - pan_r.Center().y) < 10.0f &&
-                    ft.bounds.x > exp_r.Right()) {
-                    found_right_switcher = true;
+                    keel::abs(ft.bounds.Center().y - figs_seg_r.Center().y) < 10.0f &&
+                    ft.bounds.x > figs_seg_r.Right()) {
+                    found_addr_fig = true;
                     break;
                 }
             }
-            CHECK(found_right_switcher);
+            CHECK(found_addr_fig);
         }
 
         // Verify 1M points were decimated to compact M4 LOD while preserving the exact 42.5 needle spike!
@@ -2110,14 +2112,19 @@ int main() {
                    drv.ContainsText("Figure 3: Auto Modal");
         }));
 
-        // Closing all figures closes FigurePanel modal and clears preview cache
+        // Closing all figures steps FigurePanel back to the `Figures` root overview (matching Inspector on `clear`)
         keel::discard(app.session().eval("close all;", true));
         keel::discard(app.session().requestFigureList());
         CHECK(pumpUntil(drv, app, [&]() {
             return app.session().figures().empty() &&
-                   !app.figurePanel().isOpen() &&
+                   app.figurePanel().isOpen() &&
+                   app.figurePanel().view().isOverview() &&
                    app.figuresPanel().cachedPreviewCount() == 0u;
         }));
+        app.figurePanel().close();
+        app.setAutoOpenFigures(false);
+        drv.Settle(2u);
+        CHECK(!app.figurePanel().isOpen());
 
         // ── Current Folder: unified toolbar, `..` parent row, New File/Folder, Show/Sort/Group & RMB menu ──
         if (auto tmp_res = keel::fs_create_temp_dir("nk_cf_"); tmp_res.is_ok()) {
@@ -5486,11 +5493,158 @@ int main() {
             }
         }
 
+        // ── 26. Dock `[□]` Expand Overrides & Hierarchical `Figures > Figure N > Subplot K` Navigation ──
+        {
+            app.resetLayout();
+            app.filesPanel().close();
+            app.inspectorPanel().close();
+            app.figurePanel().close();
+            drv.Settle(3u);
+            CHECK(!app.dockLayout().HasExpandedPanel());
+
+            // 26a. Double-clicking `Current Folder` tab header triggers `deferExpand` -> opens `FilesPanel` modal!
+            const guikit::Rect cf_tab_r = drv.GetBounds("Current Folder");
+            CHECK(cf_tab_r.w > 20.0f);
+            drv.DoubleClick(cf_tab_r.Center());
+            drv.Settle(2u);
+            CHECK(app.filesPanel().isOpen());
+            CHECK(!app.dockLayout().HasExpandedPanel());
+            app.filesPanel().close();
+            drv.Settle(2u);
+
+            // 26b. Double-clicking `Workspace` tab header triggers `deferExpand` -> opens `Inspector` at `Workspace` root!
+            const guikit::Rect ws_tab_r = drv.GetBounds("Workspace");
+            CHECK(ws_tab_r.w > 20.0f);
+            drv.DoubleClick(ws_tab_r.Center());
+            drv.Settle(2u);
+            CHECK(app.inspectorPanel().isOpen());
+            CHECK(app.inspectorPanel().view().isWorkspaceRoot());
+            CHECK(!app.dockLayout().HasExpandedPanel());
+            app.inspectorPanel().close();
+            drv.Settle(2u);
+
+            // 26c. Create a 2-subplot figure + a single-axes figure, then expand `Figures Preview` via `[□]` button!
+            keel::discard(app.session().eval(
+                "close all;\n"
+                "figure('Name', 'Dual Ultrasonic');\n"
+                "subplot(1, 2, 1); plot(1:10, (1:10).^2); title('Direct Ray');\n"
+                "subplot(1, 2, 2); plot(1:10, 10:-1:1); title('Backwall Leg');\n"
+                "figure('Name', 'Single Spectrum'); plot(1:20, sin(1:20)); title('FFT');\n"
+            ));
+            CHECK(pumpUntil(drv, app, [&]() {
+                return !app.session().isBusy() && app.session().figures().size() == 2u;
+            }, 8000ULL));
+
+            const guikit::Rect fp_tab_r = drv.GetBounds("Figures Preview");
+            CHECK(fp_tab_r.w > 20.0f);
+            // Click the `[□]` expand button at the right end of `Figures Preview`'s tab bar (right sidebar edge)
+            drv.Click({drv.Ui().GetLogicalViewport().x - 14.0f, fp_tab_r.Center().y});
+            drv.Settle(3u);
+            CHECK(app.figurePanel().isOpen());
+            CHECK(app.figurePanel().view().isOverview());
+            CHECK(!app.dockLayout().HasExpandedPanel());
+            CHECK(drv.ContainsText("Filter figures...") || drv.Exists("Figures"));
+
+            FigureView& fig_v = app.figurePanel().view();
+            CHECK(pumpUntil(drv, app, [&]() {
+                return fig_v.gallery().cachedPreviewCount() >= 2u &&
+                       drv.ContainsText("Figure 1: Dual Ultrasonic") &&
+                       drv.ContainsText("Figure 2: Single Spectrum");
+            }, 6000ULL));
+
+            // 26d. Navigate via combined AddressBar expression `"1/2"` -> opens Figure 1 focused on Subplot 2 ('Backwall Leg')!
+            CHECK(fig_v.navigateAddress(app.session(), "1/2"));
+            CHECK(pumpUntil(drv, app, [&]() {
+                return !fig_v.isOverview() &&
+                       fig_v.hasFigure() &&
+                       fig_v.figureData().fig_number == 1 &&
+                       fig_v.figureData().axes.size() == 2u &&
+                       fig_v.isSubplotFocused() &&
+                       fig_v.layoutBoxes().size() == 2u;
+            }, 6000ULL));
+            drv.Settle(2u);
+
+            // Verify ONLY the focused subplot occupies >60% of the modal canvas width, while the non-focused subplot box is empty!
+            {
+                keel::usize visible_boxes = 0u;
+                keel::f32 focused_box_w = 0.0f;
+                for (keel::usize bi = 0u; bi < fig_v.layoutBoxes().size(); ++bi) {
+                    const ResolvedAxesBox& b = fig_v.layoutBoxes()[bi];
+                    if (b.plot_rect.w >= 2.0f && b.plot_rect.h >= 2.0f) {
+                        ++visible_boxes;
+                        CHECK(b.axes_node_id == fig_v.focusedAxesId());
+                        focused_box_w = b.plot_rect.w;
+                    }
+                }
+                CHECK(visible_boxes == 1u);
+                CHECK(focused_box_w > 500.0f);
+                CHECK(drv.ContainsText("Subplot 2: Backwall Leg"));
+                CHECK(drv.Exists("All Subplots"));
+            }
+
+            // 26e. Pressing Escape while focused on a subplot steps back to All Subplots WITHOUT closing the modal!
+            drv.PressKey(guikit::Key::Escape);
+            drv.Settle(3u);
+            CHECK(app.figurePanel().isOpen());
+            CHECK(!fig_v.isOverview());
+            CHECK(!fig_v.isSubplotFocused());
+            {
+                keel::usize visible_boxes = 0u;
+                for (keel::usize bi = 0u; bi < fig_v.layoutBoxes().size(); ++bi) {
+                    if (fig_v.layoutBoxes()[bi].plot_rect.w >= 2.0f) {
+                        ++visible_boxes;
+                    }
+                }
+                CHECK(visible_boxes == 2u);
+            }
+
+            // 26f. `Alt+Left` returns to focused Subplot 2, `"All Subplots"` exits focus, and `Alt+Up` steps up to `Figures`!
+            drv.Ui().OnKeyDown(guikit::Key::Left, guikit::KeyModifiers{.alt = true});
+            drv.StepFrame();
+            drv.Ui().OnKeyUp(guikit::Key::Left, guikit::KeyModifiers{.alt = true});
+            drv.Settle(2u);
+            CHECK(fig_v.isSubplotFocused());
+            CHECK(drv.Click("All Subplots"));
+            drv.Settle(2u);
+            CHECK(!fig_v.isSubplotFocused());
+
+            drv.Ui().OnKeyDown(guikit::Key::Up, guikit::KeyModifiers{.alt = true});
+            drv.StepFrame();
+            drv.Ui().OnKeyUp(guikit::Key::Up, guikit::KeyModifiers{.alt = true});
+            drv.Settle(2u);
+            CHECK(fig_v.isOverview());
+            CHECK(fig_v.canGoBack());
+
+            // 26g. Focusing `"Filter figures..."` and pressing Escape clears text focus first; second Escape closes & resets state!
+            app.figurePanel().setFullscreen(true);
+            drv.Settle(2u);
+            CHECK(drv.Click("Filter figures..."));
+            drv.Settle(2u);
+            CHECK(drv.Ui().WantsTextInput());
+            drv.PressKey(guikit::Key::Escape);
+            drv.Settle(2u);
+            CHECK(app.figurePanel().isOpen());
+            CHECK(!drv.Ui().WantsTextInput());
+
+            drv.PressKey(guikit::Key::Escape);
+            drv.Settle(2u);
+            CHECK(!app.figurePanel().isOpen());
+            CHECK(!app.figurePanel().isFullscreen());
+            CHECK(!fig_v.canGoBack());
+
+            keel::discard(app.session().eval("close all;", true));
+            keel::discard(app.session().requestFigureList());
+            CHECK(pumpUntil(drv, app, [&]() {
+                return app.session().figures().empty();
+            }));
+            drv.Settle(2u);
+        }
+
         app.session().stop();
     }
 
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 25 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 26 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

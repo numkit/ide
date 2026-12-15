@@ -131,8 +131,11 @@ public:
     /// Falls back to the in-IDE modal if the standalone binary cannot be located.
     bool openInspectorWindow(keel::StringRef var_name = {}, keel::ArrayRef<InspectStep> path = {});
 
-    /// Opens `fig_id` (`-1` = active `gcf` or empty Figure window) using the user's active `Figure Mode`.
-    void openFigure(keel::i32 fig_id = -1);
+    /// Opens `fig_id` (`-1` = active `gcf` or root `Figures` overview when no figures exist) and optional `axes_id` using `Figure Mode`.
+    void openFigure(keel::i32 fig_id = -1, keel::i32 axes_id = -1);
+
+    /// Opens the root `Figures` gallery overview using the user's active `Figure Mode`.
+    void openFiguresOverview();
 
     /// Opens the full-featured Files Browser modal on the current working directory.
     void openFiles() noexcept { m_filesModal.open(); }
@@ -148,7 +151,7 @@ public:
 
     /// Launches a standalone `numkit_figure` window attached directly to the live `numkit` IPC hub.
     /// Falls back to the in-IDE modal if the standalone binary cannot be located.
-    bool openFigureWindow(keel::i32 fig_id = -1);
+    bool openFigureWindow(keel::i32 fig_id = -1, keel::i32 axes_id = -1, bool overview = false);
 
 private:
     enum class PendingTabAction : keel::u8 {
@@ -180,7 +183,9 @@ private:
     void spawnFigureWithEndpoint(
         keel::StringRef figure_exe,
         keel::StringRef endpoint,
-        keel::i32 fig_id
+        keel::i32 fig_id,
+        keel::i32 axes_id,
+        bool overview
     );
     void reapFinishedInspectors() noexcept;
     void autoOpenNewFigures();

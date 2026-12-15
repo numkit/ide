@@ -13,6 +13,7 @@
 #include <numkit/ide/engine_session.hpp>
 #include <numkit/ide/ide_protocol.hpp>
 #include <numkit/ide/views/widgets/figure/figure_types.hpp>
+#include <numkit/ide/views/widgets/figure/figures_gallery_widget.hpp>
 
 namespace numkit::ide {
 
@@ -29,8 +30,11 @@ struct FigureViewOptions {
     guikit::AxisSize height{guikit::SizeMode::Stretch};
     guikit::Border border{.width = 0.0f, .radius = 0.0f};
     keel::Function<void(keel::i32 fig_node_id)> on_popout{};
+    keel::Function<void(keel::i32 fig_node_id, keel::i32 axes_node_id, bool overview)> on_popout_state{};
+    keel::Function<void(keel::i32 fig_node_id)> on_open_figure_in_window{};
     keel::Function<void()> on_toggle_fullscreen{};
     keel::Function<void()> on_close{};
+    keel::FunctionRef<void()> on_restart_engine{};
 };
 
 /// Shared interactive MATLAB Figure surface (zero host coupling: runs inside both `FigurePanel` modal and `numkit_figure`).
@@ -46,24 +50,50 @@ public:
     FigureView(const FigureView&) = delete;
     FigureView& operator=(const FigureView&) = delete;
 
-    /// Targets a specific figure (`fig_node_id <= 0` selects the engine's current figure).
-    void openFigure(keel::i32 fig_node_id = -1) noexcept;
+    /// Navigates to the root `Figures` gallery overview of all open engine figures.
+    void openOverview() noexcept;
+
+    /// Targets a specific figure (`fig_node_id <= 0` selects the engine's current figure) and optional subplot (`focused_axes_id >= 0`).
+    void openFigure(keel::i32 fig_node_id = -1, keel::i32 focused_axes_id = -1) noexcept;
+
+    /// Focuses a single subplot inside a multi-subplot figure across 100% of the canvas.
+    void focusSubplot(keel::i32 axes_node_id) noexcept;
+
+    /// Exits single-subplot focus back to the full multi-subplot figure layout.
+    void clearFocusedSubplot() noexcept;
+
+    /// Programmatically evaluates an `AddressBar` text query (`"Figures"`, `"1"`, `"1/2"`, `"Figure 1 > Subplot 2"`, etc.).
+    bool navigateAddress(const EngineSession& session, keel::StringRef expr);
+
+    /// Steps backward / forward in the hierarchical Figure navigation history (`Figures` / `Figure N` / `Subplot K`).
+    void goBack() noexcept;
+    void goForward() noexcept;
 
     /// Clears all cached figure state.
     void clear() noexcept;
 
-    /// Renders the complete Figure window/card: CSD HeaderBar, FigureToolbar, interactive CanvasWidget, and Status readout.
+    /// Renders the complete Figure window/card: CSD HeaderBar, AddressBar navigation row, FigureToolbar/Gallery, CanvasWidget, and StatusBar.
     void render(
         guikit::Context& ui,
         EngineSession& session,
         const FigureViewOptions& opts = {}
     );
 
-    [[nodiscard]] bool hasFigure() const noexcept { return m_hasData && m_figData.ok; }
+    [[nodiscard]] bool isOverview() const noexcept { return m_overviewActive; }
+    [[nodiscard]] bool hasFigure() const noexcept { return !m_overviewActive && m_hasData && m_figData.ok; }
     [[nodiscard]] keel::i32 activeFigureId() const noexcept { return m_targetFigId; }
     [[nodiscard]] keel::i32 activeAxesId() const noexcept { return m_activeAxesId; }
+    [[nodiscard]] keel::i32 focusedAxesId() const noexcept { return m_focusedAxesId; }
+    [[nodiscard]] bool isSubplotFocused() const noexcept {
+        return !m_overviewActive && m_focusedAxesId >= 0 && m_hasData && m_figData.axes.size() > 1u;
+    }
     [[nodiscard]] FigureTool activeTool() const noexcept { return m_tool; }
     void setActiveTool(FigureTool tool) noexcept { m_tool = tool; }
+
+    [[nodiscard]] FiguresGalleryWidget& gallery() noexcept { return m_gallery; }
+    [[nodiscard]] const FiguresGalleryWidget& gallery() const noexcept { return m_gallery; }
+    [[nodiscard]] bool canGoBack() const noexcept { return m_navIndex > 0u && !m_navStack.empty(); }
+    [[nodiscard]] bool canGoForward() const noexcept { return !m_navStack.empty() && (m_navIndex + 1u < m_navStack.size()); }
 
     [[nodiscard]] const FigureViewResponse& figureData() const noexcept { return m_figData; }
     [[nodiscard]] keel::ArrayRef<AxesInteractiveState> interactiveStates() noexcept { return m_axesStates; }
@@ -98,6 +128,25 @@ private:
         Orbit3D = 3u,
     };
 
+    struct NavEntry {
+        bool overview = false;
+        keel::i32 fig_id = -1;
+        keel::i32 axes_id = -1;
+
+        [[nodiscard]] bool equals(const NavEntry& o) const noexcept {
+            if (overview != o.overview) return false;
+            if (overview) return true;
+            return fig_id == o.fig_id && axes_id == o.axes_id;
+        }
+    };
+
+    void clearFigureDataOnly() noexcept;
+    void applyNavEntry(const NavEntry& entry, bool record_history) noexcept;
+    void recordNavHistory(const NavEntry& entry);
+    void recordRecentPath(keel::StringRef canonical_path);
+    void resolvePendingSubplotQuery() noexcept;
+    [[nodiscard]] const FigureViewResponse* figureDataForId(keel::i32 fig_node_id) const noexcept;
+
     [[nodiscard]] AxesInteractiveState* findOrCreateAxesState(const WireAxesData& ax);
     [[nodiscard]] const AxesInteractiveState* findAxesState(keel::i32 axes_node_id) const noexcept;
     [[nodiscard]] const WireAxesData* findWireAxes(keel::i32 axes_node_id) const noexcept;
@@ -109,9 +158,21 @@ private:
     void triggerSaveExportDialog(guikit::Context& ui, EngineSession& session, FigureExportFormat fmt);
 
     keel::Arc<bool> m_alive{keel::make_arc<bool>(true)};
+    bool m_overviewActive = false;
     keel::i32 m_targetFigId = -1;
     keel::i32 m_activeAxesId = -1;
+    keel::i32 m_focusedAxesId = -1;
+    keel::String m_pendingSubplotQuery{};
     FigureTool m_tool = FigureTool::Pan;
+
+    // Hierarchical AddressBar & Navigation history
+    FiguresGalleryWidget m_gallery{2u};
+    keel::Array<NavEntry> m_navStack{};
+    keel::usize m_navIndex = 0u;
+    bool m_navPendingRecord = false;
+    keel::Array<keel::String> m_recentPaths{};
+    keel::String m_addressInput{};
+    keel::u64 m_completeRevision = 1u;
 
     FigureViewResponse m_figData{};
     bool m_hasData = false;

@@ -4,11 +4,15 @@
 #include <guikit/backend/system_dialogs.hpp>
 #include <guikit/display/canvas_widget.hpp>
 #include <guikit/display/heading.hpp>
+#include <guikit/display/tag.hpp>
 #include <guikit/display/text.hpp>
+#include <guikit/fields/address_bar.hpp>
 #include <guikit/overlays/context_menu.hpp>
 #include <guikit/surfaces/box.hpp>
 #include <guikit/surfaces/card.hpp>
 #include <guikit/surfaces/header_bar.hpp>
+#include <guikit/surfaces/status_bar.hpp>
+#include <keel/algo.h>
 #include <keel/format.h>
 #include <keel/hash.h>
 #include <keel/math.h>
@@ -213,15 +217,17 @@ void drawBaseFigureScene(
     keel::ArrayRef<AxesInteractiveState> axes_states,
     keel::ArrayRef<ResolvedAxesBox> layout_boxes,
     guikit::Rect super_title_rect,
-    keel::i32 active_axes_id
+    keel::i32 active_axes_id,
+    keel::i32 focused_axes_id = -1
 ) {
     const guikit::Color fig_bg = toGuiColor(fig_data.bg_color);
     const keel::i32 bg_luma = (keel::as<keel::i32>(fig_bg.r) * 299 + keel::as<keel::i32>(fig_bg.g) * 587 + keel::as<keel::i32>(fig_bg.b) * 114) / 1000;
     const guikit::Color super_fg = (bg_luma < 110) ? guikit::Color(230u, 236u, 245u, 255u) : guikit::Color(33u, 33u, 33u, 255u);
+    const bool single_focus = (focused_axes_id >= 0) && (fig_data.axes.size() > 1u);
 
     canvas.DrawRect(bounds, fig_bg);
 
-    if (!fig_data.super_title.empty() && super_title_rect.w > 4.0f) {
+    if (!single_focus && !fig_data.super_title.empty() && super_title_rect.w > 4.0f) {
         canvas.DrawTextBoxStyled(
             fig_data.super_title.as_ref(),
             super_title_rect,
@@ -236,6 +242,9 @@ void drawBaseFigureScene(
     for (keel::usize i = 0u; i < fig_data.axes.size() && i < layout_boxes.size(); ++i) {
         const WireAxesData& ax = fig_data.axes[i];
         const ResolvedAxesBox& box = layout_boxes[i];
+        if (box.plot_rect.w < 2.0f || box.plot_rect.h < 2.0f) {
+            continue;
+        }
         AxesInteractiveState fallback_st;
         const AxesInteractiveState* st = nullptr;
         for (keel::usize s = 0u; s < axes_states.size(); ++s) {
@@ -249,7 +258,10 @@ void drawBaseFigureScene(
             fallback_st.syncFromWireIfIdle(ax);
             st = &fallback_st;
         }
-        const bool is_active = (active_axes_id >= 0) && (fig_data.axes.size() > 1u) && (ax.node_id == active_axes_id);
+        const bool is_active = !single_focus &&
+                               (active_axes_id >= 0) &&
+                               (fig_data.axes.size() > 1u) &&
+                               (ax.node_id == active_axes_id);
 
         if (ax.polar) {
             PolarRenderer::drawPolarAxes(canvas, ax, *st, box, is_active, fig_bg);
@@ -266,6 +278,10 @@ void drawBaseFigureScene(
 
         drawBasicColorbar(canvas, ax, box, fig_bg);
         drawBasicLegend(canvas, ax, box, fig_bg);
+    }
+
+    if (single_focus) {
+        return;
     }
 
     for (keel::usize a = 0u; a < fig_data.annotations.size(); ++a) {
@@ -352,22 +368,266 @@ void drawBaseFigureScene(
     }
 }
 
+[[nodiscard]] constexpr char toLowerAsciiFig(char c) noexcept {
+    return (c >= 'A' && c <= 'Z') ? keel::as<char>(c - 'A' + 'a') : c;
+}
+
+[[nodiscard]] keel::StringRef trimAsciiFig(keel::StringRef s) noexcept {
+    keel::usize b = 0u;
+    keel::usize e = s.size();
+    while (b < e && (s[b] == ' ' || s[b] == '\t' || s[b] == '\r' || s[b] == '\n')) {
+        ++b;
+    }
+    while (e > b && (s[e - 1u] == ' ' || s[e - 1u] == '\t' || s[e - 1u] == '\r' || s[e - 1u] == '\n')) {
+        --e;
+    }
+    return s.substr(b, e - b);
+}
+
+[[nodiscard]] bool asciiEqualsIgnoreCaseFig(keel::StringRef a, keel::StringRef b) noexcept {
+    if (a.size() != b.size()) return false;
+    for (keel::usize i = 0u; i < a.size(); ++i) {
+        if (toLowerAsciiFig(a[i]) != toLowerAsciiFig(b[i])) return false;
+    }
+    return true;
+}
+
+[[nodiscard]] bool asciiStartsWithIgnoreCaseFig(keel::StringRef s, keel::StringRef prefix) noexcept {
+    if (s.size() < prefix.size()) return false;
+    return asciiEqualsIgnoreCaseFig(s.substr(0u, prefix.size()), prefix);
+}
+
+[[nodiscard]] bool asciiContainsIgnoreCaseFig(keel::StringRef haystack, keel::StringRef needle) noexcept {
+    if (needle.empty()) return true;
+    if (haystack.size() < needle.size()) return false;
+    const keel::usize limit = haystack.size() - needle.size();
+    for (keel::usize i = 0u; i <= limit; ++i) {
+        if (asciiEqualsIgnoreCaseFig(haystack.substr(i, needle.size()), needle)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+[[nodiscard]] bool parsePositiveIntFig(keel::StringRef s, keel::i32& out_val) noexcept {
+    const keel::StringRef t = trimAsciiFig(s);
+    if (t.empty()) return false;
+    keel::i64 acc = 0;
+    for (keel::usize i = 0u; i < t.size(); ++i) {
+        if (t[i] < '0' || t[i] > '9') return false;
+        acc = acc * 10 + (t[i] - '0');
+        if (acc > 1000000) return false;
+    }
+    if (acc <= 0) return false;
+    out_val = keel::as<keel::i32>(acc);
+    return true;
+}
+
+[[nodiscard]] bool parsePrefixedNumberFig(
+    keel::StringRef s,
+    keel::StringRef prefix_a,
+    keel::StringRef prefix_b,
+    keel::i32& out_num
+) noexcept {
+    const keel::StringRef t = trimAsciiFig(s);
+    if (parsePositiveIntFig(t, out_num)) {
+        return true;
+    }
+    auto tryPrefix = [&](keel::StringRef p) -> bool {
+        if (p.empty() || !asciiStartsWithIgnoreCaseFig(t, p)) return false;
+        keel::StringRef rest = trimAsciiFig(t.substr(p.size()));
+        if (!rest.empty() && rest[0u] == '#') {
+            rest = trimAsciiFig(rest.substr(1u));
+        }
+        // Accept trailing ": Title" after number (e.g. "Figure 1: Ray Path" or "Subplot 2: SubB")
+        keel::usize digits_len = 0u;
+        while (digits_len < rest.size() && rest[digits_len] >= '0' && rest[digits_len] <= '9') {
+            ++digits_len;
+        }
+        if (digits_len == 0u) return false;
+        const keel::StringRef after = trimAsciiFig(rest.substr(digits_len));
+        if (!after.empty() && after[0u] != ':' && after[0u] != '-' && after[0u] != '(') {
+            return false;
+        }
+        return parsePositiveIntFig(rest.substr(0u, digits_len), out_num);
+    };
+    return tryPrefix(prefix_a) || tryPrefix(prefix_b);
+}
+
+void collectVisualSubplotOrderView(
+    keel::ArrayRef<WireAxesData> axes,
+    keel::Array<keel::usize>& out_order
+) {
+    out_order.clear();
+    out_order.reserve(axes.size());
+    for (keel::usize i = 0u; i < axes.size(); ++i) {
+        if (axes[i].visible) {
+            out_order.push_back(i);
+        }
+    }
+    if (out_order.empty()) {
+        for (keel::usize i = 0u; i < axes.size(); ++i) {
+            out_order.push_back(i);
+        }
+    }
+    keel::sort(out_order.begin(), out_order.end(), [&](keel::usize ia, keel::usize ib) {
+        const WireAxesData& a = axes[ia];
+        const WireAxesData& b = axes[ib];
+        const keel::f64 top_a = a.pos_bottom + a.pos_height;
+        const keel::f64 top_b = b.pos_bottom + b.pos_height;
+        if (keel::abs(top_a - top_b) > 0.04) {
+            return top_a > top_b;
+        }
+        if (keel::abs(a.pos_left - b.pos_left) > 0.02) {
+            return a.pos_left < b.pos_left;
+        }
+        return ia < ib;
+    });
+}
+
+[[nodiscard]] keel::String formatSubplotSegmentLabel(keel::usize visual_idx, const WireAxesData& ax) {
+    if (!ax.title.empty()) {
+        return keel::format("Subplot {}: {}", visual_idx + 1u, ax.title);
+    }
+    if (ax.polar) {
+        return keel::format("Subplot {} (Polar)", visual_idx + 1u);
+    }
+    if (ax.is_3d) {
+        return keel::format("Subplot {} (3D)", visual_idx + 1u);
+    }
+    return keel::format("Subplot {}", visual_idx + 1u);
+}
+
+[[nodiscard]] keel::i32 matchFigureInList(
+    keel::ArrayRef<WireFigureSummary> figs,
+    keel::StringRef query
+) noexcept {
+    const keel::StringRef q = trimAsciiFig(query);
+    if (q.empty()) return -1;
+
+    // 1. Exact display_title or name match
+    for (keel::usize i = 0u; i < figs.size(); ++i) {
+        if (asciiEqualsIgnoreCaseFig(figs[i].display_title.as_ref(), q) ||
+            (!figs[i].name.empty() && asciiEqualsIgnoreCaseFig(figs[i].name.as_ref(), q))) {
+            return figs[i].node_id;
+        }
+    }
+
+    // 2. Numeric figure number ("1", "fig 1", "Figure 1", "Figure 1: ...")
+    keel::i32 fig_num = 0;
+    if (parsePrefixedNumberFig(q, "figure", "fig", fig_num)) {
+        for (keel::usize i = 0u; i < figs.size(); ++i) {
+            if (figs[i].number == fig_num) {
+                return figs[i].node_id;
+            }
+        }
+    }
+
+    // 3. Case-insensitive substring on display_title / name
+    for (keel::usize i = 0u; i < figs.size(); ++i) {
+        if (asciiContainsIgnoreCaseFig(figs[i].display_title.as_ref(), q) ||
+            (!figs[i].name.empty() && asciiContainsIgnoreCaseFig(figs[i].name.as_ref(), q))) {
+            return figs[i].node_id;
+        }
+    }
+    return -1;
+}
+
+[[nodiscard]] bool matchSubplotInAxes(
+    keel::ArrayRef<WireAxesData> axes,
+    keel::StringRef query,
+    keel::i32& out_axes_id
+) {
+    const keel::StringRef q = trimAsciiFig(query);
+    if (q.empty() || axes.size() <= 1u) {
+        return false;
+    }
+    if (asciiEqualsIgnoreCaseFig(q, "all") ||
+        asciiEqualsIgnoreCaseFig(q, "all subplots") ||
+        asciiEqualsIgnoreCaseFig(q, "*")) {
+        out_axes_id = -1;
+        return true;
+    }
+
+    keel::Array<keel::usize> order;
+    collectVisualSubplotOrderView(axes, order);
+
+    // 1. Exact formatted label or exact title match
+    for (keel::usize k = 0u; k < order.size(); ++k) {
+        const WireAxesData& ax = axes[order[k]];
+        const keel::String lbl = formatSubplotSegmentLabel(k, ax);
+        if (asciiEqualsIgnoreCaseFig(lbl.as_ref(), q) ||
+            (!ax.title.empty() && asciiEqualsIgnoreCaseFig(ax.title.as_ref(), q))) {
+            out_axes_id = ax.node_id;
+            return true;
+        }
+    }
+
+    // 2. 1-based visual subplot index ("2", "sub 2", "subplot 2", "axes 2")
+    keel::i32 sub_num = 0;
+    if (parsePrefixedNumberFig(q, "subplot", "sub", sub_num) ||
+        parsePrefixedNumberFig(q, "axes", "ax", sub_num)) {
+        if (sub_num >= 1 && keel::as<keel::usize>(sub_num) <= order.size()) {
+            out_axes_id = axes[order[keel::as<keel::usize>(sub_num - 1)]].node_id;
+            return true;
+        }
+    }
+
+    // 3. Substring match on subplot title or formatted label
+    for (keel::usize k = 0u; k < order.size(); ++k) {
+        const WireAxesData& ax = axes[order[k]];
+        const keel::String lbl = formatSubplotSegmentLabel(k, ax);
+        if ((!ax.title.empty() && asciiContainsIgnoreCaseFig(ax.title.as_ref(), q)) ||
+            asciiContainsIgnoreCaseFig(lbl.as_ref(), q)) {
+            out_axes_id = ax.node_id;
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
-void FigureView::openFigure(keel::i32 fig_node_id) noexcept {
-    if (m_targetFigId != fig_node_id) {
-        m_targetFigId = fig_node_id;
-        m_syncedSceneGen = 0u;
-        m_axesStates.clear();
-        m_pinnedTips.clear();
-        m_hasHoverTip = false;
-        m_baseCache.invalidate();
+void FigureView::openOverview() noexcept {
+    applyNavEntry(NavEntry{.overview = true, .fig_id = -1, .axes_id = -1}, true);
+}
+
+void FigureView::openFigure(keel::i32 fig_node_id, keel::i32 focused_axes_id) noexcept {
+    m_pendingSubplotQuery.clear();
+    applyNavEntry(NavEntry{.overview = false, .fig_id = fig_node_id, .axes_id = focused_axes_id}, true);
+}
+
+void FigureView::focusSubplot(keel::i32 axes_node_id) noexcept {
+    if (m_targetFigId <= 0) return;
+    m_pendingSubplotQuery.clear();
+    applyNavEntry(NavEntry{.overview = false, .fig_id = m_targetFigId, .axes_id = axes_node_id}, true);
+}
+
+void FigureView::clearFocusedSubplot() noexcept {
+    if (m_overviewActive) return;
+    m_pendingSubplotQuery.clear();
+    applyNavEntry(NavEntry{.overview = false, .fig_id = m_targetFigId, .axes_id = -1}, true);
+}
+
+void FigureView::goBack() noexcept {
+    if (canGoBack()) {
+        --m_navIndex;
+        applyNavEntry(m_navStack[m_navIndex], false);
     }
 }
 
-void FigureView::clear() noexcept {
+void FigureView::goForward() noexcept {
+    if (canGoForward()) {
+        ++m_navIndex;
+        applyNavEntry(m_navStack[m_navIndex], false);
+    }
+}
+
+void FigureView::clearFigureDataOnly() noexcept {
     m_targetFigId = -1;
     m_activeAxesId = -1;
+    m_focusedAxesId = -1;
+    m_pendingSubplotQuery.clear();
     m_hasData = false;
     m_syncedSceneGen = 0u;
     m_axesStates.clear();
@@ -377,8 +637,247 @@ void FigureView::clear() noexcept {
     m_baseCache.invalidate();
 }
 
+void FigureView::clear() noexcept {
+    clearFigureDataOnly();
+    m_overviewActive = false;
+    m_navStack.clear();
+    m_navIndex = 0u;
+    m_navPendingRecord = false;
+    m_addressInput.clear();
+}
+
+void FigureView::applyNavEntry(const NavEntry& entry, bool record_history) noexcept {
+    if (entry.overview) {
+        m_overviewActive = true;
+        m_focusedAxesId = -1;
+        m_pendingSubplotQuery.clear();
+        m_navPendingRecord = false;
+        if (record_history) {
+            recordNavHistory(entry);
+        }
+        return;
+    }
+
+    m_overviewActive = false;
+    if (m_targetFigId != entry.fig_id) {
+        m_targetFigId = entry.fig_id;
+        m_syncedSceneGen = 0u;
+        m_hasData = false;
+        m_axesStates.clear();
+        m_layoutBoxes.clear();
+        m_pinnedTips.clear();
+        m_hasHoverTip = false;
+    }
+    m_focusedAxesId = entry.axes_id;
+    if (entry.axes_id >= 0) {
+        m_activeAxesId = entry.axes_id;
+    }
+    m_baseCache.invalidate();
+
+    if (record_history) {
+        if (entry.fig_id > 0) {
+            m_navPendingRecord = false;
+            recordNavHistory(entry);
+        } else {
+            m_navPendingRecord = true;
+        }
+    } else {
+        m_navPendingRecord = false;
+    }
+}
+
+void FigureView::recordNavHistory(const NavEntry& entry) {
+    if (!m_navStack.empty() && m_navIndex < m_navStack.size()) {
+        if (m_navStack[m_navIndex].equals(entry)) {
+            return;
+        }
+        while (m_navStack.size() > m_navIndex + 1u) {
+            m_navStack.pop_back();
+        }
+    }
+    if (m_navStack.size() >= 64u) {
+        m_navStack.erase(0u);
+    }
+    m_navStack.push_back(entry);
+    m_navIndex = m_navStack.size() - 1u;
+    ++m_completeRevision;
+}
+
+void FigureView::recordRecentPath(keel::StringRef canonical_path) {
+    if (canonical_path.empty()) return;
+    if (!m_recentPaths.empty() && m_recentPaths[0u].as_ref() == canonical_path) {
+        return;
+    }
+    keel::Array<keel::String> next;
+    next.reserve(keel::min<keel::usize>(16u, m_recentPaths.size() + 1u));
+    next.push_back(keel::String::from(canonical_path));
+    for (keel::usize i = 0u; i < m_recentPaths.size() && next.size() < 16u; ++i) {
+        if (m_recentPaths[i].as_ref() != canonical_path) {
+            next.push_back(keel::move(m_recentPaths[i]));
+        }
+    }
+    m_recentPaths = keel::move(next);
+}
+
+const FigureViewResponse* FigureView::figureDataForId(keel::i32 fig_node_id) const noexcept {
+    if (fig_node_id <= 0) return nullptr;
+    if (m_hasData && m_figData.ok && m_figData.fig_node_id == fig_node_id) {
+        return &m_figData;
+    }
+    return m_gallery.previewFigureData(fig_node_id);
+}
+
+void FigureView::resolvePendingSubplotQuery() noexcept {
+    if (m_pendingSubplotQuery.empty() || !m_hasData) {
+        return;
+    }
+    keel::i32 resolved_ax = -1;
+    if (matchSubplotInAxes(m_figData.axes.as_ref(), m_pendingSubplotQuery.as_ref(), resolved_ax)) {
+        m_focusedAxesId = resolved_ax;
+        if (resolved_ax >= 0) {
+            m_activeAxesId = resolved_ax;
+        }
+        m_baseCache.invalidate();
+        if (!m_navStack.empty() && m_navIndex < m_navStack.size() &&
+            !m_navStack[m_navIndex].overview && m_navStack[m_navIndex].fig_id == m_targetFigId) {
+            m_navStack[m_navIndex].axes_id = m_focusedAxesId;
+        }
+    }
+    m_pendingSubplotQuery.clear();
+}
+
+bool FigureView::navigateAddress(const EngineSession& session, keel::StringRef expr) {
+    const keel::StringRef trimmed = trimAsciiFig(expr);
+    if (trimmed.empty() ||
+        trimmed == "/" ||
+        asciiEqualsIgnoreCaseFig(trimmed, "figures") ||
+        asciiEqualsIgnoreCaseFig(trimmed, "overview") ||
+        asciiEqualsIgnoreCaseFig(trimmed, "all figures")) {
+        openOverview();
+        return true;
+    }
+
+    const auto figs = session.figures();
+
+    // Split on '/' or '>' hierarchy separators
+    keel::Array<keel::StringRef> parts;
+    keel::usize seg_start = 0u;
+    for (keel::usize i = 0u; i < trimmed.size(); ++i) {
+        if (trimmed[i] == '/' || trimmed[i] == '>') {
+            const keel::StringRef p = trimAsciiFig(trimmed.substr(seg_start, i - seg_start));
+            if (!p.empty()) {
+                parts.push_back(p);
+            }
+            seg_start = i + 1u;
+        }
+    }
+    if (seg_start <= trimmed.size()) {
+        const keel::StringRef tail = trimAsciiFig(trimmed.substr(seg_start));
+        if (!tail.empty()) {
+            parts.push_back(tail);
+        }
+    }
+
+    // Strip optional leading "Figures" root segment
+    if (!parts.empty() && asciiEqualsIgnoreCaseFig(parts[0u], "figures")) {
+        parts.erase(0u);
+        if (parts.empty()) {
+            openOverview();
+            return true;
+        }
+    }
+
+    // Compact "N.M" shorthand (e.g. "1.2" -> Figure 1, Subplot 2) when digits-dot-digits
+    if (parts.size() == 1u) {
+        const keel::StringRef single = parts[0u];
+        keel::usize dot_pos = keel::kInvalidIndex;
+        bool all_digits_around_dot = true;
+        for (keel::usize i = 0u; i < single.size(); ++i) {
+            if (single[i] == '.') {
+                if (dot_pos != keel::kInvalidIndex || i == 0u || i + 1u >= single.size()) {
+                    all_digits_around_dot = false;
+                    break;
+                }
+                dot_pos = i;
+            } else if (single[i] < '0' || single[i] > '9') {
+                all_digits_around_dot = false;
+                break;
+            }
+        }
+        if (all_digits_around_dot && dot_pos != keel::kInvalidIndex) {
+            const keel::StringRef lhs = single.substr(0u, dot_pos);
+            const keel::StringRef rhs = single.substr(dot_pos + 1u);
+            parts.clear();
+            parts.push_back(lhs);
+            parts.push_back(rhs);
+        }
+    }
+
+    if (parts.empty()) {
+        return false;
+    }
+
+    if (parts.size() == 1u) {
+        // First check if while inside a multi-subplot figure the user typed a subplot selector ("Subplot 2", "SubB")
+        const keel::i32 matched_fig = matchFigureInList(figs, parts[0u]);
+        if (matched_fig > 0) {
+            openFigure(matched_fig, -1);
+            return true;
+        }
+        if (!m_overviewActive && m_hasData && m_figData.axes.size() > 1u) {
+            keel::i32 matched_ax = -1;
+            if (matchSubplotInAxes(m_figData.axes.as_ref(), parts[0u], matched_ax)) {
+                if (matched_ax < 0) {
+                    clearFocusedSubplot();
+                } else {
+                    focusSubplot(matched_ax);
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // 2+ parts: <figure> / <subplot>
+    const keel::i32 matched_fig = matchFigureInList(figs, parts[0u]);
+    if (matched_fig <= 0) {
+        return false;
+    }
+    const keel::StringRef sub_query = parts[1u];
+    if (const FigureViewResponse* fdata = figureDataForId(matched_fig)) {
+        keel::i32 matched_ax = -1;
+        if (fdata->axes.size() <= 1u) {
+            openFigure(matched_fig, -1);
+            return true;
+        }
+        if (matchSubplotInAxes(fdata->axes.as_ref(), sub_query, matched_ax)) {
+            openFigure(matched_fig, matched_ax);
+            return true;
+        }
+        return false;
+    }
+
+    // Target figure's axes aren't cached locally yet -> open figure and resolve subplot as soon as wire view arrives!
+    openFigure(matched_fig, -1);
+    m_pendingSubplotQuery = keel::String::from(sub_query);
+    return true;
+}
+
 keel::String FigureView::buildWindowTitle() const {
+    if (m_overviewActive) {
+        return keel::String::from("NumKit — Figures");
+    }
     if (m_hasData && !m_figData.display_title.empty()) {
+        if (isSubplotFocused()) {
+            keel::Array<keel::usize> order;
+            collectVisualSubplotOrderView(m_figData.axes.as_ref(), order);
+            for (keel::usize k = 0u; k < order.size(); ++k) {
+                const WireAxesData& ax = m_figData.axes[order[k]];
+                if (ax.node_id == m_focusedAxesId) {
+                    return keel::format("NumKit — {} / {}", m_figData.display_title, formatSubplotSegmentLabel(k, ax));
+                }
+            }
+        }
         return keel::format("NumKit — {}", m_figData.display_title);
     }
     return keel::String::from("NumKit Figure");
@@ -430,7 +929,13 @@ void FigureView::syncAxesStatesFromWire() {
         AxesInteractiveState* st = findOrCreateAxesState(m_figData.axes[i]);
         st->syncFromWireIfIdle(m_figData.axes[i]);
     }
-    if (m_activeAxesId < 0 || findWireAxes(m_activeAxesId) == nullptr) {
+    resolvePendingSubplotQuery();
+    if (m_focusedAxesId >= 0 && (m_figData.axes.size() <= 1u || findWireAxes(m_focusedAxesId) == nullptr)) {
+        m_focusedAxesId = -1;
+    }
+    if (m_focusedAxesId >= 0) {
+        m_activeAxesId = m_focusedAxesId;
+    } else if (m_activeAxesId < 0 || findWireAxes(m_activeAxesId) == nullptr) {
         if (m_figData.current_axes_id >= 0 && findWireAxes(m_figData.current_axes_id) != nullptr) {
             m_activeAxesId = m_figData.current_axes_id;
         } else if (!m_figData.axes.empty()) {
@@ -439,6 +944,11 @@ void FigureView::syncAxesStatesFromWire() {
             m_activeAxesId = -1;
         }
     }
+    if (m_navPendingRecord && !m_overviewActive && m_targetFigId > 0) {
+        m_navPendingRecord = false;
+        recordNavHistory(NavEntry{.overview = false, .fig_id = m_targetFigId, .axes_id = m_focusedAxesId});
+    }
+    ++m_completeRevision;
     m_baseCache.invalidate();
 }
 
@@ -719,37 +1229,59 @@ void FigureView::render(
 ) {
     const auto figs = session.figures();
 
-    // Auto-pick current figure if none targeted or targeted figure was closed
-    if (session.isConnected() && !figs.empty()) {
-        bool target_exists = false;
-        for (keel::usize i = 0u; i < figs.size(); ++i) {
-            if (figs[i].node_id == m_targetFigId) {
-                target_exists = true;
-                break;
+    // Auto-pick current figure when in Figure mode, or fall back to Figures overview when 0 figures exist
+    if (!m_overviewActive) {
+        if (session.isConnected() && !figs.empty()) {
+            bool target_exists = false;
+            for (keel::usize i = 0u; i < figs.size(); ++i) {
+                if (figs[i].node_id == m_targetFigId) {
+                    target_exists = true;
+                    break;
+                }
+            }
+            if (!target_exists) {
+                const bool initial_auto = (m_targetFigId <= 0);
+                m_targetFigId = (session.currentFigureId() > 0) ? session.currentFigureId() : figs[0u].node_id;
+                if (!initial_auto) {
+                    m_focusedAxesId = -1;
+                }
+                m_syncedSceneGen = 0u;
+                m_hasData = false;
+            }
+            if ((m_navPendingRecord || m_navStack.empty()) && m_targetFigId > 0) {
+                m_navPendingRecord = false;
+                recordNavHistory(NavEntry{.overview = false, .fig_id = m_targetFigId, .axes_id = m_focusedAxesId});
+            }
+            if (!m_hasData ||
+                (m_inFlightInteracts == 0u &&
+                 m_dragMode == DragMode::None &&
+                 !m_wheelLodPending &&
+                 m_syncedSceneGen != session.figureSceneGeneration())) {
+                // Clear local overrides when script/console mutated the scene
+                for (keel::usize i = 0u; i < m_axesStates.size(); ++i) {
+                    m_axesStates[i].has_local_limits = false;
+                    m_axesStates[i].has_local_view = false;
+                }
+                requestViewRefresh(session, false);
+            }
+        } else if (session.isConnected() && figs.empty()) {
+            clearFigureDataOnly();
+            m_overviewActive = true;
+            if (m_navStack.empty()) {
+                recordNavHistory(NavEntry{.overview = true, .fig_id = -1, .axes_id = -1});
             }
         }
-        if (!target_exists) {
-            m_targetFigId = (session.currentFigureId() > 0) ? session.currentFigureId() : figs[0u].node_id;
-            m_syncedSceneGen = 0u;
+    } else {
+        if (session.isConnected() && figs.empty() && (m_hasData || m_targetFigId > 0)) {
+            clearFigureDataOnly();
         }
-        if (!m_hasData ||
-            (m_inFlightInteracts == 0u &&
-             m_dragMode == DragMode::None &&
-             !m_wheelLodPending &&
-             m_syncedSceneGen != session.figureSceneGeneration())) {
-            // Clear local overrides when script/console mutated the scene
-            for (keel::usize i = 0u; i < m_axesStates.size(); ++i) {
-                m_axesStates[i].has_local_limits = false;
-                m_axesStates[i].has_local_view = false;
-            }
-            requestViewRefresh(session, false);
+        if (m_navStack.empty()) {
+            recordNavHistory(NavEntry{.overview = true, .fig_id = -1, .axes_id = -1});
         }
-    } else if (session.isConnected() && figs.empty() && (m_hasData || m_targetFigId > 0)) {
-        clear();
     }
 
     // Debounced wheel-zoom commit + server M4 LOD refresh
-    if (m_wheelLodPending && (ui.GetCurrentTimeSec() - m_lastWheelSec) >= 0.09) {
+    if (!m_overviewActive && m_wheelLodPending && (ui.GetCurrentTimeSec() - m_lastWheelSec) >= 0.09) {
         m_wheelLodPending = false;
         if (const WireAxesData* wax = findWireAxes(m_wheelAxesId)) {
             for (keel::usize i = 0u; i < m_axesStates.size(); ++i) {
@@ -762,14 +1294,80 @@ void FigureView::render(
     }
 
     const guikit::ThemePalette& pal = ui.GetTheme().palette;
-    const keel::StringRef fig_title = (m_hasData && !m_figData.display_title.empty())
-        ? m_figData.display_title.as_ref()
-        : keel::StringRef("Figure");
 
-    const WireAxesData* active_wire_ax = findWireAxes(m_activeAxesId);
-    const AxesInteractiveState* active_st = findAxesState(m_activeAxesId);
-    const bool can_back = (active_st != nullptr) && (active_st->history_pos > 0u);
-    const bool can_fwd = (active_st != nullptr) && (active_st->history_pos + 1u < active_st->history.size());
+    // Resolve current figure display title & visual subplot ordering for AddressBar
+    keel::StringRef fig_title = "Figure";
+    if (!m_overviewActive) {
+        if (m_hasData && !m_figData.display_title.empty()) {
+            fig_title = m_figData.display_title.as_ref();
+        } else {
+            for (keel::usize i = 0u; i < figs.size(); ++i) {
+                if (figs[i].node_id == m_targetFigId && !figs[i].display_title.empty()) {
+                    fig_title = figs[i].display_title.as_ref();
+                    break;
+                }
+            }
+        }
+    }
+
+    keel::Array<keel::usize> visual_axes_order;
+    if (!m_overviewActive && m_hasData && m_figData.axes.size() > 1u) {
+        collectVisualSubplotOrderView(m_figData.axes.as_ref(), visual_axes_order);
+    }
+
+    const bool subplot_focused = isSubplotFocused();
+
+    // Hierarchical keyboard navigation (`Alt+Left`, `Alt+Right`, `Alt+Up`, and `Escape` out of subplot focus)
+    if (!ui.WantsTextInput() && !ui.GetOpenPopupId().IsValid() && m_dragMode == DragMode::None) {
+        if (canGoBack() &&
+            ui.ConsumeShortcut(guikit::KeyChord(guikit::Key::Left, guikit::KeyModifiers{.alt = true}))) {
+            goBack();
+        } else if (canGoForward() &&
+                   ui.ConsumeShortcut(guikit::KeyChord(guikit::Key::Right, guikit::KeyModifiers{.alt = true}))) {
+            goForward();
+        } else if (!m_overviewActive &&
+                   ui.ConsumeShortcut(guikit::KeyChord(guikit::Key::Up, guikit::KeyModifiers{.alt = true}))) {
+            if (subplot_focused) {
+                clearFocusedSubplot();
+            } else {
+                openOverview();
+            }
+        } else if (subplot_focused && ui.ConsumeKey(guikit::Key::Escape)) {
+            clearFocusedSubplot();
+        }
+    }
+
+    const bool cur_subplot_focused = isSubplotFocused();
+    const keel::i32 effective_focused_axes_id = cur_subplot_focused ? m_focusedAxesId : -1;
+    keel::usize focused_visual_idx = 0u;
+    keel::String focused_subplot_label{};
+    if (cur_subplot_focused) {
+        for (keel::usize k = 0u; k < visual_axes_order.size(); ++k) {
+            const WireAxesData& ax = m_figData.axes[visual_axes_order[k]];
+            if (ax.node_id == m_focusedAxesId) {
+                focused_visual_idx = k;
+                focused_subplot_label = formatSubplotSegmentLabel(k, ax);
+                break;
+            }
+        }
+    }
+
+    const keel::String canonical_addr = m_overviewActive
+        ? keel::String::from("Figures")
+        : (cur_subplot_focused && !focused_subplot_label.empty()
+               ? keel::format("{} / {}", fig_title, focused_subplot_label)
+               : keel::String::from(fig_title));
+    if (m_overviewActive || m_hasData) {
+        recordRecentPath(canonical_addr.as_ref());
+    }
+
+    auto dispatchPopout = [&](keel::i32 fid, keel::i32 aid, bool ov) {
+        if (opts.on_popout_state) {
+            opts.on_popout_state(fid, aid, ov);
+        } else if (opts.on_popout) {
+            opts.on_popout(ov ? -1 : fid);
+        }
+    };
 
     if (auto shell = guikit::Card(ui, {
         .gap = 0.0f,
@@ -780,9 +1378,8 @@ void FigureView::render(
         .surface = guikit::SurfaceRole::Flat,
         .clipChildren = true
     })) {
-        // ── 1. Top Window / Modal Title Bar ─────────────────────────────────
+        // ── 1. Top Window / Modal Title Bar (clean left brand, no duplicated center title) ──
         if (opts.show_title_bar) {
-            const bool same_as_brand = (fig_title == "Figure");
             if (auto hb = guikit::HeaderBar(ui, {
                 .title = "Figure",
                 .icon = guikit::Icon::LineChart(),
@@ -792,8 +1389,7 @@ void FigureView::render(
                 .bindToWindow = opts.bind_to_window,
                 .allowDrag = opts.bind_to_window,
                 .allowDoubleClickMaximize = opts.bind_to_window,
-                .size = guikit::UiSize::Sm,
-                .centerText = same_as_brand ? guikit::UiText{} : guikit::UiText(fig_title)
+                .size = guikit::UiSize::Sm
             })) {
                 hb.Spacer();
 
@@ -805,14 +1401,18 @@ void FigureView::render(
                         const guikit::Response btn = guikit::Button(ui, {
                             .icon = guikit::Icon::ExternalLink(),
                             .square = true,
-                            .tooltip = "Open Figure in separate window",
+                            .tooltip = "Open Figure viewer in separate window",
                             .disabled = !session.isConnected(),
                             .size = guikit::UiSize::Sm,
                             .style = guikit::ButtonStyle::Ghost
                         });
                         on_action_btn = on_action_btn || btn.hovered || btn.clicked || btn.rect.Contains(mouse_pos);
-                        if (btn.clicked && opts.on_popout) {
-                            opts.on_popout(m_targetFigId);
+                        if (btn.clicked) {
+                            dispatchPopout(
+                                m_overviewActive ? -1 : m_targetFigId,
+                                effective_focused_axes_id,
+                                m_overviewActive
+                            );
                         }
                     }
 
@@ -858,19 +1458,355 @@ void FigureView::render(
             }
         }
 
-        // ── 2. Scientific Figure Toolbar ────────────────────────────────────
-        const guikit::Border tb_border = opts.show_title_bar
-            ? guikit::Border{.width = 1.0f, .radius = 0.0f}
-            : guikit::Border{.width = 1.0f};
+        // ── 2. Hierarchical AddressBar Navigation Row (`[←] [→] [↑] + Figures > Figure N > Subplot K`) ──
+        if (auto nav_row = guikit::Box(ui, {
+            .direction = guikit::FlexDirection::Row,
+            .gap = 6.0f,
+            .padding = guikit::Padding::Symmetric(10.0f, 4.0f),
+            .align = guikit::Alignment::Center,
+            .width = guikit::SizeMode::Stretch,
+            .height = guikit::SizeMode::Fit,
+            .background = guikit::StateColor{pal.surface}
+        })) {
+            if (guikit::Button(ui, {
+                .icon = guikit::Icon::ArrowLeft(),
+                .square = true,
+                .tooltip = "Back (Alt+Left)",
+                .disabled = !canGoBack(),
+                .size = guikit::UiSize::Sm,
+                .style = guikit::ButtonStyle::Outline
+            })) {
+                goBack();
+            }
+
+            if (guikit::Button(ui, {
+                .icon = guikit::Icon::ArrowRight(),
+                .square = true,
+                .tooltip = "Forward (Alt+Right)",
+                .disabled = !canGoForward(),
+                .size = guikit::UiSize::Sm,
+                .style = guikit::ButtonStyle::Outline
+            })) {
+                goForward();
+            }
+
+            if (guikit::Button(ui, {
+                .icon = guikit::Icon::ArrowUp(),
+                .square = true,
+                .tooltip = cur_subplot_focused ? "Show all subplots (Alt+Up)" : "Open Figures overview (Alt+Up)",
+                .disabled = m_overviewActive,
+                .size = guikit::UiSize::Sm,
+                .style = guikit::ButtonStyle::Outline
+            })) {
+                if (cur_subplot_focused) {
+                    clearFocusedSubplot();
+                } else {
+                    openOverview();
+                }
+            }
+
+            keel::Array<guikit::AddressBarSegment> seg_views;
+            seg_views.reserve(3u);
+            if (opts.show_fig_switcher || m_overviewActive) {
+                seg_views.push_back(guikit::AddressBarSegment{
+                    .text = "Figures",
+                    .tooltip = m_overviewActive ? "Figures overview" : "Open Figures overview",
+                    .openChildrenOnClick = m_overviewActive && !figs.empty()
+                });
+            }
+            if (!m_overviewActive && m_targetFigId > 0) {
+                seg_views.push_back(guikit::AddressBarSegment{
+                    .text = fig_title,
+                    .tooltip = cur_subplot_focused ? "Show all subplots in figure" : fig_title
+                });
+                if (cur_subplot_focused && !focused_subplot_label.empty()) {
+                    seg_views.push_back(guikit::AddressBarSegment{
+                        .text = focused_subplot_label.as_ref()
+                    });
+                }
+            }
+
+            const bool has_multi_subplots = !m_overviewActive && (visual_axes_order.size() > 1u);
+            const bool last_has_children = m_overviewActive
+                ? !figs.empty()
+                : (!cur_subplot_focused && has_multi_subplots);
+
+            keel::Array<guikit::AddressBarHistoryItem> hist_views;
+            hist_views.reserve(m_recentPaths.size());
+            for (keel::usize i = 0u; i < m_recentPaths.size(); ++i) {
+                hist_views.push_back(guikit::AddressBarHistoryItem{
+                    .text = m_recentPaths[i].as_ref()
+                });
+            }
+
+            const keel::usize root_offset = (opts.show_fig_switcher || m_overviewActive) ? 1u : 0u;
+
+            const guikit::AddressBarResult bar = guikit::AddressBar(
+                ui,
+                m_addressInput,
+                seg_views.as_ref(),
+                hist_views.as_ref(),
+                guikit::AddressBarCallbacks{
+                    .onChildren = [this, &session, figs, &visual_axes_order, root_offset](
+                        keel::usize seg_idx,
+                        keel::Array<guikit::AddressBarEntry>& out
+                    ) {
+                        if (root_offset > 0u && seg_idx == 0u) {
+                            out.reserve(figs.size());
+                            const keel::i32 gcf_id = session.currentFigureId();
+                            for (keel::usize i = 0u; i < figs.size(); ++i) {
+                                const WireFigureSummary& f = figs[i];
+                                const FigureViewResponse* cached = figureDataForId(f.node_id);
+                                const keel::usize ax_cnt = (cached != nullptr)
+                                    ? cached->axes.size()
+                                    : keel::as<keel::usize>(f.axes_count);
+                                keel::String suffix_str{};
+                                if (f.node_id == gcf_id && ax_cnt > 1u) {
+                                    suffix_str = keel::format("gcf · {} subplots", ax_cnt);
+                                } else if (f.node_id == gcf_id) {
+                                    suffix_str = keel::String::from("gcf");
+                                } else if (ax_cnt > 1u) {
+                                    suffix_str = keel::format("{} subplots", ax_cnt);
+                                }
+                                out.push_back(guikit::AddressBarEntry{
+                                    .text = f.display_title.clone(),
+                                    .value = keel::format("fig:{}", f.node_id),
+                                    .suffix = keel::move(suffix_str),
+                                    .active = (!m_overviewActive && f.node_id == m_targetFigId)
+                                });
+                            }
+                            return;
+                        }
+
+                        const keel::usize rel_idx = seg_idx - root_offset;
+                        if (rel_idx == 0u && m_hasData && visual_axes_order.size() > 1u) {
+                            out.reserve(visual_axes_order.size() + 1u);
+                            out.push_back(guikit::AddressBarEntry{
+                                .text = keel::String::from("All Subplots"),
+                                .value = keel::String::from("ax:all"),
+                                .suffix = keel::format("{} axes", visual_axes_order.size()),
+                                .active = (m_focusedAxesId < 0)
+                            });
+                            for (keel::usize k = 0u; k < visual_axes_order.size(); ++k) {
+                                const WireAxesData& ax = m_figData.axes[visual_axes_order[k]];
+                                keel::String sub_lbl = formatSubplotSegmentLabel(k, ax);
+                                keel::String meta{};
+                                if (ax.is_3d) {
+                                    meta = keel::String::from("3D");
+                                } else if (ax.polar) {
+                                    meta = keel::String::from("polar");
+                                }
+                                out.push_back(guikit::AddressBarEntry{
+                                    .text = sub_lbl.clone(),
+                                    .value = keel::format("ax:{}", ax.node_id),
+                                    .suffix = keel::move(meta),
+                                    .active = (m_focusedAxesId == ax.node_id)
+                                });
+                            }
+                        }
+                    },
+                    .onComplete = [this, &session, figs](
+                        keel::StringRef query,
+                        keel::Array<guikit::AddressBarEntry>& out
+                    ) {
+                        const keel::StringRef q = trimAsciiFig(query);
+                        if (asciiContainsIgnoreCaseFig("Figures", q)) {
+                            out.push_back(guikit::AddressBarEntry{
+                                .text = keel::String::from("Figures"),
+                                .value = keel::String::from("Figures"),
+                                .suffix = keel::format("{} open", figs.size()),
+                                .active = m_overviewActive
+                            });
+                        }
+
+                        // Detect numeric prefix like "1/" so typing "1/" suggests Figure 1's subplots immediately
+                        keel::i32 prefix_fig_id = -1;
+                        keel::StringRef sub_filter{};
+                        for (keel::usize s = 0u; s < q.size(); ++s) {
+                            if (q[s] == '/' || q[s] == '>') {
+                                prefix_fig_id = matchFigureInList(figs, q.substr(0u, s));
+                                sub_filter = trimAsciiFig(q.substr(s + 1u));
+                                break;
+                            }
+                        }
+
+                        const keel::i32 gcf_id = session.currentFigureId();
+                        for (keel::usize i = 0u; i < figs.size(); ++i) {
+                            const WireFigureSummary& f = figs[i];
+                            const FigureViewResponse* fdata = figureDataForId(f.node_id);
+
+                            if (prefix_fig_id <= 0 &&
+                                (q.empty() ||
+                                 asciiContainsIgnoreCaseFig(f.display_title.as_ref(), q) ||
+                                 (!f.name.empty() && asciiContainsIgnoreCaseFig(f.name.as_ref(), q)))) {
+                                out.push_back(guikit::AddressBarEntry{
+                                    .text = f.display_title.clone(),
+                                    .value = f.display_title.clone(),
+                                    .tabValue = (fdata != nullptr && fdata->axes.size() > 1u)
+                                        ? keel::format("{} / ", f.display_title)
+                                        : f.display_title.clone(),
+                                    .suffix = (f.node_id == gcf_id) ? keel::String::from("gcf") : keel::String{},
+                                    .active = (!m_overviewActive && m_focusedAxesId < 0 && f.node_id == m_targetFigId)
+                                });
+                            }
+
+                            if (fdata != nullptr && fdata->axes.size() > 1u) {
+                                if (prefix_fig_id > 0 && prefix_fig_id != f.node_id) {
+                                    continue;
+                                }
+                                keel::Array<keel::usize> order;
+                                collectVisualSubplotOrderView(fdata->axes.as_ref(), order);
+                                for (keel::usize k = 0u; k < order.size(); ++k) {
+                                    const WireAxesData& ax = fdata->axes[order[k]];
+                                    const keel::String sub_lbl = formatSubplotSegmentLabel(k, ax);
+                                    const keel::String full_lbl = keel::format("{} / {}", f.display_title, sub_lbl);
+                                    const bool matches = (prefix_fig_id == f.node_id)
+                                        ? (sub_filter.empty() || asciiContainsIgnoreCaseFig(sub_lbl.as_ref(), sub_filter))
+                                        : (q.empty() || asciiContainsIgnoreCaseFig(full_lbl.as_ref(), q));
+                                    if (matches) {
+                                        out.push_back(guikit::AddressBarEntry{
+                                            .text = full_lbl.clone(),
+                                            .value = full_lbl.clone(),
+                                            .suffix = ax.is_3d
+                                                ? keel::String::from("3D")
+                                                : (ax.polar ? keel::String::from("polar") : keel::String{}),
+                                            .active = (!m_overviewActive && f.node_id == m_targetFigId && m_focusedAxesId == ax.node_id)
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                {
+                    .placeholder = "Figure or subplot (e.g. Figures, 1, 1/2, Figure 1 / Subplot 2)...",
+                    .editable = true,
+                    .showTrailingSeparator = last_has_children,
+                    .completionRevision = m_completeRevision,
+                    .size = guikit::UiSize::Sm,
+                    .width = guikit::SizeMode::Stretch
+                }
+            );
+
+            if (bar.clickedSegment.has_value()) {
+                const keel::usize idx = *bar.clickedSegment;
+                if (root_offset > 0u && idx == 0u) {
+                    if (!m_overviewActive) {
+                        openOverview();
+                    }
+                } else if (idx == root_offset) {
+                    if (cur_subplot_focused) {
+                        clearFocusedSubplot();
+                    }
+                }
+            } else if (bar.childSegment.has_value() && !bar.selectedChildValue.empty()) {
+                const keel::StringRef val = bar.selectedChildValue;
+                if (val.starts_with("fig:")) {
+                    keel::i32 fid = 0;
+                    if (parsePositiveIntFig(val.substr(4u), fid) && fid > 0) {
+                        openFigure(fid, -1);
+                        requestViewRefresh(session, false);
+                    }
+                } else if (val == "ax:all") {
+                    clearFocusedSubplot();
+                } else if (val.starts_with("ax:")) {
+                    keel::i32 aid = 0;
+                    if (parsePositiveIntFig(val.substr(3u), aid) && aid > 0) {
+                        focusSubplot(aid);
+                    }
+                }
+            } else if (bar.selectedHistory.has_value() && *bar.selectedHistory < m_recentPaths.size()) {
+                const keel::String chosen = m_recentPaths[*bar.selectedHistory].clone();
+                keel::discard(navigateAddress(session, chosen.as_ref()));
+            } else if (bar.submittedText) {
+                const keel::String submitted = m_addressInput.clone();
+                if (navigateAddress(session, submitted.as_ref())) {
+                    m_addressInput.clear();
+                } else {
+                    m_addressInput = canonical_addr.clone();
+                }
+            } else if (!bar.isEditing && m_addressInput != canonical_addr) {
+                m_addressInput = canonical_addr.clone();
+            }
+
+            if (!session.isConnected()) {
+                keel::discard(guikit::Tag(ui, "Engine disconnected", {
+                    .size = guikit::UiSize::Sm,
+                    .variant = guikit::UiVariant::Danger
+                }));
+                if (opts.on_restart_engine) {
+                    if (guikit::Button(ui, {
+                        .text = "Restart Engine",
+                        .icon = guikit::Icon::Refresh(),
+                        .tooltip = "Restart the NumKit engine process",
+                        .size = guikit::UiSize::Sm,
+                        .style = guikit::ButtonStyle::Soft,
+                        .variant = guikit::UiVariant::Primary
+                    })) {
+                        opts.on_restart_engine();
+                    }
+                }
+            }
+
+            if (!opts.show_title_bar && opts.show_popout_button && m_overviewActive) {
+                if (guikit::Button(ui, {
+                    .icon = guikit::Icon::ExternalLink(),
+                    .square = true,
+                    .tooltip = "Open Figures in separate window",
+                    .disabled = !session.isConnected(),
+                    .size = guikit::UiSize::Sm,
+                    .style = guikit::ButtonStyle::Ghost
+                })) {
+                    dispatchPopout(-1, -1, true);
+                }
+            }
+        }
+
+        // ── 3A. Root `Figures` Live Gallery Overview ─────────────────────────
+        if (m_overviewActive) {
+            if (m_targetFigId > 0) {
+                m_gallery.setSelectedFigureId(m_targetFigId);
+            }
+            m_gallery.render(
+                ui,
+                session,
+                /*compact_layout=*/false,
+                FiguresGalleryCallbacks{
+                    .on_open_figure = [this, &session](keel::i32 fid) {
+                        openFigure(fid, -1);
+                        requestViewRefresh(session, false);
+                    },
+                    .on_open_subplot = [this, &session](keel::i32 fid, keel::i32 aid) {
+                        openFigure(fid, aid);
+                        requestViewRefresh(session, false);
+                    },
+                    .on_open_window = [&opts, &dispatchPopout](keel::i32 fid) {
+                        if (opts.on_open_figure_in_window) {
+                            opts.on_open_figure_in_window(fid);
+                        } else {
+                            dispatchPopout(fid, -1, false);
+                        }
+                    }
+                }
+            );
+            return;
+        }
+
+        const WireAxesData* active_wire_ax = findWireAxes(m_activeAxesId);
+        const AxesInteractiveState* active_st = findAxesState(m_activeAxesId);
+        const bool can_back = (active_st != nullptr) && (active_st->history_pos > 0u);
+        const bool can_fwd = (active_st != nullptr) && (active_st->history_pos + 1u < active_st->history.size());
+
+        // ── 3B. Scientific Figure Toolbar ────────────────────────────────────
+        const guikit::Border tb_border{.width = 1.0f, .radius = 0.0f};
 
         FigureToolbarCallbacks tcb{};
-        tcb.on_select_figure = [this, &session](keel::i32 fid) {
-            openFigure(fid);
-            requestViewRefresh(session, false);
-        };
         tcb.on_new_figure = [&session]() {
             keel::discard(session.eval("figure;", true));
             keel::discard(session.requestFigureList());
+        };
+        tcb.on_show_all_subplots = [this]() {
+            clearFocusedSubplot();
         };
         tcb.on_select_tool = [this](FigureTool t) {
             m_tool = t;
@@ -976,6 +1912,7 @@ void FigureView::render(
             if (m_targetFigId < 0) return;
             m_pinnedTips.clear();
             m_hasHoverTip = false;
+            m_focusedAxesId = -1;
             FigureInteractRequest ireq;
             ireq.kind = FigureInteractKind::ClearFigure;
             ireq.fig_node_id = m_targetFigId;
@@ -989,10 +1926,8 @@ void FigureView::render(
         tcb.on_export = [this, &ui, &session](FigureExportFormat fmt) {
             triggerSaveExportDialog(ui, session, fmt);
         };
-        tcb.on_popout = [this, &opts]() {
-            if (opts.on_popout) {
-                opts.on_popout(m_targetFigId);
-            }
+        tcb.on_popout = [this, &dispatchPopout, effective_focused_axes_id]() {
+            dispatchPopout(m_targetFigId, effective_focused_axes_id, false);
         };
 
         FigureToolbar::render(
@@ -1003,13 +1938,13 @@ void FigureView::render(
             m_tool,
             can_back,
             can_fwd,
-            opts.show_fig_switcher,
+            cur_subplot_focused,
             !opts.show_title_bar && opts.show_popout_button,
             tb_border,
             tcb
         );
 
-        // ── 3. Main Figure Canvas (Retained Base Layer + 0ms Overlays) ──────
+        // ── 4. Main Figure Canvas (Retained Base Layer + 0ms Overlays) ──────
         if (!m_hasData || (m_figData.axes.empty() && m_figData.annotations.empty())) {
             if (auto empty = guikit::Box(ui, {
                 .direction = guikit::FlexDirection::Column,
@@ -1025,16 +1960,19 @@ void FigureView::render(
                     ui,
                     !session.isConnected()
                         ? "Not connected to a numkit engine session."
-                        : (figs.empty() ? "No open figures. Run plot(...) or click + to create a Figure." : "Loading figure..."),
+                        : (!m_hasData ? "Loading figure..." : "Empty figure. Run plot(...) to add axes."),
                     {.role = guikit::TextRole::BodySmall, .variant = guikit::UiVariant::Muted}
                 );
+            }
+            if (auto sb = guikit::StatusBar(ui, {.size = guikit::UiSize::Sm})) {
+                sb.Segment({.text = !session.isConnected() ? "Disconnected" : "Empty figure", .priority = 10});
             }
             return;
         }
 
         // Compute base-layer hash & total visual hash (including live overlays)
         keel::Hasher hasher;
-        hasher.add(m_syncedSceneGen, m_targetFigId, m_activeAxesId);
+        hasher.add(m_syncedSceneGen, m_targetFigId, m_activeAxesId, effective_focused_axes_id);
         for (keel::usize i = 0u; i < m_axesStates.size(); ++i) {
             const AxesInteractiveState& s = m_axesStates[i];
             hasher.add(s.x_lo, s.x_hi, s.y_lo, s.y_hi, s.y2_lo, s.y2_hi,
@@ -1061,7 +1999,7 @@ void FigureView::render(
                 .width = guikit::SizeMode::Stretch,
                 .height = guikit::SizeMode::Stretch
             },
-            [self, base_hash](
+            [self, base_hash, effective_focused_axes_id](
                 guikit::ICanvas& canvas,
                 guikit::Rect bounds,
                 const guikit::Response&,
@@ -1073,7 +2011,8 @@ void FigureView::render(
                     bounds,
                     &canvas,
                     self->m_superTitleRect,
-                    self->m_layoutBoxes
+                    self->m_layoutBoxes,
+                    effective_focused_axes_id
                 );
 
                 bool restored = false;
@@ -1101,7 +2040,8 @@ void FigureView::render(
                         self->m_axesStates.as_ref(),
                         self->m_layoutBoxes.as_ref(),
                         self->m_superTitleRect,
-                        self->m_activeAxesId
+                        self->m_activeAxesId,
+                        effective_focused_axes_id
                     );
 
                     if (canvas.UsesCpuFramebuffer()) {
@@ -1132,7 +2072,9 @@ void FigureView::render(
 
                 auto drawTipFor = [&](const FigureDataTip& tip, bool pinned) {
                     for (keel::usize i = 0u; i < self->m_figData.axes.size() && i < self->m_layoutBoxes.size(); ++i) {
-                        if (self->m_figData.axes[i].node_id == tip.axes_node_id) {
+                        if (self->m_figData.axes[i].node_id == tip.axes_node_id &&
+                            self->m_layoutBoxes[i].plot_rect.w >= 2.0f &&
+                            self->m_layoutBoxes[i].plot_rect.h >= 2.0f) {
                             if (const AxesInteractiveState* st = self->findAxesState(tip.axes_node_id)) {
                                 drawDataTipCallout(canvas, tip, self->m_figData.axes[i], *st, self->m_layoutBoxes[i], bounds, pinned);
                             }
@@ -1163,15 +2105,28 @@ void FigureView::render(
             requestViewRefresh(session, true);
         }
 
-        // Ensure layout boxes are available on the very first layout frame even before paint callback runs
-        if (m_layoutBoxes.size() != m_figData.axes.size() && cres.rect.w > 16.0f && cres.rect.h > 16.0f) {
+        // Ensure layout boxes are exact for current subplot focus state even before paint callback runs
+        bool layout_focus_mismatch = (m_layoutBoxes.size() != m_figData.axes.size());
+        if (!layout_focus_mismatch && m_figData.axes.size() > 1u) {
+            for (keel::usize i = 0u; i < m_layoutBoxes.size(); ++i) {
+                const bool should_be_visible = (effective_focused_axes_id < 0) ||
+                                               (m_layoutBoxes[i].axes_node_id == effective_focused_axes_id);
+                const bool is_visible = (m_layoutBoxes[i].plot_rect.w >= 2.0f && m_layoutBoxes[i].plot_rect.h >= 2.0f);
+                if (should_be_visible != is_visible) {
+                    layout_focus_mismatch = true;
+                    break;
+                }
+            }
+        }
+        if (layout_focus_mismatch && cres.rect.w > 16.0f && cres.rect.h > 16.0f) {
             AxesLayout::computeFigureLayout(
                 m_figData,
                 m_axesStates.as_ref(),
                 cres.rect,
                 ui.GetCanvas(),
                 m_superTitleRect,
-                m_layoutBoxes
+                m_layoutBoxes,
+                effective_focused_axes_id
             );
         }
 
@@ -1188,6 +2143,9 @@ void FigureView::render(
             for (keel::usize i = 0u; i < m_layoutBoxes.size() && i < m_figData.axes.size(); ++i) {
                 const ResolvedAxesBox& b = m_layoutBoxes[i];
                 const guikit::Rect pr = b.plot_rect;
+                if (pr.w < 2.0f || pr.h < 2.0f) {
+                    continue;
+                }
                 const guikit::Rect x_band(pr.x, pr.Bottom(), pr.w, 34.0f);
                 const guikit::Rect yl_band(pr.x - 56.0f, pr.y, 56.0f, pr.h);
                 const guikit::Rect yr_band(pr.Right(), pr.y, 56.0f, pr.h);
@@ -1211,6 +2169,10 @@ void FigureView::render(
                     break;
                 }
             }
+        }
+
+        if (cres.hovered && ui.IsMouseClicked(guikit::MouseButton::Right) && hit_idx != keel::kInvalidIndex) {
+            m_activeAxesId = m_figData.axes[hit_idx].node_id;
         }
 
         if (hit_idx != keel::kInvalidIndex) {
@@ -1499,6 +2461,36 @@ void FigureView::render(
 
         // Right-Click Context Menu on Figure Canvas
         if (auto cmenu = guikit::ContextMenuOnRightClick(ui, cres, {.size = guikit::UiSize::Sm})) {
+            if (m_figData.axes.size() > 1u) {
+                if (cur_subplot_focused) {
+                    if (cmenu.Item("Show All Subplots", {.icon = guikit::Icon::Collapse()})) {
+                        clearFocusedSubplot();
+                    }
+                } else {
+                    if (cmenu.Item("Focus Subplot", {
+                        .icon = guikit::Icon::Expand(),
+                        .disabled = (m_activeAxesId < 0)
+                    })) {
+                        focusSubplot(m_activeAxesId);
+                    }
+                }
+                if (auto sub_menu = cmenu.SubMenu("Open Subplot", {.icon = guikit::Icon::LineChart()})) {
+                    for (keel::usize k = 0u; k < visual_axes_order.size(); ++k) {
+                        const WireAxesData& ax = m_figData.axes[visual_axes_order[k]];
+                        const keel::String lbl = formatSubplotSegmentLabel(k, ax);
+                        if (sub_menu.Item(lbl.as_ref(), {
+                            .icon = (cur_subplot_focused && ax.node_id == m_focusedAxesId) ? guikit::Icon::Check() : guikit::Icon{}
+                        })) {
+                            focusSubplot(ax.node_id);
+                        }
+                    }
+                }
+                cmenu.Separator();
+            }
+            if (cmenu.Item("Figures Overview", {.icon = guikit::Icon::ArrowUp()})) {
+                openOverview();
+            }
+            cmenu.Separator();
             if (cmenu.Item("Restore Auto View", {.disabled = (m_activeAxesId < 0)})) {
                 restoreAxesAutoView(session, m_activeAxesId);
             }
@@ -1522,47 +2514,53 @@ void FigureView::render(
             }
         }
 
-        // ── 4. Bottom Live Coordinates & LOD Readout Strip ──────────────────
-        if (auto footer = guikit::Box(ui, {
-            .direction = guikit::FlexDirection::Row,
-            .gap = 12.0f,
-            .padding = guikit::Padding::Symmetric(10.0f, 3.0f),
-            .align = guikit::Alignment::Center,
-            .width = guikit::SizeMode::Stretch,
-            .height = 24.0f,
-            .background = guikit::StateColor{pal.surface},
-            .border = {.width = 1.0f, .radius = 0.0f, .color = guikit::StateColor{pal.borderSubtle}}
-        })) {
+        // ── 5. Bottom Live Coordinates & LOD StatusBar ──────────────────────
+        if (auto sb = guikit::StatusBar(ui, {.size = guikit::UiSize::Sm})) {
             if (m_hasHoverReadout) {
                 const WireAxesData* hax = findWireAxes(m_hoverAxesId);
                 const bool is_polar_hover = (hax != nullptr) && hax->polar;
-                guikit::Text(
-                    ui,
-                    is_polar_hover
+                sb.Segment({
+                    .text = is_polar_hover
                         ? ui.Format("Theta: {:.1f}°   R: {}", m_hoverDataX, TickEngine::formatValueCompact(m_hoverDataY))
                         : ui.Format("X: {}   Y: {}",
                                     TickEngine::formatValueCompact(m_hoverDataX),
                                     TickEngine::formatValueCompact(m_hoverDataY)),
-                    {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Default}
-                );
+                    .priority = 10
+                });
             } else if (active_wire_ax != nullptr && active_wire_ax->is_3d && active_st != nullptr) {
-                guikit::Text(
-                    ui,
-                    ui.Format("Az: {:.1f}°   El: {:.1f}°", active_st->view_az, active_st->view_el),
-                    {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Secondary}
-                );
+                sb.Segment({
+                    .text = ui.Format("Az: {:.1f}°   El: {:.1f}°", active_st->view_az, active_st->view_el),
+                    .priority = 10
+                });
             } else {
-                guikit::Text(ui, "Ready — Wheel: Zoom | Drag: Pan | Shift+Drag: Box Zoom | Double-click: Home", {
-                    .role = guikit::TextRole::BodySmall,
-                    .variant = guikit::UiVariant::Muted
+                sb.Segment({
+                    .text = "Ready — Wheel: Zoom | Drag: Pan | Shift+Drag: Box Zoom | Double-click: Home",
+                    .priority = 1
                 });
             }
 
-            // Compute raw point count & decimation summary across active axes
+            sb.Spacer();
+
+            if (cur_subplot_focused && !visual_axes_order.empty()) {
+                sb.Segment({
+                    .text = ui.Format("Subplot {} of {}", focused_visual_idx + 1u, visual_axes_order.size()),
+                    .priority = 8
+                });
+            } else if (visual_axes_order.size() > 1u) {
+                sb.Segment({
+                    .text = ui.Format("{} subplots", visual_axes_order.size()),
+                    .priority = 5
+                });
+            }
+
+            // Compute raw point count & decimation summary across displayed axes
             keel::u64 total_pts = 0u;
             keel::usize render_pts = 0u;
             bool any_decimated = false;
             for (keel::usize a = 0u; a < m_figData.axes.size(); ++a) {
+                if (effective_focused_axes_id >= 0 && m_figData.axes[a].node_id != effective_focused_axes_id) {
+                    continue;
+                }
                 for (keel::usize s = 0u; s < m_figData.axes[a].series.size(); ++s) {
                     const WireSeriesData& sd = m_figData.axes[a].series[s];
                     total_pts += sd.raw_point_count;
@@ -1572,18 +2570,23 @@ void FigureView::render(
             }
 
             if (!m_statusBanner.empty()) {
-                guikit::Text(ui, m_statusBanner.as_ref(), {
-                    .role = guikit::TextRole::BodySmall,
-                    .variant = guikit::UiVariant::Info
+                if (visual_axes_order.size() > 1u) {
+                    sb.Separator();
+                }
+                sb.Segment({
+                    .text = m_statusBanner.as_ref(),
+                    .priority = 9
                 });
             } else if (total_pts > 0u) {
-                guikit::Text(
-                    ui,
-                    any_decimated
+                if (visual_axes_order.size() > 1u) {
+                    sb.Separator();
+                }
+                sb.Segment({
+                    .text = any_decimated
                         ? ui.Format("({} pts → {} LOD)", total_pts, render_pts)
                         : ui.Format("({} pts)", total_pts),
-                    {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Muted}
-                );
+                    .priority = 7
+                });
             }
         }
     }

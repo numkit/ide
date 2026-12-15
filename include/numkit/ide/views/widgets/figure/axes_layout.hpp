@@ -17,7 +17,8 @@ public:
         guikit::Rect canvas_bounds,
         guikit::ICanvas* canvas,
         guikit::Rect& out_super_title_rect,
-        keel::Array<ResolvedAxesBox>& out_boxes
+        keel::Array<ResolvedAxesBox>& out_boxes,
+        keel::i32 focused_axes_id = -1
     );
 };
 

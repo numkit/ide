@@ -71,7 +71,7 @@ endforeach()
 
 # ── 2. GuiKit Core, Text & Native Backends (text must precede native!) ──────
 foreach(_gk_spec IN ITEMS
-    "guikit|guikit::core|../../../guikit/bundle/guikit|../../guikit/bundle/guikit|../../guikit/guikit|https://github.com/guikit/guikit.git|deeaabc6a2e84d5f3b07a1db8813579d340b14a8"
+    "guikit|guikit::core|../../../guikit/bundle/guikit|../../guikit/bundle/guikit|../../guikit/guikit|https://github.com/guikit/guikit.git|b0580c427ec5132d5b8e419512972444c588703a"
     "guikit_text|guikit::text|../../../guikit/bundle/text|../../guikit/bundle/text|../../guikit/text|https://github.com/guikit/text.git|71d75663344fefc41d72f0576abc63491c8d6676"
     "guikit_native|guikit::native|../../../guikit/bundle/native|../../guikit/bundle/native|../../guikit/native|https://github.com/guikit/native.git|57431bc8deab9e123771e88d6d3fc6692e6e4b28"
 )
@@ -141,6 +141,7 @@ set(NUMKIT_IDE_CORE_SOURCES
     src/views/widgets/figure/polar_renderer.cpp
     src/views/widgets/figure/surface_3d_renderer.cpp
     src/views/widgets/figure/figure_toolbar.cpp
+    src/views/widgets/figure/figures_gallery_widget.cpp
     src/views/widgets/figure/figure_view.cpp
     src/views/panels/current_folder_panel.cpp
     src/views/panels/files_panel.cpp

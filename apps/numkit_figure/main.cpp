@@ -9,6 +9,8 @@
 int main(int argc, char* argv[]) {
     keel::String connect_endpoint;
     keel::i32 initial_fig = -1;
+    keel::i32 initial_axes = -1;
+    bool initial_overview = false;
     bool light_mode = false;
     keel::Optional<guikit::ThemePreset> theme_preset = keel::kNullOpt;
     bool custom_title_bar = true;
@@ -30,6 +32,18 @@ int main(int argc, char* argv[]) {
             if (parsed.is_ok()) {
                 initial_fig = keel::as<keel::i32>(parsed.value());
             }
+        } else if (arg == "--axes" && (i + 1) < arg_count) {
+            const auto parsed = keel::parse_i64(keel::StringRef(argv[++i]));
+            if (parsed.is_ok()) {
+                initial_axes = keel::as<keel::i32>(parsed.value());
+            }
+        } else if (arg.starts_with("--axes=")) {
+            const auto parsed = keel::parse_i64(arg.substr(7u));
+            if (parsed.is_ok()) {
+                initial_axes = keel::as<keel::i32>(parsed.value());
+            }
+        } else if (arg == "--overview") {
+            initial_overview = true;
         } else if (arg == "--theme" && (i + 1) < arg_count) {
             const auto parsed = keel::parse_u64(keel::StringRef(argv[++i]));
             if (parsed.is_ok() && parsed.value() < guikit::kThemePresetCount) {
@@ -68,7 +82,11 @@ int main(int argc, char* argv[]) {
     }
 
     numkit::ide::FigureView fig_view;
-    fig_view.openFigure(initial_fig);
+    if (initial_overview) {
+        fig_view.openOverview();
+    } else {
+        fig_view.openFigure(initial_fig, initial_axes);
+    }
 
     keel::String last_title = keel::String::from("NumKit Figure");
 

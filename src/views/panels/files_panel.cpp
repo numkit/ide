@@ -68,11 +68,6 @@ void FilesPanel::render(
             : guikit::Border{.width = 1.0f};
 
         const guikit::ThemePalette& pal = ui.GetTheme().palette;
-        const keel::StringRef cur_path = !session.cwd().empty()
-            ? session.cwd()
-            : m_folder.displayedPath();
-        const keel::StringRef folder_leaf = keel::path_basename(cur_path);
-        const keel::StringRef center_label = !folder_leaf.empty() ? folder_leaf : cur_path;
 
         if (auto shell = guikit::Card(ui, {
             .gap = 0.0f,
@@ -83,7 +78,7 @@ void FilesPanel::render(
             .surface = guikit::SurfaceRole::Flat,
             .clipChildren = true
         })) {
-            // ── 1. Top Modal HeaderBar (identical chrome to Inspector & Figure) ──
+            // ── 1. Top Modal HeaderBar (identical clean brand chrome across Figure, Inspector & Files) ──
             if (auto hb = guikit::HeaderBar(ui, {
                 .title = "Files",
                 .icon = guikit::Icon::Folder(),
@@ -93,8 +88,7 @@ void FilesPanel::render(
                 .bindToWindow = false,
                 .allowDrag = false,
                 .allowDoubleClickMaximize = false,
-                .size = guikit::UiSize::Sm,
-                .centerText = center_label
+                .size = guikit::UiSize::Sm
             })) {
                 hb.Spacer();
 

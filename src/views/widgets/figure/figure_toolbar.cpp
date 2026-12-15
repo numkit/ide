@@ -3,8 +3,6 @@
 #include <guikit/actions/button.hpp>
 #include <guikit/actions/menu_button.hpp>
 #include <guikit/display/tag.hpp>
-#include <guikit/display/text.hpp>
-#include <guikit/fields/select.hpp>
 #include <guikit/surfaces/toolbar.hpp>
 
 namespace numkit::ide {
@@ -17,13 +15,11 @@ void FigureToolbar::render(
     FigureTool active_tool,
     bool can_back,
     bool can_forward,
-    bool show_fig_switcher,
+    bool is_subplot_focused,
     bool show_popout_button,
     guikit::Border border,
     const FigureToolbarCallbacks& cb
 ) {
-    const auto figs = session.figures();
-
     if (auto tb = guikit::Toolbar(ui, {
         .style = guikit::ToolbarStyle::Header,
         .overflow = guikit::ToolbarOverflow::Clip,
@@ -77,9 +73,9 @@ void FigureToolbar::render(
         }
 
         if (guikit::Button(ui, {
-            .icon = guikit::Icon::ArrowLeft(),
+            .icon = guikit::Icon::ChevronLeft(),
             .square = true,
-            .tooltip = "Previous View",
+            .tooltip = "Previous Zoom View",
             .disabled = !can_back,
             .size = guikit::UiSize::Xs,
             .style = guikit::ButtonStyle::Ghost
@@ -88,9 +84,9 @@ void FigureToolbar::render(
         }
 
         if (guikit::Button(ui, {
-            .icon = guikit::Icon::ArrowRight(),
+            .icon = guikit::Icon::ChevronRight(),
             .square = true,
-            .tooltip = "Next View",
+            .tooltip = "Next Zoom View",
             .disabled = !can_forward,
             .size = guikit::UiSize::Xs,
             .style = guikit::ButtonStyle::Ghost
@@ -214,14 +210,20 @@ void FigureToolbar::render(
 
         tb.Spacer();
 
-        if (!session.isConnected()) {
-            guikit::Tag(ui, "Disconnected", {
-                .size = guikit::UiSize::Sm,
-                .variant = guikit::UiVariant::Danger
-            });
+        if (is_subplot_focused) {
+            if (guikit::Button(ui, {
+                .text = "All Subplots",
+                .icon = guikit::Icon::Collapse(),
+                .tooltip = "Show all subplots in figure",
+                .size = guikit::UiSize::Xs,
+                .style = guikit::ButtonStyle::Soft,
+                .variant = guikit::UiVariant::Primary
+            })) {
+                if (cb.on_show_all_subplots) cb.on_show_all_subplots();
+            }
         }
 
-        if (show_popout_button && active_fig_id > 0) {
+        if (show_popout_button) {
             if (guikit::Button(ui, {
                 .icon = guikit::Icon::ExternalLink(),
                 .square = true,
@@ -234,7 +236,6 @@ void FigureToolbar::render(
             }
         }
 
-        // ── 4. Figure Switcher (flush right) ────────────────────────────────
         if (guikit::Button(ui, {
             .icon = guikit::Icon::Plus(),
             .square = true,
@@ -244,28 +245,6 @@ void FigureToolbar::render(
             .style = guikit::ButtonStyle::Ghost
         })) {
             if (cb.on_new_figure) cb.on_new_figure();
-        }
-
-        if (show_fig_switcher && !figs.empty()) {
-            keel::Array<guikit::SelectItem> items;
-            items.reserve(figs.size());
-            keel::usize sel_idx = 0u;
-            for (keel::usize i = 0u; i < figs.size(); ++i) {
-                if (figs[i].node_id == active_fig_id) {
-                    sel_idx = i;
-                }
-                items.push_back(guikit::SelectItem{
-                    .text = figs[i].display_title.as_ref()
-                });
-            }
-            const guikit::Response sr = guikit::Select(ui, sel_idx, items.as_ref(), {
-                .tooltip = "Switch active Figure",
-                .size = guikit::UiSize::Sm,
-                .width = 165.0f
-            });
-            if (sr.changed && sel_idx < figs.size() && cb.on_select_figure) {
-                cb.on_select_figure(figs[sel_idx].node_id);
-            }
         }
     }
 }
