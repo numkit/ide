@@ -4658,11 +4658,199 @@ int main() {
             }
         }
 
+        // ── Test 21: Right/Left/Bottom sidebar toggle buttons, session reload, and corrupted tab auto-heal ──
+        {
+            // 21a. Close Figures Preview via View menu, save & reload session (clears m_closedHistory),
+            //      then toggleRightSidebar -> docks on the RIGHT, never merged into Current Folder!
+            app.figuresPanel().setColumns(1u);
+            app.resetLayout();
+            drv.Settle(2u);
+            CHECK(app.isRightSidebarOpen());
+            CHECK(drv.Click("View"));
+            drv.Settle(2u);
+            CHECK(drv.Click("Figures Preview"));
+            drv.Settle(2u);
+            if (drv.GetContext().GetOpenPopupId().IsValid()) {
+                drv.PressKey(guikit::Key::Escape);
+                drv.Settle(2u);
+            }
+            CHECK(!app.isRightSidebarOpen());
+            CHECK(!app.dockLayout().HasPanel("figures"));
+
+            const IdeSessionState saved_without_figs = app.captureSessionState();
+            CHECK(!saved_without_figs.show_figures);
+            app.applySessionState(saved_without_figs);
+            drv.Settle(2u);
+            CHECK(!app.isRightSidebarOpen());
+            CHECK(!app.dockLayout().HasPanel("figures"));
+
+            app.toggleRightSidebar();
+            drv.Settle(2u);
+            CHECK(app.isRightSidebarOpen());
+            CHECK(app.dockLayout().HasDockedPanel("figures"));
+            const keel::u32 fig_n = app.dockLayout().FindPanelNode("figures");
+            const keel::u32 files_n = app.dockLayout().FindPanelNode("files");
+            CHECK(fig_n != guikit::kDockInvalidNode && files_n != guikit::kDockInvalidNode && fig_n != files_n);
+            CHECK(app.dockLayout().Nodes()[files_n].panelIds.size() == 1u);
+            CHECK(app.dockLayout().Nodes()[fig_n].panelIds.size() == 1u);
+            CHECK(app.dockLayout().Nodes()[app.dockLayout().RootIndex()].second == fig_n);
+            const guikit::Rect figs_ctrl_r = drv.GetBounds("1x");
+            const guikit::Rect files_ctrl_r = drv.GetBounds("Filter files...");
+            CHECK(figs_ctrl_r.w > 1.0f && files_ctrl_r.w > 1.0f);
+            CHECK(figs_ctrl_r.x > files_ctrl_r.Right() + 400.0f);
+
+            // 21b. Collapse & expand right sidebar keeps Figures Preview on the right
+            app.toggleRightSidebar();
+            drv.Settle(2u);
+            CHECK(!app.isRightSidebarOpen());
+            app.toggleRightSidebar();
+            drv.Settle(2u);
+            CHECK(app.isRightSidebarOpen());
+            const guikit::Rect figs_ctrl_r2 = drv.GetBounds("1x");
+            CHECK(figs_ctrl_r2.w > 1.0f);
+            CHECK(figs_ctrl_r2.x > files_ctrl_r.Right() + 400.0f);
+
+            // 21c. Corrupted saved layout with 'figures' merged into 'files' tab auto-heals to right edge on applySessionState
+            IdeSessionState corrupted = app.captureSessionState();
+            const ScriptDocument* active_d = app.editorPanel().activeDocument();
+            CHECK(active_d != nullptr);
+            if (active_d != nullptr) {
+                keel::String bad_layout = keel::format(
+                    "H(0.22,V(0.5,T(1;files,figures),T(0;workspace)),V(0.7,T(0;{}),T(0;command)))",
+                    active_d->dock_id.as_ref()
+                );
+                corrupted.dock_layout = keel::move(bad_layout);
+                corrupted.show_figures = true;
+                app.applySessionState(corrupted);
+                drv.Settle(2u);
+
+                const keel::u32 healed_fig = app.dockLayout().FindPanelNode("figures");
+                const keel::u32 healed_files = app.dockLayout().FindPanelNode("files");
+                CHECK(healed_fig != guikit::kDockInvalidNode && healed_files != guikit::kDockInvalidNode);
+                CHECK(healed_fig != healed_files);
+                CHECK(app.dockLayout().Nodes()[healed_files].panelIds.size() == 1u);
+                CHECK(app.dockLayout().Nodes()[healed_fig].panelIds.size() == 1u);
+                CHECK(app.dockLayout().Nodes()[app.dockLayout().RootIndex()].second == healed_fig);
+                const guikit::Rect healed_figs_r = drv.GetBounds("1x");
+                const guikit::Rect healed_files_r = drv.GetBounds("Filter files...");
+                CHECK(healed_figs_r.w > 1.0f && healed_files_r.w > 1.0f);
+                CHECK(healed_figs_r.x > healed_files_r.Right() + 400.0f);
+            }
+
+            // 21d. Left sidebar toggle expands when both files & workspace were individually collapsed
+            const keel::u32 fn_l = app.dockLayout().FindPanelNode("files");
+            const keel::u32 wn_l = app.dockLayout().FindPanelNode("workspace");
+            CHECK(fn_l != guikit::kDockInvalidNode && wn_l != guikit::kDockInvalidNode);
+            CHECK(app.dockLayout().SetNodeCollapsed(fn_l, true));
+            CHECK(app.dockLayout().SetNodeCollapsed(wn_l, true));
+            drv.Settle(2u);
+            CHECK(!app.isLeftSidebarOpen());
+            app.toggleLeftSidebar();
+            drv.Settle(2u);
+            CHECK(app.isLeftSidebarOpen());
+            CHECK(!app.dockLayout().IsPanelCollapsed("files"));
+            CHECK(!app.dockLayout().IsPanelCollapsed("workspace"));
+        }
+
+        // ── Test 22: Spatial Dock Edge Regions (Left/Bottom/Right) & transient Empty Edge Slots ──
+        {
+            app.figuresPanel().setColumns(1u);
+            app.resetLayout();
+            drv.Settle(2u);
+            CHECK(app.isLeftSidebarOpen());
+            CHECK(app.isBottomPanelOpen());
+            CHECK(app.isRightSidebarOpen());
+
+            // 22a. Drag/move Figures Preview into the Left dock area above Current Folder (3 panels on Left, Right empty)
+            CHECK(app.dockLayout().DockPanel("figures", guikit::DockSide::Top, "files", 0.35f));
+            drv.Settle(2u);
+            CHECK(app.isLeftSidebarOpen());
+            CHECK(!app.isRightSidebarOpen());
+            CHECK(app.isBottomPanelOpen());
+            CHECK(app.dockLayout().IsPanelInEdgeRegion("figures", guikit::DockSide::Left, "scripts", "command"));
+            CHECK(!app.dockLayout().HasEdgeRegion(guikit::DockSide::Right, "scripts", "command"));
+
+            // 22b. Left sidebar toggle collapses ALL 3 panels on Left (figures + files + workspace) together, then restores them
+            app.toggleLeftSidebar();
+            drv.Settle(2u);
+            CHECK(!app.isLeftSidebarOpen());
+            CHECK(app.dockLayout().IsPanelCollapsed("figures"));
+            CHECK(app.dockLayout().IsPanelCollapsed("files"));
+            CHECK(app.dockLayout().IsPanelCollapsed("workspace"));
+
+            app.toggleLeftSidebar();
+            drv.Settle(2u);
+            CHECK(app.isLeftSidebarOpen());
+            CHECK(!app.dockLayout().IsPanelCollapsed("figures"));
+            CHECK(!app.dockLayout().IsPanelCollapsed("files"));
+            CHECK(!app.dockLayout().IsPanelCollapsed("workspace"));
+
+            // 22c. Right sidebar toggle when Right is empty and Figures is open on Left -> opens transient Empty Edge Slot
+            const keel::String saved_before_slot = app.captureSessionState().dock_layout;
+            const keel::u64 persist_rev_before_slot = app.dockLayout().PersistentRevision();
+            app.toggleRightSidebar();
+            drv.Settle(2u);
+            CHECK(app.isRightSidebarOpen());
+            CHECK(app.dockLayout().HasEmptyEdgeSlot(guikit::DockSide::Right));
+            CHECK(drv.Exists("Drag a panel here"));
+            // Figures Preview stays untouched on the Left!
+            CHECK(app.dockLayout().IsPanelInEdgeRegion("figures", guikit::DockSide::Left, "scripts", "command"));
+            // Session serialization & PersistentRevision exclude transient empty edge slots
+            CHECK(app.captureSessionState().dock_layout == saved_before_slot);
+            CHECK(app.dockLayout().PersistentRevision() == persist_rev_before_slot);
+
+            // Second click closes the empty Right slot cleanly without bumping PersistentRevision
+            app.toggleRightSidebar();
+            drv.Settle(2u);
+            CHECK(!app.isRightSidebarOpen());
+            CHECK(!app.dockLayout().HasEmptyEdgeSlot(guikit::DockSide::Right));
+            CHECK(!drv.Exists("Drag a panel here"));
+            CHECK(app.dockLayout().PersistentRevision() == persist_rev_before_slot);
+
+            // 22d. Reopen empty Right slot, then dock Figures via editor compass Right -> stale slot auto-prunes on next frame!
+            app.toggleRightSidebar();
+            drv.Settle(2u);
+            CHECK(app.dockLayout().HasEmptyEdgeSlot(guikit::DockSide::Right));
+            const keel::u32 scripts_sub = app.dockLayout().FindGroupSubtree("scripts");
+            CHECK(scripts_sub != guikit::kDockInvalidNode);
+            CHECK(app.dockLayout().MovePanelToNode("figures", scripts_sub, guikit::DockSide::Right, 0.22f));
+            drv.Settle(2u);
+            CHECK(!app.dockLayout().HasEmptyEdgeSlot(guikit::DockSide::Right));
+            CHECK(app.isRightSidebarOpen());
+            CHECK(app.dockLayout().IsPanelInEdgeRegion("figures", guikit::DockSide::Right, "scripts", "command"));
+
+            // View menu uses consistent "Toggle Bottom Panel" wording
+            CHECK(drv.Click("View"));
+            drv.Settle(2u);
+            CHECK(drv.Exists("Toggle Bottom Panel"));
+            drv.PressKey(guikit::Key::Escape);
+            drv.Settle(2u);
+
+            // 22e. Move Command Window to Right -> Bottom becomes empty -> toggleBottomPanel opens/closes empty Bottom slot
+            CHECK(app.dockLayout().DockPanel("command", guikit::DockSide::Bottom, "figures", 0.50f));
+            drv.Settle(2u);
+            CHECK(!app.isBottomPanelOpen());
+            CHECK(app.isRightSidebarOpen());
+            app.toggleBottomPanel();
+            drv.Settle(2u);
+            CHECK(app.isBottomPanelOpen());
+            CHECK(app.dockLayout().HasEmptyEdgeSlot(guikit::DockSide::Bottom));
+            CHECK(drv.Exists("Drag a panel here"));
+            app.toggleBottomPanel();
+            drv.Settle(2u);
+            CHECK(!app.isBottomPanelOpen());
+            CHECK(!app.dockLayout().HasEmptyEdgeSlot(guikit::DockSide::Bottom));
+
+            // Restore clean default layout at end of test suite
+            app.resetLayout();
+            drv.Settle(2u);
+        }
+
         app.session().stop();
     }
 
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 20 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 22 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

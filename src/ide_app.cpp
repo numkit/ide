@@ -48,6 +48,7 @@ void IdeApp::resetLayout() {
     keel::discard(m_layout.DockPanelToRoot("figures", guikit::DockSide::Right, 0.20f));
     keel::discard(m_layout.DockPanelToRoot("files", guikit::DockSide::Left, 0.22f));
     keel::discard(m_layout.DockPanel("workspace", guikit::DockSide::Bottom, "files", 0.50f));
+    configureBuiltinPanelDefaults();
 
     if (const ScriptDocument* active = m_editor.activeDocument()) {
         keel::discard(m_layout.SetActivePanel(active->dock_id.as_ref()));
@@ -63,77 +64,130 @@ void IdeApp::resetLayout() {
     }
 }
 
-bool IdeApp::isLeftSidebarOpen() const noexcept {
-    const bool files_open = m_showFiles && m_layout.HasDockedPanel("files") && !m_layout.IsPanelCollapsed("files");
-    const bool ws_open = m_showWorkspace && m_layout.HasDockedPanel("workspace") && !m_layout.IsPanelCollapsed("workspace");
-    return files_open || ws_open;
-}
-
-bool IdeApp::isBottomPanelOpen() const noexcept {
-    return m_showCommand && m_layout.HasDockedPanel("command") && !m_layout.IsPanelCollapsed("command");
-}
-
-bool IdeApp::isRightSidebarOpen() const noexcept {
-    return m_showFigures && m_layout.HasDockedPanel("figures") && !m_layout.IsPanelCollapsed("figures");
-}
-
-void IdeApp::toggleLeftSidebar() {
-    if (m_layout.HasExpandedPanel()) {
-        keel::discard(m_layout.RestoreExpanded());
+void IdeApp::configureBuiltinPanelDefaults() {
+    const bool ws_on_left = m_layout.IsPanelInEdgeRegion("workspace", guikit::DockSide::Left, "scripts", "command");
+    if (ws_on_left) {
+        m_layout.SetPanelDefaultDock("files", guikit::DockSide::Top, "workspace", 0.50f);
+    } else {
+        m_layout.SetPanelDefaultDock("files", guikit::DockSide::Left, {}, 0.22f);
     }
-    if (!m_showFiles && !m_showWorkspace) {
-        m_showFiles = true;
-        m_showWorkspace = true;
-        keel::discard(m_layout.ReopenPanel("files"));
-        keel::discard(m_layout.ReopenPanel("workspace"));
-        return;
+    const bool files_on_left = m_layout.IsPanelInEdgeRegion("files", guikit::DockSide::Left, "scripts", "command");
+    if (files_on_left) {
+        m_layout.SetPanelDefaultDock("workspace", guikit::DockSide::Bottom, "files", 0.50f);
+    } else {
+        m_layout.SetPanelDefaultDock("workspace", guikit::DockSide::Left, {}, 0.22f);
     }
-    const keel::u32 f_node = m_layout.FindPanelNode("files");
-    const keel::u32 w_node = m_layout.FindPanelNode("workspace");
-    if (f_node != guikit::kDockInvalidNode && w_node != guikit::kDockInvalidNode) {
-        const keel::u32 lca = m_layout.FindCommonAncestor(f_node, w_node);
-        if (lca != guikit::kDockInvalidNode && m_layout.SubtreePanelCount(lca) == 2u) {
-            keel::discard(m_layout.ToggleNodeCollapsed(lca));
-            return;
+    m_layout.SetPanelDefaultDock("figures", guikit::DockSide::Right, {}, 0.20f);
+    m_layout.SetPanelDefaultDock("command", guikit::DockSide::Bottom, {}, 0.30f, "scripts");
+}
+
+void IdeApp::reopenBuiltinPanel(keel::StringRef id) {
+    configureBuiltinPanelDefaults();
+    if (m_layout.IsPanelFloating(id)) {
+        keel::discard(m_layout.RedockPanel(id));
+    } else {
+        keel::discard(m_layout.ReopenPanel(id));
+    }
+    keel::discard(m_layout.SetPanelCollapsed(id, false));
+    configureBuiltinPanelDefaults();
+}
+
+void IdeApp::healCorruptedToolPaneTabs() {
+    // Built-in panels use DockDragFlags::ToolPane (TabMerge forbidden); if a legacy/corrupted
+    // saved layout merged one as a tab inside another pane (e.g. T(0;files,figures)), separate it
+    // back to its default dock edge without disturbing valid user splits.
+    static constexpr keel::StringRef kSingletonTools[] = {"figures", "workspace", "files", "command"};
+    for (keel::StringRef pid : kSingletonTools) {
+        const keel::u32 node_idx = m_layout.FindPanelNode(pid);
+        if (node_idx == guikit::kDockInvalidNode) {
+            continue;
+        }
+        const auto nodes = m_layout.Nodes();
+        if (node_idx < nodes.size() &&
+            nodes[node_idx].kind == guikit::DockNodeKind::Tabs &&
+            nodes[node_idx].panelIds.size() > 1u) {
+            keel::discard(m_layout.RemovePanel(pid));
+            reopenBuiltinPanel(pid);
         }
     }
-    const bool collapse = isLeftSidebarOpen();
-    if (m_showFiles && f_node != guikit::kDockInvalidNode) {
-        keel::discard(m_layout.SetNodeCollapsed(f_node, collapse));
-    }
-    if (m_showWorkspace && w_node != guikit::kDockInvalidNode) {
-        keel::discard(m_layout.SetNodeCollapsed(w_node, collapse));
+}
+
+bool IdeApp::isDockEdgeOpen(guikit::DockSide side) const noexcept {
+    return m_layout.IsEdgeRegionOpen(side, "scripts", "command");
+}
+
+bool IdeApp::reopenClosedDefaultsOnEdge(guikit::DockSide side) {
+    switch (side) {
+        case guikit::DockSide::Left: {
+            const bool need_files = !m_showFiles || !m_layout.HasDockedPanel("files");
+            const bool need_ws = !m_showWorkspace || !m_layout.HasDockedPanel("workspace");
+            if (!need_files && !need_ws) {
+                return false;
+            }
+            if (need_files && need_ws) {
+                m_showFiles = true;
+                m_showWorkspace = true;
+                keel::discard(m_layout.DockPanelToRoot("files", guikit::DockSide::Left, 0.22f));
+                keel::discard(m_layout.DockPanel("workspace", guikit::DockSide::Bottom, "files", 0.50f));
+            } else if (need_files) {
+                m_showFiles = true;
+                keel::discard(m_layout.DockPanelToRoot("files", guikit::DockSide::Left, 0.22f));
+            } else {
+                m_showWorkspace = true;
+                keel::discard(m_layout.DockPanelToRoot("workspace", guikit::DockSide::Left, 0.22f));
+            }
+            configureBuiltinPanelDefaults();
+            return true;
+        }
+        case guikit::DockSide::Bottom: {
+            const bool need_cmd = !m_showCommand || !m_layout.HasDockedPanel("command");
+            if (!need_cmd) {
+                return false;
+            }
+            m_showCommand = true;
+            const keel::u32 scripts_subtree = m_layout.FindGroupSubtree("scripts");
+            if (scripts_subtree != guikit::kDockInvalidNode) {
+                keel::discard(m_layout.MovePanelToNode("command", scripts_subtree, guikit::DockSide::Bottom, 0.30f));
+            } else {
+                keel::discard(m_layout.DockPanelToRoot("command", guikit::DockSide::Bottom, 0.30f));
+            }
+            configureBuiltinPanelDefaults();
+            return true;
+        }
+        case guikit::DockSide::Right: {
+            const bool need_figs = !m_showFigures || !m_layout.HasDockedPanel("figures");
+            if (!need_figs) {
+                return false;
+            }
+            m_showFigures = true;
+            keel::discard(m_layout.DockPanelToRoot("figures", guikit::DockSide::Right, 0.20f));
+            configureBuiltinPanelDefaults();
+            return true;
+        }
+        default:
+            return false;
     }
 }
 
-void IdeApp::toggleBottomPanel() {
+void IdeApp::toggleDockEdge(guikit::DockSide side) {
     if (m_layout.HasExpandedPanel()) {
         keel::discard(m_layout.RestoreExpanded());
     }
-    if (!m_showCommand) {
-        m_showCommand = true;
-        keel::discard(m_layout.ReopenPanel("command"));
+    if (m_layout.HasEmptyEdgeSlot(side)) {
+        keel::discard(m_layout.CloseEmptyEdgeSlot(side));
         return;
     }
-    const keel::u32 cmd_node = m_layout.FindPanelNode("command");
-    if (cmd_node != guikit::kDockInvalidNode) {
-        keel::discard(m_layout.ToggleNodeCollapsed(cmd_node));
-    }
-}
-
-void IdeApp::toggleRightSidebar() {
-    if (m_layout.HasExpandedPanel()) {
-        keel::discard(m_layout.RestoreExpanded());
-    }
-    if (!m_showFigures) {
-        m_showFigures = true;
-        keel::discard(m_layout.ReopenPanel("figures"));
+    if (m_layout.HasEdgeRegion(side, "scripts", "command")) {
+        keel::discard(m_layout.ToggleEdgeRegion(side, "scripts", "command"));
         return;
     }
-    const keel::u32 fig_node = m_layout.FindPanelNode("figures");
-    if (fig_node != guikit::kDockInvalidNode) {
-        keel::discard(m_layout.ToggleNodeCollapsed(fig_node));
+    if (reopenClosedDefaultsOnEdge(side)) {
+        return;
     }
+    const keel::f32 ratio = (side == guikit::DockSide::Right)
+        ? 0.20f
+        : ((side == guikit::DockSide::Bottom) ? 0.30f : 0.22f);
+    keel::discard(m_layout.OpenEmptyEdgeSlot(side, ratio, "scripts"));
 }
 
 void IdeApp::syncWorkspaceStatsScope() noexcept {
@@ -199,7 +253,7 @@ keel::u64 IdeApp::computeSessionDirtyHash() const noexcept {
         m_showCommand,
         m_session.cwd(),
         m_toolbar.workingDirBar().historyRevision(),
-        m_layout.Revision(),
+        m_layout.PersistentRevision(),
         m_editor.activeIndex()
     );
     const auto docs = m_editor.documents();
@@ -402,6 +456,9 @@ void IdeApp::applySessionState(const IdeSessionState& state) {
         if (!m_showFigures)   keel::discard(m_layout.ClosePanel("figures"));
         if (!m_showCommand)   keel::discard(m_layout.ClosePanel("command"));
 
+        configureBuiltinPanelDefaults();
+        healCorruptedToolPaneTabs();
+
         if (const ScriptDocument* active = m_editor.activeDocument()) {
             keel::discard(m_layout.SetActivePanel(active->dock_id.as_ref()));
         } else if (!docs.empty()) {
@@ -423,6 +480,7 @@ void IdeApp::applySessionState(const IdeSessionState& state) {
         if (!m_showWorkspace) keel::discard(m_layout.ClosePanel("workspace"));
         if (!m_showFigures)   keel::discard(m_layout.ClosePanel("figures"));
         if (!m_showCommand)   keel::discard(m_layout.ClosePanel("command"));
+        configureBuiltinPanelDefaults();
     }
 
     m_lastSavedSessionHash = computeSessionDirtyHash();
@@ -999,10 +1057,14 @@ void IdeApp::render(
             const keel::StringRef active_dock_id = dock.ActivePanelId();
             const keel::StringRef closed_dock_id = dock.ClosedPanelId();
 
+            const bool ws_on_left = m_layout.IsPanelInEdgeRegion("workspace", guikit::DockSide::Left, "scripts", "command");
             if (auto p_files = dock.Panel("files", m_showFiles, {
                 .title = "Current Folder",
                 .icon = guikit::Icon::Folder(),
                 .dragFlags = guikit::DockDragFlags::ToolPane,
+                .defaultSide = ws_on_left ? guikit::DockSide::Top : guikit::DockSide::Left,
+                .defaultTarget = ws_on_left ? keel::StringRef("workspace") : keel::StringRef{},
+                .defaultRatio = ws_on_left ? 0.50f : 0.22f,
                 .closable = true
             })) {
                 m_folder.render(
@@ -1022,10 +1084,14 @@ void IdeApp::render(
                 );
             }
 
+            const bool files_on_left = m_layout.IsPanelInEdgeRegion("files", guikit::DockSide::Left, "scripts", "command");
             if (auto p_ws = dock.Panel("workspace", m_showWorkspace, {
                 .title = "Workspace",
                 .icon = guikit::Icon::Table(),
                 .dragFlags = guikit::DockDragFlags::ToolPane,
+                .defaultSide = files_on_left ? guikit::DockSide::Bottom : guikit::DockSide::Left,
+                .defaultTarget = files_on_left ? keel::StringRef("files") : keel::StringRef{},
+                .defaultRatio = files_on_left ? 0.50f : 0.22f,
                 .closable = true
             })) {
                 m_workspace.render(
@@ -1047,6 +1113,8 @@ void IdeApp::render(
                 .title = "Figures Preview",
                 .icon = guikit::Icon::LineChart(),
                 .dragFlags = guikit::DockDragFlags::ToolPane,
+                .defaultSide = guikit::DockSide::Right,
+                .defaultRatio = 0.20f,
                 .closable = true
             })) {
                 m_figuresPanel.render(ui, m_session, FiguresPanelCallbacks{
@@ -1092,6 +1160,9 @@ void IdeApp::render(
                 .title = "Command Window",
                 .icon = guikit::Icon::ChevronRight(),
                 .dragFlags = guikit::DockDragFlags::ToolPane,
+                .defaultSide = guikit::DockSide::Bottom,
+                .defaultTargetGroup = "scripts",
+                .defaultRatio = 0.30f,
                 .closable = true
             })) {
                 m_command.render(
@@ -1126,6 +1197,10 @@ void IdeApp::render(
                 keel::discard(m_layout.RemovePanel(docs[*pending_close_doc]->dock_id.as_ref()));
                 m_editor.closeDocument(*pending_close_doc);
             }
+        }
+
+        if (m_layout.PruneOccupiedEmptyEdgeSlots("scripts", "command")) {
+            ui.InvalidateAll();
         }
 
         // ── 4. Bottom Status Bar ────────────────────────────────────────────

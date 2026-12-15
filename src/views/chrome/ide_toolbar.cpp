@@ -196,7 +196,7 @@ void IdeToolbar::render(
                     })) {
                         cb.on_toggle_left_sidebar();
                     }
-                    if (cb.on_toggle_bottom_panel && view.Item("Toggle Command Window", {
+                    if (cb.on_toggle_bottom_panel && view.Item("Toggle Bottom Panel", {
                         .action = guikit::KeyAction::ToggleBottomPanel,
                         .icon = guikit::Icon::PanelBottom()
                     })) {
@@ -401,7 +401,7 @@ void IdeToolbar::render(
             renderLayoutToggle(
                 guikit::Icon::PanelBottom(),
                 ui.FormatTooltip(
-                    view_toggles.bottom_panel_open ? "Collapse Command Window" : "Expand Command Window",
+                    view_toggles.bottom_panel_open ? "Collapse Bottom Panel" : "Expand Bottom Panel",
                     guikit::KeyAction::ToggleBottomPanel
                 ),
                 view_toggles.bottom_panel_open,

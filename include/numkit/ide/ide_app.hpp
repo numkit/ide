@@ -64,12 +64,15 @@ public:
     [[nodiscard]] FolderPickerDialog& folderPicker() noexcept { return m_folderPicker; }
     [[nodiscard]] guikit::DockLayout& dockLayout() noexcept { return m_layout; }
 
-    [[nodiscard]] bool isLeftSidebarOpen() const noexcept;
-    [[nodiscard]] bool isBottomPanelOpen() const noexcept;
-    [[nodiscard]] bool isRightSidebarOpen() const noexcept;
-    void toggleLeftSidebar();
-    void toggleBottomPanel();
-    void toggleRightSidebar();
+    [[nodiscard]] bool isDockEdgeOpen(guikit::DockSide side) const noexcept;
+    void toggleDockEdge(guikit::DockSide side);
+
+    [[nodiscard]] bool isLeftSidebarOpen() const noexcept { return isDockEdgeOpen(guikit::DockSide::Left); }
+    [[nodiscard]] bool isBottomPanelOpen() const noexcept { return isDockEdgeOpen(guikit::DockSide::Bottom); }
+    [[nodiscard]] bool isRightSidebarOpen() const noexcept { return isDockEdgeOpen(guikit::DockSide::Right); }
+    void toggleLeftSidebar() { toggleDockEdge(guikit::DockSide::Left); }
+    void toggleBottomPanel() { toggleDockEdge(guikit::DockSide::Bottom); }
+    void toggleRightSidebar() { toggleDockEdge(guikit::DockSide::Right); }
 
     [[nodiscard]] bool autoOpenPausedFile() const noexcept { return m_autoOpenPausedFile; }
     void setAutoOpenPausedFile(bool enabled) noexcept { m_autoOpenPausedFile = enabled; }
@@ -137,6 +140,10 @@ public:
     bool openFigureWindow(keel::i32 fig_id = -1);
 
 private:
+    void configureBuiltinPanelDefaults();
+    void reopenBuiltinPanel(keel::StringRef id);
+    bool reopenClosedDefaultsOnEdge(guikit::DockSide side);
+    void healCorruptedToolPaneTabs();
     void dockDocumentTabId(keel::StringRef id, bool activate);
     void applyPendingTheme(guikit::Context& ui, guikit::MainWindow* window);
     void spawnInspectorWithEndpoint(
