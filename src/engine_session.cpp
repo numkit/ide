@@ -6,6 +6,126 @@
 
 namespace numkit::ide {
 
+namespace {
+
+[[nodiscard]] keel::String detectMatlabFileEntryName(keel::StringRef src) {
+    keel::usize i = 0u;
+    const keel::usize n = src.size();
+    if (src.starts_with("\xEF\xBB\xBF")) {
+        i = 3u;
+    }
+
+    auto isSpace = [](char c) noexcept {
+        return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\v';
+    };
+    auto isIdentStart = [](char c) noexcept {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+    };
+    auto isIdentChar = [&](char c) noexcept {
+        return isIdentStart(c) || (c >= '0' && c <= '9');
+    };
+    auto readLine = [&]() -> keel::String {
+        keel::String line;
+        while (i < n && src[i] != '\n') line.push_back(src[i++]);
+        if (i < n) ++i;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        return line;
+    };
+
+    auto stripLineComment = [](keel::StringRef line, bool& has_cont) -> keel::StringRef {
+        has_cont = false;
+        const keel::usize pct = line.find('%');
+        const keel::usize ell = line.find("...");
+        if (ell != keel::kInvalidIndex && (pct == keel::kInvalidIndex || ell < pct)) {
+            has_cont = true;
+            return line.substr(0u, ell).trim();
+        }
+        if (pct != keel::kInvalidIndex) {
+            return line.substr(0u, pct).trim();
+        }
+        return line.trim();
+    };
+
+    keel::String header;
+    bool is_func = false;
+    bool is_class = false;
+    keel::i32 blk_depth = 0;
+
+    while (i < n) {
+        const keel::String raw = readLine();
+        const keel::StringRef trimmed = raw.as_ref().trim();
+        if (trimmed == "%{") {
+            ++blk_depth;
+            continue;
+        }
+        if (trimmed == "%}") {
+            if (blk_depth > 0) --blk_depth;
+            continue;
+        }
+        if (blk_depth > 0) continue;
+
+        bool has_cont = false;
+        const keel::StringRef code = stripLineComment(trimmed, has_cont);
+        if (code.empty()) continue;
+
+        auto hasKw = [&](keel::StringRef kw) -> bool {
+            return code.starts_with(kw) &&
+                   (code.size() == kw.size() || isSpace(code[kw.size()]) || code[kw.size()] == '(');
+        };
+        if (hasKw("function")) {
+            is_func = true;
+        } else if (hasKw("classdef")) {
+            is_class = true;
+        } else {
+            return {};
+        }
+
+        header.assign(code);
+        while (has_cont && i < n) {
+            const keel::String more = readLine();
+            const keel::StringRef part = stripLineComment(more.as_ref(), has_cont);
+            if (!part.empty()) {
+                header.push_back(' ');
+                header.append(part);
+            }
+        }
+        break;
+    }
+
+    if (!is_func && !is_class) return {};
+
+    keel::usize pos = 8u;
+    if (is_func) {
+        keel::usize eq = header.find('=');
+        if (eq != keel::kInvalidIndex) {
+            const keel::usize lp = header.find('(');
+            if (lp != keel::kInvalidIndex && lp < eq) eq = keel::kInvalidIndex;
+        }
+        if (eq != keel::kInvalidIndex) pos = eq + 1u;
+    } else {
+        while (pos < header.size() && isSpace(header[pos])) ++pos;
+        if (pos < header.size() && header[pos] == '(') {
+            keel::i32 depth = 0;
+            while (pos < header.size()) {
+                if (header[pos] == '(') ++depth;
+                else if (header[pos] == ')' && --depth == 0) {
+                    ++pos;
+                    break;
+                }
+                ++pos;
+            }
+        }
+    }
+
+    while (pos < header.size() && isSpace(header[pos])) ++pos;
+    if (pos >= header.size() || !isIdentStart(header[pos])) return {};
+    keel::usize end = pos;
+    while (end < header.size() && isIdentChar(header[end])) ++end;
+    return keel::String::from(header.substr(pos, end - pos));
+}
+
+} // namespace
+
 EngineSession::~EngineSession() {
     stop();
 }
@@ -497,7 +617,12 @@ keel::u32 EngineSession::eval(
             const keel::StringRef prompt_pfx = paused ? "K>> " : ">> ";
             const guikit::UiVariant prompt_var = paused ? guikit::UiVariant::Warning : guikit::UiVariant::Primary;
             if (!script_file.empty()) {
-                m_console.AppendCommand(prompt_pfx, keel::format("run '{}'", script_file).as_ref(), prompt_var);
+                const keel::String entry = detectMatlabFileEntryName(code);
+                if (!entry.empty()) {
+                    m_console.AppendCommand(prompt_pfx, entry.as_ref(), prompt_var);
+                } else {
+                    m_console.AppendCommand(prompt_pfx, keel::format("run '{}'", script_file).as_ref(), prompt_var);
+                }
             } else {
                 m_console.AppendCommand(prompt_pfx, code, prompt_var);
             }

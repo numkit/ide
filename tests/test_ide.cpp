@@ -4599,11 +4599,70 @@ int main() {
             drv.Settle(2u);
         }
 
+        // ── Test 20: Running a Function File in Editor matches MATLAB (`>> fn`, `Not enough input arguments.`) ──
+        {
+            auto fn_dir_res = keel::fs_create_temp_dir("nk_ide_fn_run_");
+            CHECK(fn_dir_res.is_ok());
+            if (fn_dir_res.is_ok()) {
+                const keel::String fn_dir = fn_dir_res.value().clone();
+                const keel::String req_fn_path = keel::path_join(fn_dir.as_ref(), "sim_req_args.m");
+                const keel::String zero_fn_path = keel::path_join(fn_dir.as_ref(), "sim_zero_args.m");
+                CHECK(keel::fs_write_text(
+                    req_fn_path.as_ref(),
+                    "function out = sim_req_args(a, b)\n"
+                    "  out = a + b;\n"
+                    "end\n"
+                ).is_ok());
+                CHECK(keel::fs_write_text(
+                    zero_fn_path.as_ref(),
+                    "function y = sim_zero_args()\n"
+                    "  disp('zero_fn_executed');\n"
+                    "  y = 77;\n"
+                    "end\n"
+                ).is_ok());
+
+                // 20a. Function with required args -> echoes `>> sim_req_args` and reports `Not enough input arguments.`
+                CHECK(app.editorPanel().openFile(req_fn_path.as_ref()));
+                drv.Settle(2u);
+                app.session().clearTranscript();
+                const keel::u64 err_rev0 = app.session().evalErrorRevision();
+                app.editorPanel().runActiveScript(app.session(), false);
+                CHECK(pumpUntil(drv, app, [&]() {
+                    return !app.session().isBusy() && app.session().evalErrorRevision() > err_rev0;
+                }));
+                drv.Settle(2u);
+                CHECK(!app.session().lastEvalResponse().ok);
+                CHECK(app.session().lastEvalResponse().error_id == "numkit:minrhs");
+                CHECK(app.session().lastEvalResponse().error_line == 2);
+                const keel::String tx_req = app.session().transcript();
+                CHECK(tx_req.contains(">> sim_req_args"));
+                CHECK(!tx_req.contains("run '"));
+                CHECK(tx_req.contains("Not enough input arguments."));
+
+                // 20b. 0-arg function -> echoes `>> sim_zero_args`, runs body, and sets `ans = 77`
+                CHECK(app.editorPanel().openFile(zero_fn_path.as_ref()));
+                drv.Settle(2u);
+                app.session().clearTranscript();
+                const keel::u64 ws_gen0 = app.session().workspaceGeneration();
+                app.editorPanel().runActiveScript(app.session(), false);
+                CHECK(pumpUntil(drv, app, [&]() {
+                    return !app.session().isBusy() && app.session().workspaceGeneration() > ws_gen0;
+                }));
+                drv.Settle(2u);
+                CHECK(app.session().lastEvalResponse().ok);
+                const keel::String tx_zero = app.session().transcript();
+                CHECK(tx_zero.contains(">> sim_zero_args"));
+                CHECK(tx_zero.contains("zero_fn_executed"));
+
+                keel::discard(keel::fs_remove_all(fn_dir.as_ref()));
+            }
+        }
+
         app.session().stop();
     }
 
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 19 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 20 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);
