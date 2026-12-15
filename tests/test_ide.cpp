@@ -4660,15 +4660,28 @@ int main() {
 
         // ── Test 21: Right/Left/Bottom sidebar toggle buttons, session reload, and corrupted tab auto-heal ──
         {
-            // 21a. Close Figures Preview via View menu, save & reload session (clears m_closedHistory),
-            //      then toggleRightSidebar -> docks on the RIGHT, never merged into Current Folder!
+            // 21a. Standard A (VS Code / JetBrains): unchecking Figures Preview via View menu removes it completely;
+            //      toggleRightSidebar() never resurrects disabled View panels (it opens/closes an Empty Edge Slot),
+            //      while re-enabling View -> Figures Preview docks it on the RIGHT (replacing any open empty slot)!
             app.figuresPanel().setColumns(1u);
             app.resetLayout();
             drv.Settle(2u);
             CHECK(app.isRightSidebarOpen());
+            auto clickViewMenuFiguresItem = [&]() -> bool {
+                const auto texts = drv.RenderedTexts();
+                for (keel::usize ti = texts.size(); ti > 0u; --ti) {
+                    const guikit::FoundText& ft = texts[ti - 1u];
+                    if (ft.Text() == "Figures Preview") {
+                        drv.Click(ft.bounds.Center());
+                        return true;
+                    }
+                }
+                return false;
+            };
+
             CHECK(drv.Click("View"));
             drv.Settle(2u);
-            CHECK(drv.Click("Figures Preview"));
+            CHECK(clickViewMenuFiguresItem());
             drv.Settle(2u);
             if (drv.GetContext().GetOpenPopupId().IsValid()) {
                 drv.PressKey(guikit::Key::Escape);
@@ -4684,8 +4697,24 @@ int main() {
             CHECK(!app.isRightSidebarOpen());
             CHECK(!app.dockLayout().HasPanel("figures"));
 
+            // Clicking Right Sidebar toggle opens an empty drop slot, NOT the disabled Figures Preview!
             app.toggleRightSidebar();
             drv.Settle(2u);
+            CHECK(app.isRightSidebarOpen());
+            CHECK(app.dockLayout().HasEmptyEdgeSlot(guikit::DockSide::Right));
+            CHECK(!app.dockLayout().HasPanel("figures"));
+            CHECK(drv.Exists("Drag a panel here"));
+
+            // Re-enabling View -> Figures Preview replaces the open empty right slot and docks on the RIGHT
+            CHECK(drv.Click("View"));
+            drv.Settle(2u);
+            CHECK(clickViewMenuFiguresItem());
+            drv.Settle(2u);
+            if (drv.GetContext().GetOpenPopupId().IsValid()) {
+                drv.PressKey(guikit::Key::Escape);
+                drv.Settle(2u);
+            }
+            CHECK(!app.dockLayout().HasEmptyEdgeSlot(guikit::DockSide::Right));
             CHECK(app.isRightSidebarOpen());
             CHECK(app.dockLayout().HasDockedPanel("figures"));
             const keel::u32 fig_n = app.dockLayout().FindPanelNode("figures");

@@ -116,59 +116,6 @@ bool IdeApp::isDockEdgeOpen(guikit::DockSide side) const noexcept {
     return m_layout.IsEdgeRegionOpen(side, "scripts", "command");
 }
 
-bool IdeApp::reopenClosedDefaultsOnEdge(guikit::DockSide side) {
-    switch (side) {
-        case guikit::DockSide::Left: {
-            const bool need_files = !m_showFiles || !m_layout.HasDockedPanel("files");
-            const bool need_ws = !m_showWorkspace || !m_layout.HasDockedPanel("workspace");
-            if (!need_files && !need_ws) {
-                return false;
-            }
-            if (need_files && need_ws) {
-                m_showFiles = true;
-                m_showWorkspace = true;
-                keel::discard(m_layout.DockPanelToRoot("files", guikit::DockSide::Left, 0.22f));
-                keel::discard(m_layout.DockPanel("workspace", guikit::DockSide::Bottom, "files", 0.50f));
-            } else if (need_files) {
-                m_showFiles = true;
-                keel::discard(m_layout.DockPanelToRoot("files", guikit::DockSide::Left, 0.22f));
-            } else {
-                m_showWorkspace = true;
-                keel::discard(m_layout.DockPanelToRoot("workspace", guikit::DockSide::Left, 0.22f));
-            }
-            configureBuiltinPanelDefaults();
-            return true;
-        }
-        case guikit::DockSide::Bottom: {
-            const bool need_cmd = !m_showCommand || !m_layout.HasDockedPanel("command");
-            if (!need_cmd) {
-                return false;
-            }
-            m_showCommand = true;
-            const keel::u32 scripts_subtree = m_layout.FindGroupSubtree("scripts");
-            if (scripts_subtree != guikit::kDockInvalidNode) {
-                keel::discard(m_layout.MovePanelToNode("command", scripts_subtree, guikit::DockSide::Bottom, 0.30f));
-            } else {
-                keel::discard(m_layout.DockPanelToRoot("command", guikit::DockSide::Bottom, 0.30f));
-            }
-            configureBuiltinPanelDefaults();
-            return true;
-        }
-        case guikit::DockSide::Right: {
-            const bool need_figs = !m_showFigures || !m_layout.HasDockedPanel("figures");
-            if (!need_figs) {
-                return false;
-            }
-            m_showFigures = true;
-            keel::discard(m_layout.DockPanelToRoot("figures", guikit::DockSide::Right, 0.20f));
-            configureBuiltinPanelDefaults();
-            return true;
-        }
-        default:
-            return false;
-    }
-}
-
 void IdeApp::toggleDockEdge(guikit::DockSide side) {
     if (m_layout.HasExpandedPanel()) {
         keel::discard(m_layout.RestoreExpanded());
@@ -179,9 +126,6 @@ void IdeApp::toggleDockEdge(guikit::DockSide side) {
     }
     if (m_layout.HasEdgeRegion(side, "scripts", "command")) {
         keel::discard(m_layout.ToggleEdgeRegion(side, "scripts", "command"));
-        return;
-    }
-    if (reopenClosedDefaultsOnEdge(side)) {
         return;
     }
     const keel::f32 ratio = (side == guikit::DockSide::Right)
@@ -1065,7 +1009,7 @@ void IdeApp::render(
                 .defaultSide = ws_on_left ? guikit::DockSide::Top : guikit::DockSide::Left,
                 .defaultTarget = ws_on_left ? keel::StringRef("workspace") : keel::StringRef{},
                 .defaultRatio = ws_on_left ? 0.50f : 0.22f,
-                .closable = true
+                .closable = false
             })) {
                 m_folder.render(
                     ui,
@@ -1092,7 +1036,7 @@ void IdeApp::render(
                 .defaultSide = files_on_left ? guikit::DockSide::Bottom : guikit::DockSide::Left,
                 .defaultTarget = files_on_left ? keel::StringRef("files") : keel::StringRef{},
                 .defaultRatio = files_on_left ? 0.50f : 0.22f,
-                .closable = true
+                .closable = false
             })) {
                 m_workspace.render(
                     ui,
@@ -1115,7 +1059,7 @@ void IdeApp::render(
                 .dragFlags = guikit::DockDragFlags::ToolPane,
                 .defaultSide = guikit::DockSide::Right,
                 .defaultRatio = 0.20f,
-                .closable = true
+                .closable = false
             })) {
                 m_figuresPanel.render(ui, m_session, FiguresPanelCallbacks{
                     .on_open_figure = [this](keel::i32 fid) {
@@ -1163,7 +1107,7 @@ void IdeApp::render(
                 .defaultSide = guikit::DockSide::Bottom,
                 .defaultTargetGroup = "scripts",
                 .defaultRatio = 0.30f,
-                .closable = true
+                .closable = false
             })) {
                 m_command.render(
                     ui,

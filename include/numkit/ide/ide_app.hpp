@@ -142,7 +142,6 @@ public:
 private:
     void configureBuiltinPanelDefaults();
     void reopenBuiltinPanel(keel::StringRef id);
-    bool reopenClosedDefaultsOnEdge(guikit::DockSide side);
     void healCorruptedToolPaneTabs();
     void dockDocumentTabId(keel::StringRef id, bool activate);
     void applyPendingTheme(guikit::Context& ui, guikit::MainWindow* window);
