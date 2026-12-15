@@ -15,6 +15,7 @@
 #include <numkit/ide/navigation_history.hpp>
 #include <numkit/ide/views/widgets/matrix_grid_view.hpp>
 #include <numkit/ide/views/widgets/struct_inspector_view.hpp>
+#include <numkit/ide/views/widgets/workspace_table_widget.hpp>
 
 namespace numkit::ide {
 
@@ -87,6 +88,7 @@ struct InspectorViewOptions {
     guikit::AxisSize height{guikit::SizeMode::Stretch};
     guikit::Border border{.width = 0.0f, .radius = 0.0f};
     keel::Function<void()> on_popout{};
+    keel::Function<void(keel::StringRef var_name)> on_open_var_in_window{};
     keel::Function<void()> on_toggle_fullscreen{};
     keel::Function<void()> on_close{};
     keel::FunctionRef<void()> on_restart_engine{};
@@ -105,31 +107,44 @@ public:
     VariableInspectorView(const VariableInspectorView&) = delete;
     VariableInspectorView& operator=(const VariableInspectorView&) = delete;
 
+    /// Opens the root Workspace overview table inside the inspector.
+    void openWorkspace();
+
     /// Opens or retargets the inspector onto `root_name` at optional drill-in `path`.
     void openVariable(keel::StringRef root_name, keel::ArrayRef<InspectStep> path = {});
 
     /// Clears the active document if its root variable matches `root_name`.
     void closeVariable(keel::StringRef root_name) noexcept;
 
-    /// Clears the active document.
+    /// Clears the active document and Workspace root state.
     void clear() noexcept;
 
     /// Navigates one level up in the drill-in breadcrumb path; returns true if popped.
     bool goBack(EngineSession& session);
 
-    /// Renders the complete inspector header, hierarchy path toolbar, slice toolbar, and matrix/struct body.
+    /// Renders the complete inspector header, hierarchy path toolbar, slice toolbar, and matrix/struct/workspace body.
     void render(
         guikit::Context& ui,
         EngineSession& session,
         const InspectorViewOptions& opts = {}
     );
 
+    [[nodiscard]] bool isWorkspaceRoot() const noexcept { return m_workspaceRootActive && m_doc == nullptr; }
+    [[nodiscard]] bool hasTarget() const noexcept { return m_workspaceRootActive || m_doc != nullptr; }
     [[nodiscard]] bool hasDocument() const noexcept { return m_doc != nullptr; }
     [[nodiscard]] bool canGoBack() const noexcept { return m_doc != nullptr && !m_doc->path.empty(); }
     [[nodiscard]] bool canHistoryBack() const noexcept { return m_navHistory.canGoBack(); }
     [[nodiscard]] bool canHistoryForward() const noexcept { return m_navHistory.canGoForward(); }
     [[nodiscard]] bool isEditingCell() const noexcept {
         return m_doc != nullptr && m_doc->matrix_view.isEditingCell();
+    }
+    [[nodiscard]] bool isModalBusy() const noexcept {
+        return isEditingCell() || m_workspaceTable.isRenameModalOpen();
+    }
+    [[nodiscard]] VarStatsScope requiredWorkspaceStatsScope() const noexcept {
+        return isWorkspaceRoot()
+            ? requiredVarTableStatsScope(m_listColsMask, m_workspaceTable.sortKey())
+            : VarStatsScope::None;
     }
 
     [[nodiscard]] const InspectorDocument* activeDocument() const noexcept {
@@ -187,6 +202,7 @@ public:
     [[nodiscard]] keel::String buildWindowTitle() const;
 
 private:
+    void navigateToWorkspace(bool record_history);
     void navigateToTarget(
         EngineSession* session,
         keel::StringRef root_name,
@@ -203,12 +219,15 @@ private:
     void populatePathCompletions(
         EngineSession& session,
         guikit::Context& ui,
-        InspectorDocument& doc,
+        const InspectorDocument* doc,
         keel::StringRef query,
         keel::Array<guikit::AddressBarEntry>& out
     );
 
     keel::Arc<bool> m_alive{keel::make_arc<bool>(true)};
+    bool m_workspaceRootActive = false;
+    keel::String m_workspacePathInput{};
+    WorkspaceTableWidget m_workspaceTable{};
     keel::Arc<InspectorDocument> m_doc{};
     keel::Array<keel::Arc<InspectorDocument>> m_retiredDocs{};
     keel::Array<InspectorDepthCache> m_completeCache{};

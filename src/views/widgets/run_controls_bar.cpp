@@ -66,8 +66,7 @@ void RunControlsBar::render(
         .tooltip = "Run Script (F5)",
         .disabled = !can_run,
         .size = guikit::UiSize::Sm,
-        .style = guikit::ButtonStyle::Soft,
-        .variant = guikit::UiVariant::Primary
+        .style = guikit::ButtonStyle::Ghost
     });
     m_runId = run_res.id;
     if (run_res && cb.on_run) {

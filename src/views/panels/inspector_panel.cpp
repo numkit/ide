@@ -5,8 +5,14 @@
 
 namespace numkit::ide {
 
+void InspectorPanel::openWorkspace() {
+    m_open = true;
+    m_view.openWorkspace();
+}
+
 void InspectorPanel::openVariable(keel::StringRef root_name, keel::ArrayRef<InspectStep> path) {
     if (root_name.empty()) {
+        openWorkspace();
         return;
     }
     m_open = true;
@@ -31,27 +37,30 @@ void InspectorPanel::render(
     PopOutCallback on_popout,
     keel::FunctionRef<void()> on_restart_engine
 ) {
-    if (!m_view.hasDocument()) {
+    if (!m_view.hasTarget()) {
         m_open = false;
     }
 
-    // If a text input inside the modal is focused (e.g. inline cell edit or struct field name)
-    // or the inspector is drilled into a nested path, Escape cancels edit / navigates back first.
-    const bool editing_cell = m_open && m_view.isEditingCell();
+    // If a text input inside the modal is focused (e.g. inline cell edit or struct field name),
+    // a child sub-modal is open (e.g. variable Rename), or the inspector is drilled into a nested path,
+    // Escape cancels edit / closes sub-modal / navigates back first.
+    const bool modal_busy = m_open && m_view.isModalBusy();
     const bool editing_text = m_open && ui.WantsTextInput();
     const bool can_go_back = m_open && m_view.canGoBack();
-    if (editing_text && !editing_cell && !ui.GetOpenPopupId().IsValid() && ui.ConsumeKey(guikit::Key::Escape)) {
+    if (editing_text && !modal_busy && !ui.GetOpenPopupId().IsValid() && ui.ConsumeKey(guikit::Key::Escape)) {
         ui.ClearFocus();
     }
 
     bool pending_popout = false;
     keel::String popout_root{};
     keel::Array<InspectStep> popout_path{};
+    bool pending_open_var_window = false;
+    keel::String open_var_window_name{};
 
     if (auto modal = guikit::Modal(ui, m_open, {
         .backdropOpacity = 0.55f,
-        .closeOnBackdrop = !editing_cell,
-        .closeOnEscape = !editing_text && !editing_cell && !can_go_back
+        .closeOnBackdrop = !modal_busy,
+        .closeOnEscape = !editing_text && !modal_busy && !can_go_back
     })) {
         const guikit::Vec2 vp = ui.GetLogicalViewport();
         const keel::f32 max_w = keel::max(240.0f, vp.x - 32.0f);
@@ -87,8 +96,20 @@ void InspectorPanel::render(
                 for (keel::usize i = 0u; i < doc->path.size(); ++i) {
                     popout_path.push_back(doc->path[i].clone());
                 }
+            } else if (m_view.isWorkspaceRoot()) {
+                pending_popout = true;
+                popout_root.clear();
+                popout_path.clear();
             }
         };
+        if (on_popout) {
+            vopts.on_open_var_in_window = [&](keel::StringRef var_name) {
+                if (!var_name.empty()) {
+                    pending_open_var_window = true;
+                    open_var_window_name = keel::String::from(var_name);
+                }
+            };
+        }
         vopts.on_toggle_fullscreen = [this]() {
             m_fullscreen = !m_fullscreen;
         };
@@ -100,10 +121,13 @@ void InspectorPanel::render(
         m_view.render(ui, session, vopts);
     }
 
-    if (pending_popout && on_popout && !popout_root.empty()) {
+    if (pending_open_var_window && on_popout && !open_var_window_name.empty()) {
+        on_popout(open_var_window_name.as_ref(), {});
+    }
+    if (pending_popout && on_popout) {
         on_popout(popout_root.as_ref(), popout_path.as_ref());
         close();
-    } else if (!m_open && m_view.hasDocument()) {
+    } else if (!m_open && m_view.hasTarget()) {
         close();
     }
 }

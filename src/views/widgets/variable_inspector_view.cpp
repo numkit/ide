@@ -20,6 +20,8 @@ namespace numkit::ide {
 
 namespace {
 
+inline constexpr keel::StringRef kWorkspaceHistoryToken = ":workspace";
+
 [[nodiscard]] bool inspectStepsEqual(const InspectStep& a, const InspectStep& b) noexcept {
     if (a.kind != b.kind) {
         return false;
@@ -74,6 +76,18 @@ namespace {
 
 [[nodiscard]] constexpr char asciiLowerInsp(char c) noexcept {
     return (c >= 'A' && c <= 'Z') ? keel::as<char>(c - 'A' + 'a') : c;
+}
+
+[[nodiscard]] bool asciiEqualsIgnoreCaseInsp(keel::StringRef a, keel::StringRef b) noexcept {
+    if (a.size() != b.size()) {
+        return false;
+    }
+    for (keel::usize i = 0u; i < a.size(); ++i) {
+        if (asciiLowerInsp(a[i]) != asciiLowerInsp(b[i])) {
+            return false;
+        }
+    }
+    return true;
 }
 
 [[nodiscard]] bool asciiStartsWithIgnoreCaseInsp(keel::StringRef haystack, keel::StringRef needle) noexcept {
@@ -264,6 +278,21 @@ void updateDepthCacheFromResponse(
 
 } // namespace
 
+void VariableInspectorView::navigateToWorkspace(bool record_history) {
+    if (m_doc != nullptr) {
+        m_retiredDocs.push_back(keel::move(m_doc));
+    }
+    m_workspaceRootActive = true;
+    m_workspacePathInput.clear();
+    if (record_history) {
+        m_navHistory.visit(kWorkspaceHistoryToken);
+    }
+}
+
+void VariableInspectorView::openWorkspace() {
+    navigateToWorkspace(/*record_history=*/true);
+}
+
 void VariableInspectorView::navigateToTarget(
     EngineSession* session,
     keel::StringRef root_name,
@@ -271,9 +300,11 @@ void VariableInspectorView::navigateToTarget(
     bool record_history
 ) {
     if (root_name.empty()) {
+        navigateToWorkspace(record_history);
         return;
     }
 
+    m_workspaceRootActive = false;
     const bool same_root = (m_doc != nullptr && m_doc->root_name == root_name);
     if (same_root) {
         if (inspectPathsEqual(m_doc->path.as_ref(), path)) {
@@ -320,6 +351,7 @@ void VariableInspectorView::navigateToTarget(
 
 void VariableInspectorView::openVariable(keel::StringRef root_name, keel::ArrayRef<InspectStep> path) {
     if (root_name.empty()) {
+        openWorkspace();
         return;
     }
     if (m_doc != nullptr && m_doc->root_name == root_name && m_doc->path.empty() && path.empty()) {
@@ -335,6 +367,8 @@ void VariableInspectorView::closeVariable(keel::StringRef root_name) noexcept {
 }
 
 void VariableInspectorView::clear() noexcept {
+    m_workspaceRootActive = false;
+    m_workspacePathInput.clear();
     if (m_doc != nullptr) {
         m_retiredDocs.push_back(keel::move(m_doc));
     }
@@ -356,6 +390,9 @@ bool VariableInspectorView::goBack(EngineSession& session) {
 }
 
 keel::String VariableInspectorView::buildWindowTitle() const {
+    if (isWorkspaceRoot()) {
+        return keel::String::from("Inspector Workspace");
+    }
     if (m_doc == nullptr || m_doc->root_name.empty()) {
         return keel::String::from("Inspector");
     }
@@ -544,7 +581,7 @@ void VariableInspectorView::prefetchMissingAncestors(EngineSession& session, Ins
 void VariableInspectorView::populatePathCompletions(
     EngineSession& session,
     guikit::Context& ui,
-    InspectorDocument& doc,
+    const InspectorDocument* doc,
     keel::StringRef query,
     keel::Array<guikit::AddressBarEntry>& out
 ) {
@@ -600,7 +637,8 @@ void VariableInspectorView::populatePathCompletions(
         if (!trimmed.empty() && out.size() < kMaxCompletions) {
             const keel::ArrayRef<keel::String> recent = m_navHistory.recent();
             for (keel::usize i = 0u; i < recent.size() && out.size() < kMaxCompletions; ++i) {
-                if (!asciiContainsIgnoreCaseInsp(recent[i].as_ref(), trimmed)) {
+                if (recent[i].as_ref() == kWorkspaceHistoryToken ||
+                    !asciiContainsIgnoreCaseInsp(recent[i].as_ref(), trimmed)) {
                     continue;
                 }
                 bool dup = false;
@@ -634,12 +672,12 @@ void VariableInspectorView::populatePathCompletions(
     const keel::String base_key = formatInspectTargetTitle(base_root.as_ref(), base_path.as_ref());
 
     const InspectorDepthCache* found_slot = nullptr;
-    if (doc.root_name == base_root) {
+    if (doc != nullptr && doc->root_name == base_root) {
         const keel::usize d = base_path.size();
-        if (d < doc.depth_cache.size() &&
-            doc.depth_cache[d].prefix_key == base_key &&
-            doc.depth_cache[d].synced_generation == ws_gen) {
-            found_slot = &doc.depth_cache[d];
+        if (d < doc->depth_cache.size() &&
+            doc->depth_cache[d].prefix_key == base_key &&
+            doc->depth_cache[d].synced_generation == ws_gen) {
+            found_slot = &doc->depth_cache[d];
         }
     }
     if (found_slot == nullptr) {
@@ -769,9 +807,9 @@ void VariableInspectorView::render(
     m_retiredDocs.clear();
 
     const auto ws_vars = session.workspace();
-    if (m_doc == nullptr && !ws_vars.empty()) {
-        // Standalone inspector launched without `--var`: pick the first available workspace variable.
-        openVariable(ws_vars[0u].name.as_ref());
+    if (m_doc == nullptr && !m_workspaceRootActive) {
+        // Standalone inspector launched without `--var`: open the Workspace overview page.
+        openWorkspace();
     }
 
     // Pre-frame sync, Escape breadcrumb step-back, and matrix stats preparation so all bars stay consistent.
@@ -845,6 +883,9 @@ void VariableInspectorView::render(
         has_pending_nav = true;
         pending_nav_record_history = record_hist;
     };
+    auto scheduleWorkspaceNav = [&](bool record_hist) {
+        scheduleNav({}, {}, record_hist);
+    };
 
     auto renderDisconnectedIndicator = [&ui](keel::FunctionRef<void()> on_restart) {
         guikit::Tag(ui, "Engine disconnected", {
@@ -880,7 +921,7 @@ void VariableInspectorView::render(
                 .title = "Inspector",
                 .icon = guikit::Icon::Flash(),
                 .showWindowTitle = false,
-                .centerTitle = target_title.empty(),
+                .centerTitle = false,
                 .showWindowControls = opts.bind_to_window,
                 .bindToWindow = opts.bind_to_window,
                 .allowDrag = opts.bind_to_window,
@@ -894,7 +935,7 @@ void VariableInspectorView::render(
                     const guikit::Vec2 mouse_pos = ui.GetMousePos();
                     bool on_action_btn = false;
 
-                    if (opts.show_popout_button && m_doc != nullptr) {
+                    if (opts.show_popout_button && (m_doc != nullptr || isWorkspaceRoot())) {
                         const guikit::Response btn = guikit::Button(ui, {
                             .icon = guikit::Icon::ExternalLink(),
                             .square = true,
@@ -953,7 +994,7 @@ void VariableInspectorView::render(
             }
         }
 
-        if (m_doc == nullptr) {
+        if (m_doc == nullptr && !m_workspaceRootActive) {
             if (!session.isConnected()) {
                 if (auto disc_bar = guikit::Box(ui, {
                     .direction = guikit::FlexDirection::Row,
@@ -977,7 +1018,7 @@ void VariableInspectorView::render(
                 .justify = guikit::Justify::Center,
                 .width = guikit::SizeMode::Stretch,
                 .height = guikit::SizeMode::Stretch,
-                .background = guikit::StateColor{pal.background}
+                .background = guikit::StateColor{pal.surface}
             })) {
                 guikit::Text(
                     ui,
@@ -990,7 +1031,7 @@ void VariableInspectorView::render(
             return;
         }
 
-        InspectorDocument& doc = *m_doc;
+        const bool on_ws_root = isWorkspaceRoot();
 
         // ── 2. Unified Workspace AddressBar (single source of truth for variable & path navigation) ─
         if (auto nav_bar = guikit::Box(ui, {
@@ -1011,10 +1052,14 @@ void VariableInspectorView::render(
                 .style = guikit::ButtonStyle::Outline
             })) {
                 const keel::StringRef back_expr = m_navHistory.goBack();
-                keel::String parsed_root;
-                keel::Array<InspectStep> parsed_path;
-                if (!back_expr.empty() && parseInspectExpressionPath(back_expr, parsed_root, parsed_path)) {
-                    scheduleNav(parsed_root.as_ref(), parsed_path.as_ref(), false);
+                if (back_expr == kWorkspaceHistoryToken) {
+                    scheduleWorkspaceNav(false);
+                } else {
+                    keel::String parsed_root;
+                    keel::Array<InspectStep> parsed_path;
+                    if (!back_expr.empty() && parseInspectExpressionPath(back_expr, parsed_root, parsed_path)) {
+                        scheduleNav(parsed_root.as_ref(), parsed_path.as_ref(), false);
+                    }
                 }
             }
 
@@ -1027,54 +1072,66 @@ void VariableInspectorView::render(
                 .style = guikit::ButtonStyle::Outline
             })) {
                 const keel::StringRef fwd_expr = m_navHistory.goForward();
-                keel::String parsed_root;
-                keel::Array<InspectStep> parsed_path;
-                if (!fwd_expr.empty() && parseInspectExpressionPath(fwd_expr, parsed_root, parsed_path)) {
-                    scheduleNav(parsed_root.as_ref(), parsed_path.as_ref(), false);
+                if (fwd_expr == kWorkspaceHistoryToken) {
+                    scheduleWorkspaceNav(false);
+                } else {
+                    keel::String parsed_root;
+                    keel::Array<InspectStep> parsed_path;
+                    if (!fwd_expr.empty() && parseInspectExpressionPath(fwd_expr, parsed_root, parsed_path)) {
+                        scheduleNav(parsed_root.as_ref(), parsed_path.as_ref(), false);
+                    }
                 }
             }
 
+            const bool can_step_up = !on_ws_root && m_doc != nullptr &&
+                (!m_doc->path.empty() || opts.show_var_switcher);
             if (guikit::Button(ui, {
                 .icon = guikit::Icon::ArrowUp(),
                 .square = true,
                 .tooltip = "Parent level",
-                .disabled = doc.path.empty(),
+                .disabled = !can_step_up,
                 .size = guikit::UiSize::Sm,
                 .style = guikit::ButtonStyle::Outline
             })) {
-                const keel::usize parent_len = doc.path.size() - 1u;
-                scheduleNav(
-                    doc.root_name.as_ref(),
-                    keel::ArrayRef<InspectStep>(doc.path.data(), parent_len),
-                    true
-                );
+                if (m_doc != nullptr && !m_doc->path.empty()) {
+                    const keel::usize parent_len = m_doc->path.size() - 1u;
+                    scheduleNav(
+                        m_doc->root_name.as_ref(),
+                        keel::ArrayRef<InspectStep>(m_doc->path.data(), parent_len),
+                        true
+                    );
+                } else {
+                    scheduleWorkspaceNav(true);
+                }
             }
 
-            // Build segment views: `[Workspace >] root > step_1 > ... > step_k`
-            const keel::usize seg_offset = opts.show_var_switcher ? 1u : 0u;
-            const keel::usize path_seg_count = 1u + doc.path.size();
+            // Build segment views: `Workspace >` on root page, or `[Workspace >] root > step_1 > ... > step_k`
+            const keel::usize seg_offset = (on_ws_root || opts.show_var_switcher) ? 1u : 0u;
+            const keel::usize path_seg_count = (m_doc != nullptr) ? (1u + m_doc->path.size()) : 0u;
             keel::Array<keel::String> path_labels;
             keel::Array<keel::String> path_prefix_keys;
-            path_labels.reserve(path_seg_count);
-            path_prefix_keys.reserve(path_seg_count);
+            if (m_doc != nullptr) {
+                InspectorDocument& doc = *m_doc;
+                path_labels.reserve(path_seg_count);
+                path_prefix_keys.reserve(path_seg_count);
 
-            path_labels.push_back(doc.root_name.clone());
-            path_prefix_keys.push_back(doc.root_name.clone());
-            for (keel::usize i = 0u; i < doc.path.size(); ++i) {
-                path_labels.push_back(formatSegmentLabel(doc.path[i]));
-                path_prefix_keys.push_back(formatInspectTargetTitle(
-                    doc.root_name.as_ref(),
-                    keel::ArrayRef<InspectStep>(doc.path.data(), i + 1u)
-                ));
+                path_labels.push_back(doc.root_name.clone());
+                path_prefix_keys.push_back(doc.root_name.clone());
+                for (keel::usize i = 0u; i < doc.path.size(); ++i) {
+                    path_labels.push_back(formatSegmentLabel(doc.path[i]));
+                    path_prefix_keys.push_back(formatInspectTargetTitle(
+                        doc.root_name.as_ref(),
+                        keel::ArrayRef<InspectStep>(doc.path.data(), i + 1u)
+                    ));
+                }
             }
 
             keel::Array<guikit::AddressBarSegment> seg_views;
             seg_views.reserve(seg_offset + path_seg_count);
-            if (opts.show_var_switcher) {
+            if (seg_offset > 0u) {
                 seg_views.push_back(guikit::AddressBarSegment{
                     .text = "Workspace",
-                    .tooltip = "Switch workspace variable",
-                    .openChildrenOnClick = true
+                    .tooltip = on_ws_root ? "Workspace overview" : "Open Workspace overview"
                 });
             }
             for (keel::usize i = 0u; i < path_seg_count; ++i) {
@@ -1083,25 +1140,32 @@ void VariableInspectorView::render(
                 });
             }
 
-            const bool last_has_children =
-                findMatchingDepthCache(doc, path_seg_count - 1u, path_prefix_keys[path_seg_count - 1u].as_ref()) != nullptr;
+            const bool last_has_children = on_ws_root
+                ? !ws_vars.empty()
+                : (m_doc != nullptr &&
+                   path_seg_count > 0u &&
+                   findMatchingDepthCache(*m_doc, path_seg_count - 1u, path_prefix_keys[path_seg_count - 1u].as_ref()) != nullptr);
 
             const keel::ArrayRef<keel::String> recent_paths = m_navHistory.recent();
             keel::Array<guikit::AddressBarHistoryItem> hist_views;
             hist_views.reserve(recent_paths.size());
             for (keel::usize i = 0u; i < recent_paths.size(); ++i) {
+                const keel::StringRef entry = recent_paths[i].as_ref();
                 hist_views.push_back(guikit::AddressBarHistoryItem{
-                    .text = recent_paths[i].as_ref()
+                    .text = (entry == kWorkspaceHistoryToken) ? keel::StringRef("Workspace") : entry
                 });
             }
 
+            keel::String& addr_input = on_ws_root ? m_workspacePathInput : m_doc->path_input;
+            const InspectorDocument* doc_ptr = m_doc.get();
+
             const guikit::AddressBarResult bar = guikit::AddressBar(
                 ui,
-                doc.path_input,
+                addr_input,
                 seg_views.as_ref(),
                 hist_views.as_ref(),
                 guikit::AddressBarCallbacks{
-                    .onChildren = [&doc, &path_prefix_keys, ws_vars, seg_offset, &ui](
+                    .onChildren = [doc_ptr, &path_prefix_keys, ws_vars, seg_offset, &ui](
                         keel::usize seg_idx,
                         keel::Array<guikit::AddressBarEntry>& out
                     ) {
@@ -1110,7 +1174,7 @@ void VariableInspectorView::render(
                             bool found_current = false;
                             for (keel::usize i = 0u; i < ws_vars.size(); ++i) {
                                 const WorkspaceVarEntry& v = ws_vars[i];
-                                const bool is_cur = (v.name == doc.root_name);
+                                const bool is_cur = (doc_ptr != nullptr && v.name == doc_ptr->root_name);
                                 if (is_cur) {
                                     found_current = true;
                                 }
@@ -1121,13 +1185,16 @@ void VariableInspectorView::render(
                                     .active = is_cur
                                 });
                             }
-                            if (!found_current && !doc.root_name.empty()) {
+                            if (doc_ptr != nullptr && !found_current && !doc_ptr->root_name.empty()) {
                                 out.push_back(guikit::AddressBarEntry{
-                                    .text = doc.root_name.clone(),
-                                    .value = doc.root_name.clone(),
+                                    .text = doc_ptr->root_name.clone(),
+                                    .value = doc_ptr->root_name.clone(),
                                     .active = true
                                 });
                             }
+                            return;
+                        }
+                        if (doc_ptr == nullptr) {
                             return;
                         }
 
@@ -1136,15 +1203,15 @@ void VariableInspectorView::render(
                             return;
                         }
                         const InspectorDepthCache* slot = findMatchingDepthCache(
-                            doc,
+                            *doc_ptr,
                             depth,
                             path_prefix_keys[depth].as_ref()
                         );
                         if (slot == nullptr) {
                             return;
                         }
-                        const InspectStep* active_next = (depth < doc.path.size())
-                            ? &doc.path[depth]
+                        const InspectStep* active_next = (depth < doc_ptr->path.size())
+                            ? &doc_ptr->path[depth]
                             : nullptr;
                         out.reserve(slot->children.size());
                         for (keel::usize i = 0u; i < slot->children.size(); ++i) {
@@ -1157,11 +1224,11 @@ void VariableInspectorView::render(
                             });
                         }
                     },
-                    .onComplete = [this, &session, &ui, &doc](
+                    .onComplete = [this, &session, &ui, doc_ptr](
                         keel::StringRef query,
                         keel::Array<guikit::AddressBarEntry>& out
                     ) {
-                        populatePathCompletions(session, ui, doc, query, out);
+                        populatePathCompletions(session, ui, doc_ptr, query, out);
                     }
                 },
                 {
@@ -1174,47 +1241,71 @@ void VariableInspectorView::render(
                 }
             );
 
-            if (bar.clickedSegment.has_value() && *bar.clickedSegment >= seg_offset) {
-                const keel::usize target_depth = *bar.clickedSegment - seg_offset;
-                if (target_depth < doc.path.size()) {
-                    scheduleNav(
-                        doc.root_name.as_ref(),
-                        keel::ArrayRef<InspectStep>(doc.path.data(), target_depth),
-                        true
-                    );
+            if (bar.clickedSegment.has_value()) {
+                if (seg_offset > 0u && *bar.clickedSegment == 0u) {
+                    if (!on_ws_root) {
+                        scheduleWorkspaceNav(true);
+                    }
+                } else if (m_doc != nullptr && *bar.clickedSegment >= seg_offset) {
+                    const keel::usize target_depth = *bar.clickedSegment - seg_offset;
+                    if (target_depth < m_doc->path.size()) {
+                        scheduleNav(
+                            m_doc->root_name.as_ref(),
+                            keel::ArrayRef<InspectStep>(m_doc->path.data(), target_depth),
+                            true
+                        );
+                    }
                 }
             } else if (bar.childSegment.has_value() && !bar.selectedChildValue.empty()) {
                 if (seg_offset > 0u && *bar.childSegment == 0u) {
                     scheduleNav(bar.selectedChildValue, {}, true);
-                } else if (*bar.childSegment >= seg_offset) {
+                } else if (m_doc != nullptr && *bar.childSegment >= seg_offset) {
                     const keel::Array<InspectStep> decoded = decodeInspectPath(bar.selectedChildValue);
                     if (!decoded.empty()) {
-                        const keel::usize prefix_len = keel::min(*bar.childSegment - seg_offset, doc.path.size());
+                        const keel::usize prefix_len = keel::min(*bar.childSegment - seg_offset, m_doc->path.size());
                         keel::Array<InspectStep> next_path;
                         next_path.reserve(prefix_len + 1u);
                         for (keel::usize i = 0u; i < prefix_len; ++i) {
-                            next_path.push_back(doc.path[i].clone());
+                            next_path.push_back(m_doc->path[i].clone());
                         }
                         next_path.push_back(decoded[0u].clone());
-                        scheduleNav(doc.root_name.as_ref(), next_path.as_ref(), true);
+                        scheduleNav(m_doc->root_name.as_ref(), next_path.as_ref(), true);
                     }
                 }
             } else if (bar.selectedHistory.has_value() && *bar.selectedHistory < recent_paths.size()) {
-                keel::String parsed_root;
-                keel::Array<InspectStep> parsed_path;
-                if (parseInspectExpressionPath(recent_paths[*bar.selectedHistory].as_ref(), parsed_root, parsed_path)) {
-                    scheduleNav(parsed_root.as_ref(), parsed_path.as_ref(), true);
+                const keel::StringRef chosen = recent_paths[*bar.selectedHistory].as_ref();
+                if (chosen == kWorkspaceHistoryToken) {
+                    scheduleWorkspaceNav(true);
+                } else {
+                    keel::String parsed_root;
+                    keel::Array<InspectStep> parsed_path;
+                    if (parseInspectExpressionPath(chosen, parsed_root, parsed_path)) {
+                        scheduleNav(parsed_root.as_ref(), parsed_path.as_ref(), true);
+                    }
                 }
             } else if (bar.submittedText) {
+                const keel::StringRef trimmed_sub = trimAsciiInsp(addr_input.as_ref());
+                bool has_exact_var = false;
+                for (keel::usize i = 0u; i < ws_vars.size(); ++i) {
+                    if (ws_vars[i].name.as_ref() == trimmed_sub) {
+                        has_exact_var = true;
+                        break;
+                    }
+                }
                 keel::String parsed_root;
                 keel::Array<InspectStep> parsed_path;
-                if (parseInspectExpressionPath(doc.path_input.as_ref(), parsed_root, parsed_path)) {
+                if (!has_exact_var && asciiEqualsIgnoreCaseInsp(trimmed_sub, "Workspace")) {
+                    addr_input.clear();
+                    if (!on_ws_root) {
+                        scheduleWorkspaceNav(true);
+                    }
+                } else if (parseInspectExpressionPath(addr_input.as_ref(), parsed_root, parsed_path)) {
                     scheduleNav(parsed_root.as_ref(), parsed_path.as_ref(), true);
                 } else {
-                    doc.path_input = target_title.clone();
+                    addr_input = target_title.clone();
                 }
-            } else if (!bar.isEditing && doc.path_input != target_title) {
-                doc.path_input = target_title.clone();
+            } else if (!bar.isEditing && addr_input != target_title) {
+                addr_input = target_title.clone();
             }
 
             if (!session.isConnected()) {
@@ -1238,6 +1329,73 @@ void VariableInspectorView::render(
         }
 
         guikit::Separator(ui);
+
+        if (on_ws_root) {
+            const guikit::Border tb_border = guikit::Border{.width = 1.0f, .radius = 0.0f};
+            if (auto tb = guikit::Toolbar(ui, {
+                .style = guikit::ToolbarStyle::Header,
+                .overflow = guikit::ToolbarOverflow::Clip,
+                .gap = 8.0f,
+                .padding = guikit::Padding::Symmetric(10.0f, 0.0f),
+                .border = tb_border,
+                .size = guikit::UiSize::Sm
+            })) {
+                m_workspaceTable.renderFilterAndActionControls(
+                    ui,
+                    session,
+                    guikit::AxisSize::Fixed(220.0f)
+                );
+                tb.Separator();
+                if (renderVarTableToolbarControls(
+                        ui,
+                        "Name",
+                        m_listColsMask,
+                        m_savedListStatsMask,
+                        m_workspaceTable.sortKeyRef(),
+                        m_workspaceTable.sortAscendingRef(),
+                        kDefaultInspectorListColMask
+                    )) {
+                    m_workspaceTable.resetTableColumnsState();
+                }
+                tb.Spacer();
+            }
+
+            if (auto ws_box = guikit::Box(ui, {
+                .direction = guikit::FlexDirection::Column,
+                .gap = 0.0f,
+                .padding = guikit::Padding::All(0.0f),
+                .width = guikit::SizeMode::Stretch,
+                .height = guikit::SizeMode::Stretch,
+                .background = guikit::StateColor{pal.surface}
+            })) {
+                auto inspect_var_fn = [&scheduleNav](keel::StringRef var_name) {
+                    scheduleNav(var_name, {}, true);
+                };
+                auto open_var_win_fn = [&opts](keel::StringRef var_name) {
+                    if (opts.on_open_var_in_window) {
+                        opts.on_open_var_in_window(var_name);
+                    }
+                };
+                WorkspaceTableWidget::InspectCallback open_win_cb{};
+                if (opts.on_open_var_in_window) {
+                    open_win_cb = WorkspaceTableWidget::InspectCallback(open_var_win_fn);
+                }
+                if (m_workspaceTable.renderTable(
+                        ui,
+                        session,
+                        m_listColsMask,
+                        kDefaultInspectorListColMask,
+                        /*inspector_layout=*/true,
+                        WorkspaceTableWidget::InspectCallback(inspect_var_fn),
+                        {},
+                        open_win_cb
+                    )) {
+                    m_savedListStatsMask = 0u;
+                }
+                m_workspaceTable.renderStatusBar(ui, session);
+            }
+        } else {
+        InspectorDocument& doc = *m_doc;
 
         // ── 2b. Unified Inspector Toolbar (always shown for every loaded variable type) ─
         const bool has_toolbar = doc.has_data && doc.error_msg.empty();
@@ -1400,7 +1558,7 @@ void VariableInspectorView::render(
                 .padding = guikit::Padding::All(12.0f),
                 .width = guikit::SizeMode::Stretch,
                 .height = guikit::SizeMode::Stretch,
-                .background = guikit::StateColor{pal.background}
+                .background = guikit::StateColor{pal.surface}
             })) {
                 guikit::Tag(ui, doc.error_msg.as_ref(), {
                     .size = guikit::UiSize::Sm,
@@ -1413,7 +1571,7 @@ void VariableInspectorView::render(
                 .padding = guikit::Padding::All(12.0f),
                 .width = guikit::SizeMode::Stretch,
                 .height = guikit::SizeMode::Stretch,
-                .background = guikit::StateColor{pal.background}
+                .background = guikit::StateColor{pal.surface}
             })) {
                 guikit::Text(ui, "Loading variable...", {
                     .role = guikit::TextRole::BodySmall,
@@ -1520,6 +1678,7 @@ void VariableInspectorView::render(
                     );
                 }
             }
+        }
         }
     }
 

@@ -1492,7 +1492,7 @@ int main() {
         CHECK(drv.Exists("File"));
         CHECK(drv.Exists("Engine"));
         CHECK(drv.Exists("View"));
-        CHECK(drv.Exists("Browse"));
+        CHECK(app.toolbar().workingDirBar().browseButtonId().IsValid());
         CHECK(!drv.Exists("Editor"));             // Flat document tabs: no nested 'Editor' wrapper tab
         CHECK(!drv.Exists("Variable Inspector")); // Flat inspector tabs: no nested wrapper tab
 
@@ -1515,7 +1515,7 @@ int main() {
         const guikit::Rect run_rect = drv.GetBounds(rc.runButtonId());
         const guikit::Rect run_sec_rect = drv.GetBounds(rc.runSectionButtonId());
         const guikit::Rect stop_rect = drv.GetBounds(rc.stopButtonId());
-        const guikit::Rect browse_rect = drv.GetBounds("Browse");
+        const guikit::Rect browse_rect = drv.GetBounds(app.toolbar().workingDirBar().browseButtonId());
         CHECK(title_rect.w > 1.0f && title_rect.y < 34.0f);
         CHECK(file_rect.w > 1.0f && file_rect.y >= 34.0f && file_rect.y < 74.0f);
         CHECK(view_rect.Right() < 260.0f); // Compact MenuBar must fit tightly, never consume half the toolbar
@@ -1759,14 +1759,14 @@ int main() {
         CHECK(close_requested);
 
         // Native desktop mode: Browse opens native SelectFolder dialog
-        CHECK(drv.Click("Browse"));
+        drv.Click(drv.GetBounds(app.toolbar().workingDirBar().browseButtonId()).Center());
         CHECK(native_select_folder_called);
         CHECK(!app.folderPicker().isOpen());
 
         // Web / Virtual FS mode (supportsFileDialogs == false): Browse opens in-app FolderPickerDialog modal
         native_dialogs = false;
         drv.Settle(2u);
-        CHECK(drv.Click("Browse"));
+        drv.Click(drv.GetBounds(app.toolbar().workingDirBar().browseButtonId()).Center());
         CHECK(app.folderPicker().isOpen());
         CHECK(drv.Exists("Choose Working Directory"));
         CHECK(drv.Exists("Select Folder"));
@@ -1779,7 +1779,7 @@ int main() {
         CHECK(drv.Exists("File"));
         CHECK(drv.Exists("Engine"));
         CHECK(drv.Exists("View"));
-        CHECK(drv.Exists("Browse"));
+        CHECK(drv.GetBounds(app.toolbar().workingDirBar().browseButtonId()).w > 1.0f);
         CHECK(!drv.Exists("Editor"));             // Flat document tabs: no nested 'Editor' wrapper tab
         CHECK(!drv.Exists("Variable Inspector")); // Flat inspector tabs: no nested wrapper tab
         CHECK(drv.GetContext().ResolveWindowHitRegion(caption_pt) == guikit::WindowHitRegion::Client);
@@ -2956,7 +2956,7 @@ int main() {
                 }));
 
                 // WorkingDirBar manual typing autocomplete: type `<nav_root>/dir_al`, Down + Enter -> jumps to `dir_alpha`
-                const guikit::Rect browse_r = drv.GetBounds("Browse");
+                const guikit::Rect browse_r = drv.GetBounds(app.toolbar().workingDirBar().browseButtonId());
                 CHECK(browse_r.w > 1.0f && browse_r.x > beta_r.Right() + 40.0f);
                 drv.Click({browse_r.x - 42.0f, beta_r.Center().y});
                 drv.Settle(2u);
@@ -3039,8 +3039,8 @@ int main() {
                 return {};
             };
 
-            // Clicking `Workspace` opens the workspace variable list -> pick `a_nav` from overlay popup!
-            drv.Click(ws_seg_r.Center());
+            // Clicking `>` chevron right of `Workspace` opens the workspace variable list -> pick `a_nav` from overlay popup!
+            drv.Click({ws_seg_r.Right() + 10.0f, ws_seg_r.Center().y});
             drv.Settle(2u);
             const guikit::Rect a_nav_pop_r = findPopupItem("a_nav");
             CHECK(a_nav_pop_r.w > 1.0f);
@@ -3052,8 +3052,8 @@ int main() {
                        drv.Exists("7.0000") && drv.Exists("NOTATION");
             }));
 
-            // Click `Workspace` again -> switch back to `b_nav` from overlay popup
-            drv.Click(ws_seg_r.Center());
+            // Click `>` chevron right of `Workspace` again -> switch back to `b_nav` from overlay popup
+            drv.Click({ws_seg_r.Right() + 10.0f, ws_seg_r.Center().y});
             drv.Settle(2u);
             const guikit::Rect b_nav_pop_r = findPopupItem("b_nav");
             CHECK(b_nav_pop_r.w > 1.0f);
@@ -4875,11 +4875,622 @@ int main() {
             drv.Settle(2u);
         }
 
+        // ── Test 23: Inspector Workspace Overview Page (`Workspace` breadcrumb click vs `>` chevron, Up/Back/Forward, Stats Sync & Esc) ──
+        {
+            keel::discard(app.session().eval("ws_page_mat = [10, 20; 30, 40]; ws_page_str = struct('k', 42);"));
+            CHECK(pumpUntil(drv, app, [&]() {
+                if (app.session().isBusy()) return false;
+                bool has_mat = false;
+                bool has_str = false;
+                const auto ws = app.session().workspace();
+                for (keel::usize i = 0u; i < ws.size(); ++i) {
+                    if (ws[i].name == "ws_page_mat") has_mat = true;
+                    if (ws[i].name == "ws_page_str") has_str = true;
+                }
+                return has_mat && has_str;
+            }));
+
+            // 23a. Open Inspector on `ws_page_str`, then click the `Workspace` breadcrumb text -> navigates to Workspace page (NOT popup!)
+            app.inspectorPanel().openVariable("ws_page_str");
+            CHECK(pumpUntil(drv, app, [&]() {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                return doc && doc->has_data && doc->root_name == "ws_page_str";
+            }));
+            CHECK(app.inspectorPanel().isOpen());
+            CHECK(!app.inspectorPanel().view().isWorkspaceRoot());
+
+            const guikit::Rect insp_title_r = drv.GetBounds("Inspector");
+            CHECK(insp_title_r.w > 1.0f);
+            auto findInspWsCrumb = [&]() -> guikit::Rect {
+                const keel::usize hits = drv.CountText("Workspace");
+                for (keel::usize i = 0u; i < hits; ++i) {
+                    const guikit::Rect cand = drv.GetBounds("Workspace", i);
+                    if (cand.y > insp_title_r.Bottom() && cand.y < insp_title_r.Bottom() + 44.0f) {
+                        return cand;
+                    }
+                }
+                return {};
+            };
+            const guikit::Rect ws_crumb_r = findInspWsCrumb();
+            CHECK(ws_crumb_r.w > 1.0f);
+
+            drv.Click(ws_crumb_r.Center());
+            drv.Settle(2u);
+            CHECK(app.inspectorPanel().isOpen());
+            CHECK(app.inspectorPanel().view().isWorkspaceRoot());
+            CHECK(app.inspectorPanel().activeDocument() == nullptr);
+            CHECK(!drv.GetContext().GetOpenPopupId().IsValid());
+            CHECK(app.inspectorPanel().view().buildWindowTitle() == "Inspector Workspace");
+            // Unified Workspace page toolbar + table are rendered inside the Inspector modal
+            CHECK(drv.Exists("Columns"));
+            CHECK(drv.Exists("Statistics"));
+            CHECK(drv.ContainsText("Sort: Name"));
+            CHECK(drv.Exists("ws_page_mat"));
+            CHECK(drv.Exists("ws_page_str"));
+
+            // 23b. Filter via `Filter variables...` on the Workspace page, then double-click `ws_page_mat` -> drills into `Workspace > ws_page_mat`
+            {
+                guikit::Rect filter_r{};
+                const keel::usize f_hits = drv.CountText("Filter variables...");
+                for (keel::usize i = f_hits; i > 0u; --i) {
+                    const guikit::Rect cand = drv.GetBounds("Filter variables...", i - 1u);
+                    if (cand.y > ws_crumb_r.Bottom() &&
+                        cand.y < ws_crumb_r.Bottom() + 48.0f &&
+                        cand.x > insp_title_r.x - 40.0f) {
+                        filter_r = cand;
+                        break;
+                    }
+                }
+                CHECK(filter_r.w > 1.0f);
+                drv.Click(filter_r.Center());
+                drv.Settle(2u);
+                drv.TypeText("ws_page");
+                drv.Settle(2u);
+                // Workspace page StatusBar immediately reflects filtered count (`2 of N variables`)
+                CHECK(drv.ContainsText("2 of "));
+                CHECK(drv.ContainsText("Double-click or Enter to inspect"));
+                // Release focus from the filter input before testing Escape / row navigation later
+                drv.GetContext().ClearFocus();
+                drv.Settle(1u);
+
+                guikit::Rect mat_row_r{};
+                const keel::usize hits = drv.CountText("ws_page_mat");
+                for (keel::usize i = hits; i > 0u; --i) {
+                    const guikit::Rect cand = drv.GetBounds("ws_page_mat", i - 1u);
+                    if (cand.y > filter_r.Bottom() &&
+                        cand.y < filter_r.Bottom() + 100.0f &&
+                        cand.x > insp_title_r.x - 40.0f &&
+                        cand.x < filter_r.Right()) {
+                        mat_row_r = cand;
+                        break;
+                    }
+                }
+                CHECK(mat_row_r.w > 1.0f);
+                drv.DoubleClick(mat_row_r.Center());
+            }
+            CHECK(pumpUntil(drv, app, [&]() {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                return !app.inspectorPanel().view().isWorkspaceRoot() &&
+                       doc && doc->has_data && doc->root_name == "ws_page_mat" &&
+                       drv.Exists("40.0000");
+            }));
+
+            // 23c. Clicking `↑` (Parent level) from a root variable (`Workspace > ws_page_mat`) steps up to the `Workspace` page;
+            //      then `←` (Back) returns to `ws_page_mat` and `→` (Forward) returns to `Workspace`!
+            const keel::f32 insp_btn_h = drv.GetContext().GetTheme().GetMetrics(guikit::UiSize::Sm).defaultHeight;
+            const guikit::Rect ws_crumb2 = findInspWsCrumb();
+            CHECK(ws_crumb2.w > 1.0f);
+            const keel::f32 insp_bar_left = ws_crumb2.x - 13.0f;
+            const keel::f32 insp_up_cx = insp_bar_left - 4.0f - insp_btn_h * 0.5f;
+            const keel::f32 insp_fwd_cx = insp_up_cx - 4.0f - insp_btn_h;
+            const keel::f32 insp_back_cx = insp_fwd_cx - 4.0f - insp_btn_h;
+
+            drv.Click({insp_up_cx, ws_crumb2.Center().y});
+            drv.Settle(2u);
+            CHECK(app.inspectorPanel().isOpen());
+            CHECK(app.inspectorPanel().view().isWorkspaceRoot());
+
+            drv.Click({insp_back_cx, ws_crumb2.Center().y});
+            CHECK(pumpUntil(drv, app, [&]() {
+                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                return !app.inspectorPanel().view().isWorkspaceRoot() &&
+                       doc && doc->has_data && doc->root_name == "ws_page_mat";
+            }));
+
+            drv.Click({insp_fwd_cx, ws_crumb2.Center().y});
+            drv.Settle(2u);
+            CHECK(app.inspectorPanel().isOpen());
+            CHECK(app.inspectorPanel().view().isWorkspaceRoot());
+
+            // 23d. Clicking `>` chevron on the `Workspace` root page opens the quick variable dropdown menu
+            const guikit::Rect ws_crumb3 = findInspWsCrumb();
+            CHECK(ws_crumb3.w > 1.0f);
+            drv.Click({ws_crumb3.Right() + 10.0f, ws_crumb3.Center().y});
+            drv.Settle(2u);
+            CHECK(drv.GetContext().GetOpenPopupId().IsValid());
+            drv.PressKey(guikit::Key::Escape);
+            drv.Settle(2u);
+            CHECK(!drv.GetContext().GetOpenPopupId().IsValid());
+            // First Escape closed only the dropdown popup, keeping the Inspector Workspace modal open!
+            CHECK(app.inspectorPanel().isOpen());
+            CHECK(app.inspectorPanel().view().isWorkspaceRoot());
+
+            // 23e. Live VarStatsScope sync: collapse Left sidebar so docked WorkspacePanel requests None,
+            //      then toggle `Statistics` on the Inspector Workspace page -> EngineSession receives Full stats!
+            app.toggleLeftSidebar();
+            drv.Settle(2u);
+            CHECK(!app.isLeftSidebarOpen());
+            const keel::u32 saved_mask = app.inspectorPanel().view().listColumnsMask();
+            app.inspectorPanel().view().setListColumnsMask(kDefaultInspectorListColMask);
+            drv.Settle(2u);
+            CHECK(app.session().workspaceStatsScope() == VarStatsScope::None);
+
+            CHECK(drv.Click("Statistics"));
+            CHECK(pumpUntil(drv, app, [&]() {
+                if (app.session().workspaceStatsScope() == VarStatsScope::None) return false;
+                const auto ws = app.session().workspace();
+                for (keel::usize i = 0u; i < ws.size(); ++i) {
+                    if (ws[i].name == "ws_page_mat" && ws[i].stats.has_basic) {
+                        return keel::abs(ws[i].stats.min_val - 10.0) < 1e-9 &&
+                               keel::abs(ws[i].stats.max_val - 40.0) < 1e-9;
+                    }
+                }
+                return false;
+            }));
+
+            app.inspectorPanel().view().setListColumnsMask(saved_mask);
+            app.toggleLeftSidebar();
+            drv.Settle(2u);
+            CHECK(app.isLeftSidebarOpen());
+
+            // 23f. Rename modal validation + Escape isolation inside Inspector Workspace:
+            //      Right-click `ws_page_str` -> `Rename...` auto-focuses input, flags invalid identifier & collision,
+            //      and pressing Escape dismisses only the Rename sub-modal (keeping Inspector Workspace open!).
+            {
+                guikit::Rect str_row_r{};
+                const keel::usize hits = drv.CountText("ws_page_str");
+                for (keel::usize i = hits; i > 0u; --i) {
+                    const guikit::Rect cand = drv.GetBounds("ws_page_str", i - 1u);
+                    if (cand.y > ws_crumb3.Bottom() + 36.0f && cand.x > insp_title_r.x - 40.0f) {
+                        str_row_r = cand;
+                        break;
+                    }
+                }
+                CHECK(str_row_r.w > 1.0f);
+                drv.RightClick(str_row_r.Center());
+                drv.Settle(2u);
+                CHECK(drv.Exists("Rename..."));
+                CHECK(drv.Exists("Inspect in New Window"));
+                CHECK(drv.Click("Rename..."));
+                drv.Settle(2u);
+                CHECK(app.inspectorPanel().view().isModalBusy());
+                // Input auto-focused with selectAllOnFocus -> typing replaces directly!
+                drv.TypeText("123bad");
+                drv.Settle(2u);
+                CHECK(drv.ContainsText("Use a valid identifier"));
+                drv.PressKey(guikit::Key::Enter);
+                drv.Settle(2u);
+                // Invalid identifier MUST NOT commit!
+                CHECK(app.inspectorPanel().view().isModalBusy());
+
+                // First Escape blurs the focused Rename input; second Escape dismisses ONLY the Rename sub-modal!
+                drv.PressKey(guikit::Key::Escape);
+                drv.Settle(2u);
+                if (app.inspectorPanel().view().isModalBusy()) {
+                    drv.PressKey(guikit::Key::Escape);
+                    drv.Settle(2u);
+                }
+                CHECK(!app.inspectorPanel().view().isModalBusy());
+                CHECK(app.inspectorPanel().isOpen());
+                CHECK(app.inspectorPanel().view().isWorkspaceRoot());
+            }
+
+            // 23g. Pressing Escape on the Workspace root page cleanly dismisses the Inspector modal
+            drv.PressKey(guikit::Key::Escape);
+            drv.Settle(2u);
+            CHECK(!app.inspectorPanel().isOpen());
+            CHECK(!app.inspectorPanel().view().hasTarget());
+
+            // 23h. Direct entry points: `View -> Open Variable Inspector` and clickable `N vars (...)` in IdeStatusBar
+            CHECK(drv.Click("View"));
+            drv.Settle(2u);
+            CHECK(drv.Exists("Open Variable Inspector"));
+            CHECK(drv.Click("Open Variable Inspector"));
+            drv.Settle(2u);
+            CHECK(app.inspectorPanel().isOpen());
+            CHECK(app.inspectorPanel().view().isWorkspaceRoot());
+            drv.PressKey(guikit::Key::Escape);
+            drv.Settle(2u);
+            CHECK(!app.inspectorPanel().isOpen());
+
+            guikit::Rect status_vars_r{};
+            for (const guikit::FoundText& ft : drv.RenderedTexts()) {
+                if (ft.Text().contains(" vars (")) {
+                    status_vars_r = ft.bounds;
+                    break;
+                }
+            }
+            CHECK(status_vars_r.w > 1.0f);
+            drv.Click(status_vars_r.Center());
+            drv.Settle(2u);
+            CHECK(app.inspectorPanel().isOpen());
+            CHECK(app.inspectorPanel().view().isWorkspaceRoot());
+            drv.PressKey(guikit::Key::Escape);
+            drv.Settle(2u);
+            CHECK(!app.inspectorPanel().isOpen());
+        }
+
+        // ── Test 24: Compact Toolbar Window Launchers `| [Inspector] [Figure] [Files] |`, Empty Figure Modal & FilesPanel ──
+        {
+            // Close all figures so `session.figures()` is empty -> Figure icon button MUST stay visible & square (no layout jump!)
+            keel::discard(app.session().eval("close all;"));
+            CHECK(pumpUntil(drv, app, [&]() {
+                return !app.session().isBusy() && app.session().figures().empty();
+            }));
+            drv.Settle(2u);
+
+            const guikit::Id insp_id = app.toolbar().inspectorButtonId();
+            const guikit::Id fig_id = app.toolbar().figureButtonId();
+            const guikit::Id files_id = app.toolbar().filesButtonId();
+            const guikit::Id left_id = app.toolbar().leftSidebarButtonId();
+            CHECK(insp_id.IsValid() && fig_id.IsValid() && files_id.IsValid() && left_id.IsValid());
+
+            const guikit::Rect browse_r = drv.GetBounds(app.toolbar().workingDirBar().browseButtonId());
+            const guikit::Rect insp_r = drv.GetBounds(insp_id);
+            const guikit::Rect fig_r = drv.GetBounds(fig_id);
+            const guikit::Rect files_r = drv.GetBounds(files_id);
+            const guikit::Rect left_r = drv.GetBounds(left_id);
+            CHECK(browse_r.w > 1.0f && insp_r.w > 1.0f && fig_r.w > 1.0f && files_r.w > 1.0f && left_r.w > 1.0f);
+            // Compact square buttons (`w == h`) ordered `[Browse] | [Figure] [Inspector] [Files] | [LeftSidebar...]`
+            CHECK(keel::abs(insp_r.w - insp_r.h) < 2.0f);
+            CHECK(keel::abs(fig_r.w - fig_r.h) < 2.0f);
+            CHECK(keel::abs(files_r.w - files_r.h) < 2.0f);
+            CHECK(fig_r.x > browse_r.Right() + 4.0f);
+            CHECK(insp_r.x > fig_r.Right());
+            CHECK(files_r.x > insp_r.Right());
+            CHECK(left_r.x > files_r.Right() + 4.0f);
+
+            // 24a. Clicking Inspector toolbar icon opens Workspace overview modal
+            drv.Click(insp_r.Center());
+            drv.Settle(2u);
+            CHECK(app.inspectorPanel().isOpen());
+            CHECK(app.inspectorPanel().view().isWorkspaceRoot());
+            drv.PressKey(guikit::Key::Escape);
+            drv.Settle(2u);
+            CHECK(!app.inspectorPanel().isOpen());
+
+            // 24b. Clicking Figure toolbar icon when no figures exist opens the empty Figure modal cleanly
+            drv.Click(fig_r.Center());
+            drv.Settle(2u);
+            CHECK(app.figurePanel().isOpen());
+            CHECK(drv.ContainsText("No open figures."));
+            drv.PressKey(guikit::Key::Escape);
+            drv.Settle(2u);
+            CHECK(!app.figurePanel().isOpen());
+
+            // 24c. Collapse sidebars and click Files toolbar icon -> opens full-featured FilesPanel modal;
+            //      creating a script inside FilesPanel opens it in Editor and auto-closes the Files modal!
+            auto f_dir_res = keel::fs_create_temp_dir("nk_files_modal_");
+            CHECK(f_dir_res.is_ok());
+            if (f_dir_res.is_ok()) {
+                const keel::String f_dir = keel::path_normalize(f_dir_res.value());
+                const keel::String sample_m = keel::path_join(f_dir.as_ref(), "from_files_modal.m");
+                const keel::String enter_m = keel::path_join(f_dir.as_ref(), "enter_from_files.m");
+                CHECK(keel::fs_write_text(sample_m.as_ref(), "fm_val = 777;\n").is_ok());
+                CHECK(keel::fs_write_text(enter_m.as_ref(), "ent_val = 888;\n").is_ok());
+                keel::discard(app.session().setCwd(f_dir.as_ref()));
+                CHECK(pumpUntil(drv, app, [&]() {
+                    return keel::path_normalize(app.session().cwd()) == f_dir;
+                }));
+
+                app.toggleLeftSidebar();
+                app.toggleRightSidebar();
+                drv.Settle(2u);
+                CHECK(!app.isLeftSidebarOpen() && !app.isRightSidebarOpen());
+
+                drv.Click(drv.GetBounds(app.toolbar().filesButtonId()).Center());
+                drv.Settle(3u);
+                CHECK(app.filesPanel().isOpen());
+                CHECK(drv.Exists("Files"));
+                CHECK(drv.Exists("Date Modified"));
+                CHECK(drv.Exists("Type"));
+                CHECK(drv.Exists("Size"));
+                CHECK(drv.ContainsText("Sort: Name"));
+                CHECK(drv.ContainsText("Group: None"));
+                CHECK(drv.Exists("from_files_modal.m"));
+                CHECK(drv.Exists("enter_from_files.m"));
+                CHECK(drv.ContainsText("Double-click folder to enter, file to open"));
+
+                // Double-clicking `from_files_modal.m` opens it in Editor and dismisses FilesPanel automatically
+                const guikit::Rect file_row_r = drv.GetBounds("from_files_modal.m");
+                CHECK(file_row_r.w > 1.0f);
+                drv.DoubleClick(file_row_r.Center());
+                drv.Settle(3u);
+                CHECK(!app.filesPanel().isOpen());
+                CHECK(app.editorPanel().activeDocument() != nullptr &&
+                      app.editorPanel().activeDocument()->title == "from_files_modal.m");
+
+                // 24d. Reopen FilesPanel, single-click `enter_from_files.m` to select & focus TreeView,
+                //      then press Enter -> opens `enter_from_files.m` and auto-closes FilesPanel!
+                drv.Click(drv.GetBounds(app.toolbar().filesButtonId()).Center());
+                drv.Settle(3u);
+                CHECK(app.filesPanel().isOpen());
+                const guikit::Rect enter_row_r = drv.GetBounds("enter_from_files.m");
+                CHECK(enter_row_r.w > 1.0f);
+                drv.Click(enter_row_r.Center());
+                drv.Settle(2u);
+                drv.PressKey(guikit::Key::Enter);
+                drv.Settle(3u);
+                CHECK(!app.filesPanel().isOpen());
+                CHECK(app.editorPanel().activeDocument() != nullptr &&
+                      app.editorPanel().activeDocument()->title == "enter_from_files.m");
+
+                app.toggleLeftSidebar();
+                app.toggleRightSidebar();
+                drv.Settle(2u);
+                keel::discard(keel::fs_remove_all(f_dir.as_ref()));
+            }
+        }
+
+        // ── Test 25: VS Code-style Editor Tab Context Menu (`TabResponse()` on inactive tab, Close to Right/Saved/Others/All, Copy Path/Relative, Reveal & Set CWD) ──
+        {
+            auto t_dir_res = keel::fs_create_temp_dir("nk_tab_ctx_");
+            CHECK(t_dir_res.is_ok());
+            if (t_dir_res.is_ok()) {
+                const keel::String t_dir = keel::path_normalize(t_dir_res.value());
+                const keel::String sub_dir = keel::path_join(t_dir.as_ref(), "sub_pkg");
+                CHECK(keel::fs_create_dir(sub_dir.as_ref()).is_ok());
+                const keel::String path_a = keel::path_join(t_dir.as_ref(), "tab_a.m");
+                const keel::String path_b = keel::path_join(sub_dir.as_ref(), "tab_b.m");
+                const keel::String path_c = keel::path_join(t_dir.as_ref(), "tab_c.m");
+                const keel::String path_d = keel::path_join(t_dir.as_ref(), "tab_d.m");
+                CHECK(keel::fs_write_text(path_a.as_ref(), "a = 1;\n").is_ok());
+                CHECK(keel::fs_write_text(path_b.as_ref(), "b = 2;\n").is_ok());
+                CHECK(keel::fs_write_text(path_c.as_ref(), "c = 3;\n").is_ok());
+                CHECK(keel::fs_write_text(path_d.as_ref(), "d = 4;\n").is_ok());
+
+                keel::discard(app.session().setCwd(t_dir.as_ref()));
+                CHECK(pumpUntil(drv, app, [&]() {
+                    return keel::path_normalize(app.session().cwd()) == t_dir;
+                }));
+
+                // Close any leftover tabs first via Ctrl+W loop so our 4 tabs are in clean visual order
+                for (keel::usize guard = 0u; guard < 32u && app.editorPanel().documentCount() > 0u; ++guard) {
+                    drv.GetContext().OnKeyDown(guikit::Key::W, {.ctrl = true});
+                    drv.StepFrame();
+                    drv.GetContext().OnKeyUp(guikit::Key::W, {});
+                    drv.Settle(2u);
+                    if (app.isCloseConfirmOpen()) {
+                        CHECK(drv.Click("Don't Save"));
+                        drv.Settle(2u);
+                    }
+                }
+                CHECK(app.editorPanel().documentCount() == 0u);
+
+                CHECK(app.editorPanel().openFile(path_a.as_ref()));
+                CHECK(app.editorPanel().openFile(path_b.as_ref()));
+                CHECK(app.editorPanel().openFile(path_c.as_ref()));
+                CHECK(app.editorPanel().openFile(path_d.as_ref()));
+                drv.Settle(3u);
+                CHECK(app.editorPanel().documentCount() == 4u);
+
+                // Make `tab_d.m` dirty (`tab_d.m *`), then switch active tab back to `tab_a.m`!
+                if (ScriptDocument* doc_d = app.editorPanel().activeDocument()) {
+                    CHECK(doc_d->title == "tab_d.m");
+                    doc_d->text_doc.Insert(0u, "% dirty\n");
+                }
+                CHECK(app.editorPanel().openFile(path_a.as_ref()));
+                drv.Settle(3u);
+                CHECK(app.editorPanel().activeDocument() != nullptr &&
+                      app.editorPanel().activeDocument()->title == "tab_a.m");
+
+                // 25a. Right-click INACTIVE tab `tab_b.m` -> active tab MUST remain `tab_a.m`!
+                const guikit::Rect tab_b_r = drv.GetBounds("tab_b.m");
+                CHECK(tab_b_r.w > 1.0f);
+                drv.RightClick(tab_b_r.Center());
+                drv.Settle(2u);
+                CHECK(app.editorPanel().activeDocument() != nullptr &&
+                      app.editorPanel().activeDocument()->title == "tab_a.m");
+                CHECK(drv.Exists("Close"));
+                CHECK(drv.Exists("Close Others"));
+                CHECK(drv.Exists("Close to the Right"));
+                CHECK(drv.Exists("Close Saved"));
+                CHECK(drv.Exists("Close All"));
+                CHECK(drv.Exists("Copy Path"));
+                CHECK(drv.Exists("Copy Relative Path"));
+                CHECK(drv.Exists("Reveal in File Explorer"));
+                CHECK(drv.Exists("Reveal in Current Folder"));
+                CHECK(drv.Exists("Set Folder as Working Directory"));
+                CHECK(!drv.Exists("Share"));
+                CHECK(!drv.Exists("Add File to Chat"));
+
+                // Copy Relative Path on inactive `sub_pkg/tab_b.m`
+                drv.GetContext().SetClipboardText("");
+                CHECK(drv.Click("Copy Relative Path"));
+                drv.Settle(2u);
+                {
+                    keel::String expected_rel = keel::String::from("sub_pkg");
+                    expected_rel.push_back(keel::fs_native_sep());
+                    expected_rel.append("tab_b.m");
+                    CHECK(drv.GetContext().GetClipboardText() == expected_rel);
+                }
+                CHECK(app.editorPanel().activeDocument()->title == "tab_a.m");
+
+                // 25b. First click `tab_c.m` inside Current Folder so TreeView records a valid `selectedId`,
+                //      then `Reveal in Current Folder` on `sub_pkg/tab_b.m` -> overrides selection & expands `sub_pkg`!
+                {
+                    const keel::i32 prev_sel = app.folderPanel().selectedRowIndex();
+                    // Click the Current Folder row of `tab_c.m` (left sidebar x < 300)
+                    for (keel::usize occ = 0u; occ < 4u; ++occ) {
+                        const auto cr = drv.FindByText("tab_c.m", occ);
+                        if (!cr.has_value()) break;
+                        if (cr->x < 300.0f) {
+                            drv.Click(cr->Center());
+                            drv.Settle(2u);
+                            break;
+                        }
+                    }
+                    const keel::i32 clicked_sel = app.folderPanel().selectedRowIndex();
+                    CHECK(clicked_sel >= 0 && clicked_sel != prev_sel);
+
+                    drv.RightClick(drv.GetBounds("tab_b.m").Center());
+                    drv.Settle(2u);
+                    CHECK(drv.Click("Reveal in Current Folder"));
+                    drv.Settle(3u);
+                    CHECK(app.folderPanel().selectedRowIndex() >= 0);
+                    CHECK(app.folderPanel().selectedRowIndex() != clicked_sel);
+                    // `tab_b.m` now appears TWICE on screen: once in the editor tab bar and once inside expanded `sub_pkg`!
+                    CHECK(drv.CountText("tab_b.m") >= 2u);
+                }
+
+                // Collapse Left sidebar and run `Reveal in Current Folder` again -> opens FilesPanel modal & reveals `tab_b.m`!
+                app.toggleLeftSidebar();
+                drv.Settle(2u);
+                CHECK(!app.isLeftSidebarOpen());
+                drv.RightClick(drv.GetBounds("tab_b.m").Center());
+                drv.Settle(2u);
+                CHECK(drv.Click("Reveal in Current Folder"));
+                drv.Settle(3u);
+                CHECK(app.filesPanel().isOpen());
+                CHECK(app.filesPanel().folderView().selectedRowIndex() >= 0);
+                drv.PressKey(guikit::Key::Escape);
+                drv.Settle(2u);
+                CHECK(!app.filesPanel().isOpen());
+                app.toggleLeftSidebar();
+                drv.Settle(2u);
+
+                // 25c. Reorder dirty `tab_d.m *` to index 0 (leftmost) in DockLayout, leaving visual order:
+                //      `[tab_d.m *, tab_a.m, tab_b.m, tab_c.m]`.
+                //      Right-click `tab_b.m` -> `Close to the Right` MUST close only `tab_c.m` (NOT `tab_d.m *`!)
+                {
+                    keel::String dock_d_id;
+                    for (keel::usize i = 0u; i < app.editorPanel().documentCount(); ++i) {
+                        if (app.editorPanel().documents()[i]->title == "tab_d.m") {
+                            dock_d_id = app.editorPanel().documents()[i]->dock_id.clone();
+                            break;
+                        }
+                    }
+                    CHECK(!dock_d_id.empty());
+                    const keel::u32 node_idx = app.dockLayout().FindPanelNode(dock_d_id.as_ref());
+                    CHECK(node_idx != guikit::kDockInvalidNode);
+                    CHECK(app.dockLayout().MovePanelToNode(dock_d_id.as_ref(), node_idx, guikit::DockSide::Center, 0.5f, 0u));
+                    drv.Settle(2u);
+                }
+                drv.RightClick(drv.GetBounds("tab_b.m").Center());
+                drv.Settle(2u);
+                CHECK(drv.Click("Close to the Right"));
+                drv.Settle(3u);
+                CHECK(app.editorPanel().documentCount() == 3u);
+                {
+                    bool has_tab_c = false;
+                    for (keel::usize i = 0u; i < app.editorPanel().documentCount(); ++i) {
+                        if (app.editorPanel().documents()[i]->title == "tab_c.m") {
+                            has_tab_c = true;
+                        }
+                    }
+                    CHECK(!has_tab_c);
+                }
+                CHECK(drv.CountText("tab_c.m") == 1u); // only in Current Folder tree, closed from editor tabs
+                CHECK(drv.Exists("tab_d.m *"));
+                CHECK(drv.Exists("tab_a.m"));
+
+                // 25d. `Set Folder as Working Directory` on `tab_b.m` switches engine CWD to `sub_pkg`
+                //      AND reveals `tab_b.m` (row 1 right under `..`) once async CWD syncs!
+                drv.RightClick(drv.GetBounds("tab_b.m").Center());
+                drv.Settle(2u);
+                CHECK(drv.Click("Set Folder as Working Directory"));
+                CHECK(pumpUntil(drv, app, [&]() {
+                    return keel::path_normalize(app.session().cwd()) == keel::path_normalize(sub_dir.as_ref());
+                }));
+                drv.Settle(2u);
+                CHECK(app.folderPanel().selectedRowIndex() == 1);
+
+                // Switching back to parent `t_dir` via `Set Folder as Working Directory` on `tab_a.m` (outside `sub_pkg`!)
+                // defers reveal until `m_rootPath` updates to `t_dir`, then highlights `tab_a.m`!
+                drv.RightClick(drv.GetBounds("tab_a.m").Center());
+                drv.Settle(2u);
+                CHECK(drv.Click("Set Folder as Working Directory"));
+                CHECK(pumpUntil(drv, app, [&]() {
+                    return keel::path_normalize(app.session().cwd()) == t_dir;
+                }));
+                drv.Settle(2u);
+                CHECK(app.folderPanel().selectedRowIndex() >= 2);
+
+                // 25e. `Close Saved` closes `tab_a.m` and `tab_b.m` while preserving dirty `tab_d.m *`!
+                drv.RightClick(drv.GetBounds("tab_a.m").Center());
+                drv.Settle(2u);
+                CHECK(drv.Click("Close Saved"));
+                drv.Settle(3u);
+                CHECK(app.editorPanel().documentCount() == 1u);
+                CHECK(app.editorPanel().activeDocument() != nullptr &&
+                      app.editorPanel().activeDocument()->title == "tab_d.m");
+
+                // 25f. Unsaved-changes confirmation modal (`Cancel`, `Don't Save`, and `Save` + `File -> Close Script`)
+                CHECK(app.editorPanel().openFile(path_a.as_ref()));
+                drv.Settle(2u);
+                CHECK(app.editorPanel().documentCount() == 2u);
+
+                // `Close Others` on `tab_a.m` targets dirty `tab_d.m *` -> opens confirmation modal; `Cancel` aborts close!
+                drv.RightClick(drv.GetBounds("tab_a.m").Center());
+                drv.Settle(2u);
+                CHECK(drv.Click("Close Others"));
+                drv.Settle(2u);
+                CHECK(app.isCloseConfirmOpen());
+                CHECK(drv.ContainsText("Save changes to 'tab_d.m'?"));
+                CHECK(drv.Click("Cancel"));
+                drv.Settle(2u);
+                CHECK(!app.isCloseConfirmOpen());
+                CHECK(app.editorPanel().documentCount() == 2u);
+
+                // `Close Others` -> `Don't Save` discards in-memory edits without touching `path_d` on disk!
+                drv.RightClick(drv.GetBounds("tab_a.m").Center());
+                drv.Settle(2u);
+                CHECK(drv.Click("Close Others"));
+                drv.Settle(2u);
+                CHECK(app.isCloseConfirmOpen());
+                CHECK(drv.Click("Don't Save"));
+                drv.Settle(2u);
+                CHECK(!app.isCloseConfirmOpen());
+                CHECK(app.editorPanel().documentCount() == 1u);
+                CHECK(app.editorPanel().activeDocument()->title == "tab_a.m");
+                {
+                    auto disk_d = keel::fs_read_text(path_d.as_ref());
+                    CHECK(disk_d.is_ok() && disk_d.value() == "d = 4;\n");
+                }
+
+                // Edit `tab_a.m`, invoke `File -> Close Script`, and click `Save` -> writes to disk AND closes tab!
+                app.editorPanel().activeDocument()->text_doc.Insert(0u, "% saved_via_modal\n");
+                drv.Settle(2u);
+                CHECK(drv.Click("File"));
+                drv.Settle(2u);
+                CHECK(drv.Exists("Close All Scripts"));
+                CHECK(drv.Click("Close Script"));
+                drv.Settle(2u);
+                CHECK(app.isCloseConfirmOpen());
+                CHECK(drv.ContainsText("Save changes to 'tab_a.m'?"));
+                CHECK(drv.Click("Save"));
+                drv.Settle(2u);
+                CHECK(!app.isCloseConfirmOpen());
+                CHECK(app.editorPanel().documentCount() == 0u);
+                {
+                    auto disk_a = keel::fs_read_text(path_a.as_ref());
+                    CHECK(disk_a.is_ok() && disk_a.value().as_ref().starts_with("% saved_via_modal\n"));
+                }
+
+                // Restore CWD away from temp dir before deleting temp dir
+                keel::discard(app.session().setCwd(keel::path_dirname(t_dir.as_ref())));
+                CHECK(pumpUntil(drv, app, [&]() {
+                    return keel::path_normalize(app.session().cwd()) != t_dir;
+                }));
+                keel::discard(keel::fs_remove_all(t_dir.as_ref()));
+            }
+        }
+
         app.session().stop();
     }
 
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 22 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 25 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

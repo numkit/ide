@@ -6,6 +6,7 @@
 #include <keel/array.h>
 #include <keel/core.h>
 #include <keel/function.h>
+#include <keel/function_ref.h>
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
@@ -47,12 +48,25 @@ public:
     /// Forces reloading the cached directory tree from the active engine CWD.
     void refresh() noexcept { m_needsReload = true; }
 
+    /// Expands parent subdirectories inside the current CWD, clears active filter, and selects `full_path`.
+    /// When `await_root_dir` is non-empty, defers selection until `displayedPath()` syncs to `await_root_dir`.
+    void revealFile(keel::StringRef full_path, keel::StringRef await_root_dir = {});
+
+    [[nodiscard]] keel::i32 selectedRowIndex() const noexcept { return m_selectedRowIdx; }
+
     void render(
         guikit::Context& ui,
         EngineSession& session,
         OpenFileCallback on_open_file,
-        RunScriptCallback on_run_script = {}
+        RunScriptCallback on_run_script = {},
+        bool modal_layout = false,
+        keel::FunctionRef<void()> on_open_files_modal = {},
+        keel::FunctionRef<void()> on_fs_mutated = {}
     );
+
+    [[nodiscard]] bool isSubModalOpen() const noexcept {
+        return m_newFileOpen || m_newFolderOpen || m_renameOpen;
+    }
 
     [[nodiscard]] keel::StringRef displayedPath() const noexcept { return m_rootPath.as_ref(); }
 
@@ -84,6 +98,7 @@ public:
 
 private:
     void populateDirectory(CachedDirNode& dir_node) const;
+    void expandAncestorsForReveal(keel::Array<keel::Arc<CachedDirNode>>& nodes, keel::StringRef target_norm) const;
     void reloadRootPreservingExpansion(keel::StringRef extra_expand_path = {});
     void syncToCwd(keel::StringRef cwd);
     void syncToCwdIfNeeded(const EngineSession& session);
@@ -119,7 +134,11 @@ private:
     guikit::Id m_newFileBtnId{};
     guikit::Id m_newFolderBtnId{};
     guikit::Id m_refreshBtnId{};
+    guikit::Id m_lastTreeId{};
     guikit::Rect m_lastTreeBounds{};
+    keel::i32 m_selectedRowIdx = -1;
+    keel::String m_pendingRevealPath{};
+    keel::String m_pendingRevealRoot{};
 };
 
 } // namespace numkit::ide

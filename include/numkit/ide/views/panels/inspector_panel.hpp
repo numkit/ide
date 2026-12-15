@@ -18,6 +18,9 @@ class InspectorPanel {
 public:
     using PopOutCallback = keel::Function<void(keel::StringRef root_name, keel::ArrayRef<InspectStep> path)>;
 
+    /// Opens the Variable Inspector modal directly on the Workspace overview page.
+    void openWorkspace();
+
     /// Opens the Variable Inspector modal on `root_name` at the given optional drill-in `path`.
     void openVariable(keel::StringRef root_name, keel::ArrayRef<InspectStep> path = {});
 
@@ -35,9 +38,13 @@ public:
         keel::FunctionRef<void()> on_restart_engine = {}
     );
 
-    [[nodiscard]] bool isOpen() const noexcept { return m_open && m_view.hasDocument(); }
+    [[nodiscard]] bool isOpen() const noexcept { return m_open && m_view.hasTarget(); }
     [[nodiscard]] bool isFullscreen() const noexcept { return m_fullscreen; }
     void setFullscreen(bool fullscreen) noexcept { m_fullscreen = fullscreen; }
+
+    [[nodiscard]] VarStatsScope requiredWorkspaceStatsScope() const noexcept {
+        return isOpen() ? m_view.requiredWorkspaceStatsScope() : VarStatsScope::None;
+    }
 
     [[nodiscard]] const InspectorDocument* activeDocument() const noexcept {
         return isOpen() ? m_view.activeDocument() : nullptr;

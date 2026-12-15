@@ -33,12 +33,14 @@ void FigureToolbar::render(
         .size = guikit::UiSize::Sm
     })) {
         // ── 1. Navigation & Inspection Toolstrip ────────────────────────────
+        const bool has_axes = (active_axes != nullptr);
         auto toolBtn = [&](keel::StringRef label, guikit::Icon ic, FigureTool tool, keel::StringRef tip) {
-            const bool active = (active_tool == tool);
+            const bool active = has_axes && (active_tool == tool);
             if (guikit::Button(ui, {
                 .text = label,
                 .icon = ic,
                 .tooltip = tip,
+                .disabled = !has_axes,
                 .size = guikit::UiSize::Xs,
                 .style = active ? guikit::ButtonStyle::Soft : guikit::ButtonStyle::Ghost,
                 .variant = active ? guikit::UiVariant::Primary : guikit::UiVariant::Default
@@ -194,7 +196,7 @@ void FigureToolbar::render(
             .icon = guikit::Icon::Download(),
             .disabled = (active_fig_id < 0),
             .size = guikit::UiSize::Xs,
-            .style = guikit::ButtonStyle::Soft
+            .style = guikit::ButtonStyle::Ghost
         })) {
             if (exp_menu.Item("Export PNG Image (.png)...")) {
                 if (cb.on_export) cb.on_export(FigureExportFormat::Png);

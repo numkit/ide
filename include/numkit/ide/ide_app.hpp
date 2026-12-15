@@ -17,6 +17,7 @@
 #include <numkit/ide/views/panels/current_folder_panel.hpp>
 #include <numkit/ide/views/panels/figure_panel.hpp>
 #include <numkit/ide/views/panels/figures_panel.hpp>
+#include <numkit/ide/views/panels/files_panel.hpp>
 #include <numkit/ide/views/panels/inspector_panel.hpp>
 #include <numkit/ide/views/panels/script_editor_panel.hpp>
 #include <numkit/ide/views/panels/workspace_panel.hpp>
@@ -55,6 +56,7 @@ public:
     [[nodiscard]] IdeToolbar& toolbar() noexcept { return m_toolbar; }
     [[nodiscard]] const IdeToolbar& toolbar() const noexcept { return m_toolbar; }
     [[nodiscard]] CurrentFolderPanel& folderPanel() noexcept { return m_folder; }
+    [[nodiscard]] FilesPanel& filesPanel() noexcept { return m_filesModal; }
     [[nodiscard]] WorkspacePanel& workspacePanel() noexcept { return m_workspace; }
     [[nodiscard]] FiguresPanel& figuresPanel() noexcept { return m_figuresPanel; }
     [[nodiscard]] ScriptEditorPanel& editorPanel() noexcept { return m_editor; }
@@ -122,24 +124,48 @@ public:
     /// Atomically flushes the current `IdeSessionState` to `sessionFilePath()` (returns false if persistence is disabled).
     bool saveSessionState(const guikit::MainWindow* window = nullptr);
 
-    /// Opens `var_name` using the user's active `Inspect Mode` (`ModalDialog` or `SeparateWindow`).
-    void inspectVariable(keel::StringRef var_name, keel::ArrayRef<InspectStep> path = {});
+    /// Opens `var_name` (or the root `Workspace` overview page when empty) using the active `Inspect Mode`.
+    void inspectVariable(keel::StringRef var_name = {}, keel::ArrayRef<InspectStep> path = {});
 
     /// Launches a standalone `numkit_inspector` window attached directly to the live `numkit` IPC hub.
     /// Falls back to the in-IDE modal if the standalone binary cannot be located.
-    bool openInspectorWindow(keel::StringRef var_name, keel::ArrayRef<InspectStep> path = {});
+    bool openInspectorWindow(keel::StringRef var_name = {}, keel::ArrayRef<InspectStep> path = {});
 
-    /// Opens `fig_id` (`-1` = active `gcf`) using the user's active `Figure Mode` window type (`ModalDialog` or `SeparateWindow`).
+    /// Opens `fig_id` (`-1` = active `gcf` or empty Figure window) using the user's active `Figure Mode`.
     void openFigure(keel::i32 fig_id = -1);
+
+    /// Opens the full-featured Files Browser modal on the current working directory.
+    void openFiles() noexcept { m_filesModal.open(); }
 
     /// Opens or focuses `file` in a dedicated editor tab and jumps to 1-based `(line, col)`.
     bool openScriptLocation(keel::StringRef file, keel::u32 line = 0u, keel::u32 col = 1u);
+
+    /// Reveals `file_path` in the docked `Current Folder` panel (or opens the `Files` modal when collapsed/hidden).
+    void revealFileInCurrentFolder(keel::StringRef file_path);
+
+    /// Returns true when the unsaved-changes confirmation modal is open for a dirty script tab close request.
+    [[nodiscard]] bool isCloseConfirmOpen() const noexcept { return m_closeConfirmOpen; }
 
     /// Launches a standalone `numkit_figure` window attached directly to the live `numkit` IPC hub.
     /// Falls back to the in-IDE modal if the standalone binary cannot be located.
     bool openFigureWindow(keel::i32 fig_id = -1);
 
 private:
+    enum class PendingTabAction : keel::u8 {
+        None = 0u,
+        CloseSingle,
+        CloseOthers,
+        CloseToRight,
+        CloseSaved,
+        CloseAll,
+        RevealInCurrentFolder,
+        SetFolderAsCwd
+    };
+
+    void applyPendingTabAction();
+    void closeDocumentsByIds(keel::ArrayRef<keel::String> close_ids, keel::StringRef anchor_id);
+    void requestCloseDocuments(keel::Array<keel::String>&& candidate_ids, keel::StringRef anchor_id);
+    void renderCloseConfirmModal(guikit::Context& ui, guikit::MainWindow* window);
     void configureBuiltinPanelDefaults();
     void reopenBuiltinPanel(keel::StringRef id);
     void healCorruptedToolPaneTabs();
@@ -172,6 +198,13 @@ private:
 
     guikit::DockLayout m_layout{};
     keel::Array<keel::String> m_trackedDocIds{};
+    PendingTabAction m_pendingTabAction = PendingTabAction::None;
+    keel::String m_pendingTabActionDockId{};
+    keel::String m_pendingTabActionFilePath{};
+    bool m_closeConfirmOpen = false;
+    bool m_pendingConfirmedClose = false;
+    keel::Array<keel::String> m_closeConfirmCandidateIds{};
+    keel::String m_closeConfirmAnchorId{};
     bool m_showFiles = true;
     bool m_showWorkspace = true;
     bool m_showFigures = true;
@@ -206,6 +239,7 @@ private:
     FolderPickerDialog m_folderPicker{};
 
     CurrentFolderPanel m_folder{};
+    FilesPanel m_filesModal{};
     WorkspacePanel m_workspace{};
     FiguresPanel m_figuresPanel{};
     ScriptEditorPanel m_editor{};

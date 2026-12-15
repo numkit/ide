@@ -1,6 +1,7 @@
 #include <numkit/ide/views/panels/current_folder_panel.hpp>
 
 #include <guikit/actions/button.hpp>
+#include <guikit/actions/menu_button.hpp>
 #include <guikit/backend/system_dialogs.hpp>
 #include <guikit/display/heading.hpp>
 #include <guikit/display/tag.hpp>
@@ -11,6 +12,8 @@
 #include <guikit/overlays/context_menu.hpp>
 #include <guikit/overlays/modal.hpp>
 #include <guikit/surfaces/card.hpp>
+#include <guikit/surfaces/status_bar.hpp>
+#include <guikit/surfaces/toolbar.hpp>
 #include <guikit/views/tree_view.hpp>
 #include <keel/algo.h>
 #include <keel/arena.h>
@@ -137,6 +140,25 @@ namespace {
 
 [[nodiscard]] bool isHiddenEntry(keel::StringRef name) noexcept {
     return !name.empty() && name[0] == '.';
+}
+
+[[nodiscard]] keel::StringRef folderSortKeyLabel(FolderSortKey key) noexcept {
+    switch (key) {
+        case FolderSortKey::DateModified: return "Date Modified";
+        case FolderSortKey::Type:         return "Type";
+        case FolderSortKey::Size:         return "Size";
+        case FolderSortKey::Name:
+        default:                          return "Name";
+    }
+}
+
+[[nodiscard]] keel::StringRef folderGroupModeLabel(FolderGroupMode mode) noexcept {
+    switch (mode) {
+        case FolderGroupMode::Type: return "Type";
+        case FolderGroupMode::Size: return "Size";
+        case FolderGroupMode::None:
+        default:                    return "None";
+    }
 }
 
 [[nodiscard]] bool compareNodes(
@@ -277,6 +299,19 @@ void gatherExpandedDirs(
     return false;
 }
 
+[[nodiscard]] bool isStrictSubpathIgnoreCase(keel::StringRef dir_norm, keel::StringRef target_norm) noexcept {
+    while (dir_norm.size() > 1u && dir_norm.back() == '/') {
+        dir_norm = dir_norm.substr(0u, dir_norm.size() - 1u);
+    }
+    if (dir_norm.empty() || target_norm.size() <= dir_norm.size()) {
+        return false;
+    }
+    if (!keel::ascii_equals_ignore_case(target_norm.substr(0u, dir_norm.size()), dir_norm)) {
+        return false;
+    }
+    return (dir_norm.back() == '/') || (target_norm[dir_norm.size()] == '/');
+}
+
 void restoreExpandedDirs(
     keel::Array<keel::Arc<CachedDirNode>>& nodes,
     const keel::Array<keel::String>& expanded_paths
@@ -297,6 +332,31 @@ void restoreExpandedDirs(
 void CurrentFolderPanel::populateDirectory(CachedDirNode& dir_node) const {
     collectEntries(dir_node.full_path.as_ref(), dir_node.children);
     dir_node.loaded = true;
+}
+
+void CurrentFolderPanel::expandAncestorsForReveal(
+    keel::Array<keel::Arc<CachedDirNode>>& nodes,
+    keel::StringRef target_norm
+) const {
+    for (keel::usize i = 0u; i < nodes.size(); ++i) {
+        CachedDirNode& n = *nodes[i];
+        if (n.is_dir && isStrictSubpathIgnoreCase(n.full_path.as_ref(), target_norm)) {
+            n.expanded = true;
+            if (!n.loaded) {
+                populateDirectory(n);
+            }
+            expandAncestorsForReveal(n.children, target_norm);
+        }
+    }
+}
+
+void CurrentFolderPanel::revealFile(keel::StringRef full_path, keel::StringRef await_root_dir) {
+    if (full_path.empty()) {
+        return;
+    }
+    m_pendingRevealPath = keel::path_normalize(full_path);
+    m_pendingRevealRoot = await_root_dir.empty() ? keel::String{} : keel::path_normalize(await_root_dir);
+    m_filter.clear();
 }
 
 void CurrentFolderPanel::reloadRootPreservingExpansion(keel::StringRef extra_expand_path) {
@@ -323,6 +383,12 @@ void CurrentFolderPanel::syncToCwd(keel::StringRef cwd) {
         m_rootPath = norm.clone();
         collectEntries(m_rootPath.as_ref(), m_rootChildren);
         m_needsReload = false;
+        if (!m_pendingRevealRoot.empty() &&
+            !keel::ascii_equals_ignore_case(m_rootPath.as_ref(), m_pendingRevealRoot.as_ref()) &&
+            !keel::fs_same_file(m_rootPath.as_ref(), m_pendingRevealRoot.as_ref())) {
+            m_pendingRevealPath.clear();
+            m_pendingRevealRoot.clear();
+        }
     } else if (m_needsReload) {
         reloadRootPreservingExpansion();
     }
@@ -339,7 +405,10 @@ void CurrentFolderPanel::render(
     guikit::Context& ui,
     EngineSession& session,
     OpenFileCallback on_open_file,
-    RunScriptCallback on_run_script
+    RunScriptCallback on_run_script,
+    bool modal_layout,
+    keel::FunctionRef<void()> on_open_files_modal,
+    keel::FunctionRef<void()> on_fs_mutated
 ) {
     syncToCwdIfNeeded(session);
 
@@ -347,6 +416,7 @@ void CurrentFolderPanel::render(
         enum class Kind : keel::u8 {
             None = 0,
             SetCwd,
+            OpenFilesModal,
             OpenFile,
             RunFile,
             LoadMat,
@@ -391,72 +461,141 @@ void CurrentFolderPanel::render(
         }
     };
 
+    auto renderFilterAndActionButtons = [&](guikit::AxisSize filter_w) {
+        guikit::InputFieldOptions filter_opts;
+        filter_opts.placeholder = "Filter files...";
+        filter_opts.prefix.icon = guikit::Icon::Search();
+        filter_opts.clearable = true;
+        filter_opts.size = guikit::UiSize::Sm;
+        filter_opts.width = filter_w;
+        keel::discard(guikit::InputField(ui, m_filter, filter_opts));
+
+        const guikit::Response nf_btn = guikit::Button(ui, {
+            .icon = guikit::Icon::Plus(),
+            .square = true,
+            .tooltip = "New File...",
+            .disabled = m_rootPath.empty(),
+            .size = guikit::UiSize::Sm,
+            .style = guikit::ButtonStyle::Ghost
+        });
+        m_newFileBtnId = nf_btn.id;
+        if (nf_btn) {
+            action.kind = PendingAction::Kind::StartNewFile;
+            action.path = m_rootPath.clone();
+        }
+
+        const guikit::Response nd_btn = guikit::Button(ui, {
+            .icon = guikit::Icon::Folder(),
+            .square = true,
+            .tooltip = "New Folder...",
+            .disabled = m_rootPath.empty(),
+            .size = guikit::UiSize::Sm,
+            .style = guikit::ButtonStyle::Ghost
+        });
+        m_newFolderBtnId = nd_btn.id;
+        if (nd_btn) {
+            action.kind = PendingAction::Kind::StartNewFolder;
+            action.path = m_rootPath.clone();
+        }
+
+        const guikit::Response ref_btn = guikit::Button(ui, {
+            .icon = guikit::Icon::Refresh(),
+            .square = true,
+            .tooltip = "Refresh folder",
+            .size = guikit::UiSize::Sm,
+            .style = guikit::ButtonStyle::Ghost
+        });
+        m_refreshBtnId = ref_btn.id;
+        if (ref_btn) {
+            m_needsReload = true;
+        }
+    };
+
     if (auto root = guikit::Column(ui, {
-        .gap = 6.0f,
-        .padding = guikit::Padding::All(6.0f),
+        .gap = modal_layout ? 0.0f : 6.0f,
+        .padding = modal_layout ? guikit::Padding::All(0.0f) : guikit::Padding::All(6.0f),
         .width = guikit::SizeMode::Stretch,
         .height = guikit::SizeMode::Stretch
     })) {
-        // ── 1. Unified Compact Filter + File/Folder/Refresh/View Actions ────
-        if (auto top_row = guikit::Row(ui, {
-            .gap = 3.0f,
-            .align = guikit::Alignment::Center,
-            .width = guikit::SizeMode::Stretch
-        })) {
-            guikit::InputFieldOptions filter_opts;
-            filter_opts.placeholder = "Filter files...";
-            filter_opts.prefix.icon = guikit::Icon::Search();
-            filter_opts.clearable = true;
-            filter_opts.size = guikit::UiSize::Sm;
-            filter_opts.width = guikit::SizeMode::Stretch;
-            keel::discard(guikit::InputField(ui, m_filter, filter_opts));
+        // ── 1. Unified Filter + File/Folder/Refresh/View Actions ────────────
+        if (modal_layout) {
+            if (auto tb = guikit::Toolbar(ui, {
+                .style = guikit::ToolbarStyle::Header,
+                .overflow = guikit::ToolbarOverflow::Clip,
+                .gap = 8.0f,
+                .padding = guikit::Padding::Symmetric(10.0f, 0.0f),
+                .border = guikit::Border{.width = 1.0f, .radius = 0.0f},
+                .size = guikit::UiSize::Sm
+            })) {
+                renderFilterAndActionButtons(guikit::AxisSize::Fixed(220.0f));
+                tb.Separator();
 
-            const guikit::Response nf_btn = guikit::Button(ui, {
-                .icon = guikit::Icon::Plus(),
-                .square = true,
-                .tooltip = "New File...",
-                .disabled = m_rootPath.empty(),
-                .size = guikit::UiSize::Sm,
-                .style = guikit::ButtonStyle::Ghost
-            });
-            m_newFileBtnId = nf_btn.id;
-            if (nf_btn) {
-                action.kind = PendingAction::Kind::StartNewFile;
-                action.path = m_rootPath.clone();
+                if (auto col_menu = guikit::MenuButton(ui, {
+                    .text = "Columns",
+                    .trailingIcon = guikit::Icon::ChevronDown(),
+                    .tooltip = "Show or hide file metadata columns",
+                    .size = guikit::UiSize::Sm,
+                    .style = guikit::ButtonStyle::Outline
+                })) {
+                    keel::discard(col_menu.Checkbox("Date Modified", m_showDateModified, {.keepOpen = true}));
+                    keel::discard(col_menu.Checkbox("Type", m_showType, {.keepOpen = true}));
+                    keel::discard(col_menu.Checkbox("Size", m_showSize, {.keepOpen = true}));
+                    col_menu.Separator();
+                    keel::discard(col_menu.Checkbox("Hidden Files", m_showHiddenFiles, {.keepOpen = true}));
+                }
+
+                if (auto sort_menu = guikit::MenuButton(ui, {
+                    .text = ui.Format("Sort: {}", folderSortKeyLabel(m_sortKey)),
+                    .trailingIcon = guikit::Icon::ChevronDown(),
+                    .tooltip = "Sort files and folders",
+                    .size = guikit::UiSize::Sm,
+                    .style = guikit::ButtonStyle::Outline
+                })) {
+                    keel::discard(sort_menu.Radio("Name", m_sortKey, FolderSortKey::Name));
+                    keel::discard(sort_menu.Radio("Date Modified", m_sortKey, FolderSortKey::DateModified));
+                    keel::discard(sort_menu.Radio("Type", m_sortKey, FolderSortKey::Type));
+                    keel::discard(sort_menu.Radio("Size", m_sortKey, FolderSortKey::Size));
+                    sort_menu.Separator();
+                    keel::discard(sort_menu.Radio("Ascending", m_sortAsc, true));
+                    keel::discard(sort_menu.Radio("Descending", m_sortAsc, false));
+                }
+
+                if (auto grp_menu = guikit::MenuButton(ui, {
+                    .text = ui.Format("Group: {}", folderGroupModeLabel(m_groupMode)),
+                    .trailingIcon = guikit::Icon::ChevronDown(),
+                    .tooltip = "Group files by category or size",
+                    .size = guikit::UiSize::Sm,
+                    .style = guikit::ButtonStyle::Outline
+                })) {
+                    keel::discard(grp_menu.Radio("None", m_groupMode, FolderGroupMode::None));
+                    grp_menu.Separator();
+                    keel::discard(grp_menu.Radio("Type", m_groupMode, FolderGroupMode::Type));
+                    keel::discard(grp_menu.Radio("Size", m_groupMode, FolderGroupMode::Size));
+                }
+
+                if (!m_errorMsg.empty()) {
+                    guikit::Tag(ui, m_errorMsg.as_ref(), {
+                        .size = guikit::UiSize::Sm,
+                        .variant = guikit::UiVariant::Danger
+                    });
+                }
+                tb.Spacer();
+            }
+        } else {
+            if (auto top_row = guikit::Row(ui, {
+                .gap = 3.0f,
+                .align = guikit::Alignment::Center,
+                .width = guikit::SizeMode::Stretch
+            })) {
+                renderFilterAndActionButtons(guikit::SizeMode::Stretch);
             }
 
-            const guikit::Response nd_btn = guikit::Button(ui, {
-                .icon = guikit::Icon::Folder(),
-                .square = true,
-                .tooltip = "New Folder...",
-                .disabled = m_rootPath.empty(),
-                .size = guikit::UiSize::Sm,
-                .style = guikit::ButtonStyle::Ghost
-            });
-            m_newFolderBtnId = nd_btn.id;
-            if (nd_btn) {
-                action.kind = PendingAction::Kind::StartNewFolder;
-                action.path = m_rootPath.clone();
+            if (!m_errorMsg.empty()) {
+                guikit::Tag(ui, m_errorMsg.as_ref(), {
+                    .size = guikit::UiSize::Sm,
+                    .variant = guikit::UiVariant::Danger
+                });
             }
-
-            const guikit::Response ref_btn = guikit::Button(ui, {
-                .icon = guikit::Icon::Refresh(),
-                .square = true,
-                .tooltip = "Refresh folder",
-                .size = guikit::UiSize::Sm,
-                .style = guikit::ButtonStyle::Ghost
-            });
-            m_refreshBtnId = ref_btn.id;
-            if (ref_btn) {
-                m_needsReload = true;
-            }
-        }
-
-        if (!m_errorMsg.empty()) {
-            guikit::Tag(ui, m_errorMsg.as_ref(), {
-                .size = guikit::UiSize::Sm,
-                .variant = guikit::UiVariant::Danger
-            });
         }
 
         // ── 2. Persistent Column Header (`Name` always visible + optional `Show` columns) ──
@@ -477,7 +616,7 @@ void CurrentFolderPanel::render(
         if (m_showDateModified) {
             cols[col_count] = {
                 .title = "Date Modified",
-                .width = 114.0f,
+                .width = modal_layout ? 148.0f : 114.0f,
                 .minWidth = 84.0f,
                 .sortable = true
             };
@@ -486,7 +625,7 @@ void CurrentFolderPanel::render(
         if (m_showType) {
             cols[col_count] = {
                 .title = "Type",
-                .width = 84.0f,
+                .width = modal_layout ? 112.0f : 84.0f,
                 .minWidth = 56.0f,
                 .sortable = true
             };
@@ -495,7 +634,7 @@ void CurrentFolderPanel::render(
         if (m_showSize) {
             cols[col_count] = {
                 .title = "Size",
-                .width = 68.0f,
+                .width = modal_layout ? 92.0f : 68.0f,
                 .minWidth = 50.0f,
                 .align = guikit::Alignment::End,
                 .sortable = true
@@ -515,10 +654,97 @@ void CurrentFolderPanel::render(
             : guikit::TableSortDirection::Descending;
 
         // ── 3. Virtualized Directory Tree ───────────────────────────────────
+        const keel::StringRef parent_dir = keel::path_dirname(m_rootPath.as_ref());
+        const bool has_parent_dir = !m_rootPath.empty() &&
+                                    !parent_dir.empty() &&
+                                    parent_dir != m_rootPath.as_ref();
+
+        auto collectSortedVisible = [&](
+            keel::Array<keel::Arc<CachedDirNode>>& src,
+            keel::Array<keel::usize>& out_idx
+        ) {
+            out_idx.clear();
+            out_idx.reserve(src.size());
+            for (keel::usize i = 0u; i < src.size(); ++i) {
+                if (!m_showHiddenFiles && isHiddenEntry(src[i]->name.as_ref())) {
+                    continue;
+                }
+                out_idx.push_back(i);
+            }
+            keel::sort(out_idx.begin(), out_idx.end(), [&](keel::usize ia, keel::usize ib) {
+                return compareNodes(*src[ia], *src[ib], m_sortKey, m_sortAsc);
+            });
+        };
+
+        bool revealed_this_frame = false;
+        const bool root_ready_for_reveal =
+            m_pendingRevealRoot.empty() ||
+            (!m_rootPath.empty() &&
+             (keel::ascii_equals_ignore_case(m_rootPath.as_ref(), m_pendingRevealRoot.as_ref()) ||
+              keel::fs_same_file(m_rootPath.as_ref(), m_pendingRevealRoot.as_ref())));
+
+        if (!m_pendingRevealPath.empty() && root_ready_for_reveal) {
+            expandAncestorsForReveal(m_rootChildren, m_pendingRevealPath.as_ref());
+            keel::i32 cur_idx = (has_parent_dir && m_filter.empty()) ? 1 : 0;
+            keel::i32 found_idx = -1;
+            const keel::StringRef target_rev = m_pendingRevealPath.as_ref();
+
+            auto scanNode = [&](auto& self_scan, CachedDirNode& node) -> void {
+                const keel::i32 this_idx = cur_idx++;
+                if (found_idx < 0 && keel::ascii_equals_ignore_case(node.full_path.as_ref(), target_rev)) {
+                    found_idx = this_idx;
+                }
+                if (node.is_dir && node.expanded) {
+                    if (!node.loaded) {
+                        populateDirectory(node);
+                    }
+                    keel::Array<keel::usize> child_order;
+                    collectSortedVisible(node.children, child_order);
+                    for (keel::usize ci = 0u; ci < child_order.size(); ++ci) {
+                        self_scan(self_scan, *node.children[child_order[ci]]);
+                    }
+                }
+            };
+
+            keel::Array<keel::usize> rev_root_order;
+            collectSortedVisible(m_rootChildren, rev_root_order);
+            if (m_groupMode == FolderGroupMode::None) {
+                for (keel::usize ri = 0u; ri < rev_root_order.size(); ++ri) {
+                    scanNode(scanNode, *m_rootChildren[rev_root_order[ri]]);
+                }
+            } else {
+                constexpr keel::usize kMaxBuckets = 5u;
+                for (keel::usize b = 0u; b < kMaxBuckets; ++b) {
+                    keel::usize bucket_count = 0u;
+                    for (keel::usize ri = 0u; ri < rev_root_order.size(); ++ri) {
+                        if (classifyGroupBucket(*m_rootChildren[rev_root_order[ri]], m_groupMode) == b) {
+                            ++bucket_count;
+                        }
+                    }
+                    if (bucket_count == 0u) continue;
+                    ++cur_idx; // Group header row
+                    for (keel::usize ri = 0u; ri < rev_root_order.size(); ++ri) {
+                        CachedDirNode& child = *m_rootChildren[rev_root_order[ri]];
+                        if (classifyGroupBucket(child, m_groupMode) == b) {
+                            scanNode(scanNode, child);
+                        }
+                    }
+                }
+            }
+            if (found_idx >= 0) {
+                m_selectedRowIdx = found_idx;
+                revealed_this_frame = true;
+            }
+            m_pendingRevealPath.clear();
+            m_pendingRevealRoot.clear();
+        }
+
         guikit::TreeViewOptions tv_opts;
         tv_opts.columns = keel::ArrayRef<guikit::TableColumn>(cols, col_count);
         tv_opts.stickyHeader = true;
         tv_opts.resizableColumns = has_extra_cols;
+        tv_opts.selectedIndex = m_selectedRowIdx;
+        tv_opts.scrollToSelected = revealed_this_frame;
         tv_opts.sortColumn = bound_sort_col;
         tv_opts.sortDirection = bound_sort_dir;
         tv_opts.guides = guikit::TreeGuides::Connected;
@@ -527,11 +753,6 @@ void CurrentFolderPanel::render(
         tv_opts.size = guikit::UiSize::Sm;
         tv_opts.width = guikit::SizeMode::Stretch;
         tv_opts.height = guikit::SizeMode::Stretch;
-
-        const keel::StringRef parent_dir = keel::path_dirname(m_rootPath.as_ref());
-        const bool has_parent_dir = !m_rootPath.empty() &&
-                                    !parent_dir.empty() &&
-                                    parent_dir != m_rootPath.as_ref();
 
         keel::Arena& arena = ui.GetArena();
         bool item_right_clicked = false;
@@ -562,8 +783,17 @@ void CurrentFolderPanel::render(
             }
         };
 
+        const bool tree_enter_pressed =
+            m_lastTreeId.IsValid() &&
+            ui.IsFocused(m_lastTreeId) &&
+            !ui.WantsTextInput() &&
+            !ui.GetOpenPopupId().IsValid() &&
+            (ui.IsKeyPressed(guikit::Key::Enter) || ui.IsKeyPressed(guikit::Key::NumpadEnter));
+        const bool tree_ctrl_enter = tree_enter_pressed && ui.GetKeyModifiers().ctrl;
+
         if (auto tree = guikit::TreeView(ui, tv_opts)) {
             tree_id = tree.GetId();
+            m_lastTreeId = tree_id;
 
             if (tree.SortChanged() &&
                 bound_sort_col >= 0 && keel::as<keel::usize>(bound_sort_col) < col_count) {
@@ -581,7 +811,7 @@ void CurrentFolderPanel::render(
                 if (up_row) {
                     emitTrailingMetaCells(nullptr);
                 }
-                if (up_row->doubleClicked) {
+                if (up_row->doubleClicked || (tree_enter_pressed && up_row.selected)) {
                     action.kind = PendingAction::Kind::SetCwd;
                     action.path = keel::String::from(parent_dir);
                 }
@@ -603,23 +833,6 @@ void CurrentFolderPanel::render(
                 }
             }
 
-            auto collectSortedVisible = [&](
-                keel::Array<keel::Arc<CachedDirNode>>& src,
-                keel::Array<keel::usize>& out_idx
-            ) {
-                out_idx.clear();
-                out_idx.reserve(src.size());
-                for (keel::usize i = 0u; i < src.size(); ++i) {
-                    if (!m_showHiddenFiles && isHiddenEntry(src[i]->name.as_ref())) {
-                        continue;
-                    }
-                    out_idx.push_back(i);
-                }
-                keel::sort(out_idx.begin(), out_idx.end(), [&](keel::usize ia, keel::usize ib) {
-                    return compareNodes(*src[ia], *src[ib], m_sortKey, m_sortAsc);
-                });
-            };
-
             auto emitNodeEntry = [&](auto& self_fn, CachedDirNode& node) -> void {
                 auto scope_id = ui.IdScope(node.full_path.as_ref());
 
@@ -633,7 +846,7 @@ void CurrentFolderPanel::render(
                             emitTrailingMetaCells(&node);
                         });
                     }
-                    if (item->doubleClicked) {
+                    if (item->doubleClicked || (tree_ctrl_enter && item.selected)) {
                         action.kind = PendingAction::Kind::SetCwd;
                         action.path = node.full_path.clone();
                     }
@@ -697,7 +910,7 @@ void CurrentFolderPanel::render(
                     if (leaf) {
                         emitTrailingMetaCells(&node);
                     }
-                    if (leaf->doubleClicked) {
+                    if (leaf->doubleClicked || (tree_enter_pressed && leaf.selected)) {
                         if (ext == ".mat") {
                             action.kind = PendingAction::Kind::LoadMat;
                             action.path = node.full_path.clone();
@@ -861,6 +1074,12 @@ void CurrentFolderPanel::render(
 
         ui.PushId("cf_bg_menu");
         if (auto bg_menu = guikit::ContextMenuOnRightClick(ui, body_res, {.size = guikit::UiSize::Sm})) {
+            if (!modal_layout && on_open_files_modal) {
+                if (bg_menu.Item("Open in Files Browser", {.icon = guikit::Icon::Folder()})) {
+                    action.kind = PendingAction::Kind::OpenFilesModal;
+                }
+                bg_menu.Separator();
+            }
             if (bg_menu.Item("Open Current Folder in Explorer", {
                 .icon = guikit::Icon::ExternalLink(),
                 .disabled = m_rootPath.empty() || !guikit::SupportsFileManagerReveal(ui)
@@ -946,6 +1165,9 @@ void CurrentFolderPanel::render(
                                 m_errorMsg = keel::String::from("Failed to create file");
                             } else {
                                 m_errorMsg.clear();
+                                if (on_fs_mutated) {
+                                    on_fs_mutated();
+                                }
                             }
                         }
                         reloadRootPreservingExpansion(base_dir);
@@ -1005,6 +1227,9 @@ void CurrentFolderPanel::render(
                             m_errorMsg.clear();
                             reloadRootPreservingExpansion(base_dir);
                             m_newFolderOpen = false;
+                            if (on_fs_mutated) {
+                                on_fs_mutated();
+                            }
                         }
                     }
                 }
@@ -1051,16 +1276,76 @@ void CurrentFolderPanel::render(
                         } else {
                             m_errorMsg.clear();
                             m_needsReload = true;
+                            if (on_fs_mutated) {
+                                on_fs_mutated();
+                            }
                         }
                         m_renameOpen = false;
                     }
                 }
             }
         }
+
+        if (modal_layout) {
+            keel::usize dir_count = 0u;
+            keel::usize file_count = 0u;
+            keel::u64 file_bytes = 0u;
+            for (keel::usize i = 0u; i < m_rootChildren.size(); ++i) {
+                const CachedDirNode& n = *m_rootChildren[i];
+                if (!m_showHiddenFiles && isHiddenEntry(n.name.as_ref())) {
+                    continue;
+                }
+                if (!m_filter.empty() &&
+                    keel::utf8_find_case_insensitive(n.name.as_ref(), m_filter.as_ref()) == keel::kInvalidIndex) {
+                    continue;
+                }
+                if (n.is_dir) {
+                    ++dir_count;
+                } else {
+                    ++file_count;
+                    file_bytes += n.size_bytes;
+                }
+            }
+
+            if (auto sb = guikit::StatusBar(ui, {.size = guikit::UiSize::Sm})) {
+                sb.Segment({
+                    .text = ui.Format(
+                        "{} {}, {} {}",
+                        dir_count,
+                        dir_count == 1u ? "folder" : "folders",
+                        file_count,
+                        file_count == 1u ? "file" : "files"
+                    ),
+                    .priority = 10
+                });
+                sb.Separator();
+                sb.Segment({
+                    .text = formatFileSize(file_bytes, false, arena),
+                    .priority = 5
+                });
+                if (!m_filter.empty()) {
+                    sb.Separator();
+                    sb.Segment({
+                        .text = ui.Format("Filter: \"{}\"", m_filter),
+                        .priority = 0
+                    });
+                }
+                sb.Spacer();
+                sb.Segment({
+                    .text = "Double-click folder to enter, file to open",
+                    .priority = -2
+                });
+            }
+        }
     }
 
     // Apply deferred action safely outside tree iteration
     switch (action.kind) {
+        case PendingAction::Kind::OpenFilesModal:
+            if (on_open_files_modal) {
+                on_open_files_modal();
+            }
+            break;
         case PendingAction::Kind::SetCwd:
             keel::discard(session.setCwd(action.path.as_ref()));
             m_needsReload = true;
@@ -1111,6 +1396,9 @@ void CurrentFolderPanel::render(
             } else {
                 m_errorMsg.clear();
                 m_needsReload = true;
+                if (on_fs_mutated) {
+                    on_fs_mutated();
+                }
             }
             break;
         }

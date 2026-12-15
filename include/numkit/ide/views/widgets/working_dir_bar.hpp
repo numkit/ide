@@ -43,6 +43,8 @@ public:
         return m_history.recentRevision();
     }
 
+    [[nodiscard]] guikit::Id browseButtonId() const noexcept { return m_browseBtnId; }
+
 private:
     struct CachedDirEntry {
         keel::String name{};
@@ -61,6 +63,7 @@ private:
     keel::Array<CachedDirEntry> m_completeCacheEntries{};
     NavigationHistory m_history{};
     keel::u64 m_syncedCwdRev = 0u;
+    guikit::Id m_browseBtnId{};
     bool m_hasChildDirs = false;
 };
 

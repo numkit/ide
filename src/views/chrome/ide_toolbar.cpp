@@ -66,6 +66,23 @@ void IdeToolbar::render(
                         cb.on_save_script_as();
                     }
                 }
+                file.Separator();
+                if (file.Item("Close Script", {
+                    .shortcut = "Ctrl+W",
+                    .icon = guikit::Icon::Close(),
+                    .disabled = !has_active_doc
+                })) {
+                    if (cb.on_close_script) {
+                        cb.on_close_script();
+                    }
+                }
+                if (file.Item("Close All Scripts", {
+                    .disabled = !has_active_doc
+                })) {
+                    if (cb.on_close_all_scripts) {
+                        cb.on_close_all_scripts();
+                    }
+                }
                 if (window != nullptr) {
                     file.Separator();
                     if (file.Item("Select numkit Executable...", {.icon = guikit::Icon::Folder()})) {
@@ -212,10 +229,25 @@ void IdeToolbar::render(
                 view.Separator();
                 if (view.Item("Open Figure Window", {
                     .icon = guikit::Icon::LineChart(),
-                    .disabled = session.figures().empty()
+                    .disabled = !session.isConnected()
                 })) {
                     if (cb.on_open_figures) {
                         cb.on_open_figures();
+                    }
+                }
+                if (view.Item("Open Variable Inspector", {
+                    .icon = guikit::Icon::Table(),
+                    .disabled = !session.isConnected()
+                })) {
+                    if (cb.on_open_inspector) {
+                        cb.on_open_inspector();
+                    }
+                }
+                if (view.Item("Open Files Browser", {
+                    .icon = guikit::Icon::Folder()
+                })) {
+                    if (cb.on_open_files) {
+                        cb.on_open_files();
                     }
                 }
                 if (view_toggles.inspect_mode != nullptr) {
@@ -341,24 +373,53 @@ void IdeToolbar::render(
             }
         );
 
-        const auto figs = session.figures();
-        if (!figs.empty()) {
-            tb.Separator();
-            const keel::StringRef figs_label = (figs.size() == 1u)
-                ? keel::StringRef("Figure")
-                : ui.Format("Figures ({})", figs.size());
-            if (guikit::Button(ui, {
-                .text = figs_label,
+        tb.Separator();
+        {
+            ui.PushId("ide_window_launchers");
+            const auto figs = session.figures();
+            const keel::StringRef fig_tip = figs.empty()
+                ? keel::StringRef("Open Figure Window")
+                : ((figs.size() == 1u)
+                    ? keel::StringRef("Open Figure Window (1 figure)")
+                    : ui.Format("Open Figure Window ({} figures)", figs.size()));
+            const guikit::Response fig_btn = guikit::Button(ui, {
                 .icon = guikit::Icon::LineChart(),
-                .tooltip = "Open active Figure window",
+                .square = true,
+                .tooltip = fig_tip,
+                .disabled = !session.isConnected(),
                 .size = guikit::UiSize::Sm,
-                .style = guikit::ButtonStyle::Soft,
-                .variant = guikit::UiVariant::Primary
-            })) {
-                if (cb.on_open_figures) {
-                    cb.on_open_figures();
-                }
+                .style = guikit::ButtonStyle::Ghost
+            });
+            m_figureBtnId = fig_btn.id;
+            if (fig_btn && cb.on_open_figures) {
+                cb.on_open_figures();
             }
+
+            const guikit::Response insp_btn = guikit::Button(ui, {
+                .icon = guikit::Icon::Table(),
+                .square = true,
+                .tooltip = "Open Variable Inspector",
+                .disabled = !session.isConnected(),
+                .size = guikit::UiSize::Sm,
+                .style = guikit::ButtonStyle::Ghost
+            });
+            m_inspectorBtnId = insp_btn.id;
+            if (insp_btn && cb.on_open_inspector) {
+                cb.on_open_inspector();
+            }
+
+            const guikit::Response files_btn = guikit::Button(ui, {
+                .icon = guikit::Icon::Folder(),
+                .square = true,
+                .tooltip = "Open Files Browser",
+                .size = guikit::UiSize::Sm,
+                .style = guikit::ButtonStyle::Ghost
+            });
+            m_filesBtnId = files_btn.id;
+            if (files_btn && cb.on_open_files) {
+                cb.on_open_files();
+            }
+            ui.PopId();
         }
 
         if (cb.on_toggle_left_sidebar || cb.on_toggle_bottom_panel || cb.on_toggle_right_sidebar) {

@@ -1,15 +1,122 @@
 #include <numkit/ide/ide_app.hpp>
 
+#include <guikit/actions/button.hpp>
+#include <guikit/backend/system_dialogs.hpp>
+#include <guikit/display/heading.hpp>
+#include <guikit/display/text.hpp>
 #include <guikit/layout/column.hpp>
+#include <guikit/layout/row.hpp>
+#include <guikit/layout/spacer.hpp>
+#include <guikit/overlays/context_menu.hpp>
+#include <guikit/overlays/modal.hpp>
 #include <guikit/overlays/toast.hpp>
+#include <guikit/surfaces/card.hpp>
 #include <keel/format.h>
 #include <keel/fs.h>
 #include <keel/hash.h>
 #include <keel/math.h>
 #include <keel/optional.h>
+#include <keel/utf8.h>
 #include <numkit/ide/value_formatter.hpp>
 
 namespace numkit::ide {
+
+namespace {
+
+[[nodiscard]] keel::String formatNativeOsPath(keel::StringRef normalized_path) {
+    keel::String out = keel::String::from(normalized_path);
+    constexpr char sep = keel::fs_native_sep();
+    if constexpr (sep != '/') {
+        for (keel::usize i = 0u; i < out.size(); ++i) {
+            if (out[i] == '/') {
+                out[i] = sep;
+            }
+        }
+    }
+    return out;
+}
+
+[[nodiscard]] bool isPathInsideDirIgnoreCase(keel::StringRef dir_norm, keel::StringRef file_norm) noexcept {
+    while (dir_norm.size() > 1u && dir_norm.back() == '/') {
+        dir_norm = dir_norm.substr(0u, dir_norm.size() - 1u);
+    }
+    if (dir_norm.empty() || file_norm.size() <= dir_norm.size()) {
+        return false;
+    }
+    if (!keel::ascii_equals_ignore_case(file_norm.substr(0u, dir_norm.size()), dir_norm)) {
+        return false;
+    }
+    return (dir_norm.back() == '/') || (file_norm[dir_norm.size()] == '/');
+}
+
+void splitSlashSegments(keel::StringRef norm, keel::Array<keel::StringRef>& out) {
+    out.clear();
+    keel::usize pos = 0u;
+    while (pos < norm.size()) {
+        while (pos < norm.size() && norm[pos] == '/') {
+            ++pos;
+        }
+        if (pos >= norm.size()) {
+            break;
+        }
+        const keel::usize slash = norm.find('/', pos);
+        const keel::usize end = (slash == keel::StringRef::npos) ? norm.size() : slash;
+        out.push_back(norm.substr(pos, end - pos));
+        if (slash == keel::StringRef::npos) {
+            break;
+        }
+        pos = slash + 1u;
+    }
+}
+
+[[nodiscard]] keel::String computeRelativeNativePath(keel::StringRef base_dir, keel::StringRef target_file) {
+    const keel::String target_norm = keel::path_normalize(target_file);
+    if (base_dir.empty()) {
+        return formatNativeOsPath(target_norm.as_ref());
+    }
+    const keel::String base_norm = keel::path_normalize(base_dir);
+
+    keel::Array<keel::StringRef> base_segs;
+    keel::Array<keel::StringRef> target_segs;
+    splitSlashSegments(base_norm.as_ref(), base_segs);
+    splitSlashSegments(target_norm.as_ref(), target_segs);
+    if (base_segs.empty() || target_segs.empty()) {
+        return formatNativeOsPath(target_norm.as_ref());
+    }
+    // Different Windows drive roots (e.g. C: vs D:) cannot form a relative path
+    if (base_segs[0u].find(':') != keel::StringRef::npos || target_segs[0u].find(':') != keel::StringRef::npos) {
+        if (!keel::ascii_equals_ignore_case(base_segs[0u], target_segs[0u])) {
+            return formatNativeOsPath(target_norm.as_ref());
+        }
+    }
+
+    keel::usize common = 0u;
+    const keel::usize min_n = keel::min(base_segs.size(), target_segs.size());
+    while (common < min_n && keel::ascii_equals_ignore_case(base_segs[common], target_segs[common])) {
+        ++common;
+    }
+
+    constexpr char sep = keel::fs_native_sep();
+    keel::String rel;
+    for (keel::usize i = common; i < base_segs.size(); ++i) {
+        if (!rel.empty()) {
+            rel.push_back(sep);
+        }
+        rel.append("..");
+    }
+    for (keel::usize i = common; i < target_segs.size(); ++i) {
+        if (!rel.empty()) {
+            rel.push_back(sep);
+        }
+        rel.append(target_segs[i]);
+    }
+    if (rel.empty()) {
+        return keel::String::from(".");
+    }
+    return rel;
+}
+
+} // namespace
 
 IdeApp::IdeApp() {
     resetLayout();
@@ -136,7 +243,11 @@ void IdeApp::toggleDockEdge(guikit::DockSide side) {
 
 void IdeApp::syncWorkspaceStatsScope() noexcept {
     const bool ws_visible = m_showWorkspace && !m_layout.IsPanelCollapsed("workspace");
-    m_session.setWorkspaceStatsScope(ws_visible ? m_workspace.requiredStatsScope() : VarStatsScope::None);
+    const VarStatsScope panel_scope = ws_visible ? m_workspace.requiredStatsScope() : VarStatsScope::None;
+    const VarStatsScope insp_scope = m_inspector.requiredWorkspaceStatsScope();
+    const VarStatsScope combined =
+        (keel::to_underlying(insp_scope) > keel::to_underlying(panel_scope)) ? insp_scope : panel_scope;
+    m_session.setWorkspaceStatsScope(combined);
 }
 
 void IdeApp::dockDocumentTabId(keel::StringRef id, bool activate) {
@@ -528,6 +639,7 @@ bool IdeApp::startEngine(keel::StringRef explicit_exe, EngineSession::WakeFn ui_
     auto res = m_session.start(m_exeHint.as_ref(), keel::move(wake_copy));
     if (res.is_ok()) {
         m_folder.refresh();
+        m_filesModal.refresh();
     }
     return res.is_ok();
 }
@@ -585,19 +697,25 @@ void IdeApp::spawnInspectorWithEndpoint(
     auto child_res = keel::ChildProcess::spawn(argv.as_ref());
     if (child_res.is_ok()) {
         m_inspectorChildren.push_back(keel::move(child_res.value()));
+    } else if (var_name.empty()) {
+        m_inspector.openWorkspace();
     } else {
         m_inspector.openVariable(var_name, path);
     }
 }
 
 bool IdeApp::openInspectorWindow(keel::StringRef var_name, keel::ArrayRef<InspectStep> path) {
-    if (var_name.empty() || !m_session.isConnected()) {
+    if (!m_session.isConnected()) {
         return false;
     }
 
     const keel::String inspector_exe = EngineSession::discoverInspectorExecutable();
     if (inspector_exe.empty()) {
-        m_inspector.openVariable(var_name, path);
+        if (var_name.empty()) {
+            m_inspector.openWorkspace();
+        } else {
+            m_inspector.openVariable(var_name, path);
+        }
         return false;
     }
 
@@ -623,13 +741,19 @@ bool IdeApp::openInspectorWindow(keel::StringRef var_name, keel::ArrayRef<Inspec
             if (!*alive) return;
             if (ok && !ep.empty()) {
                 self->spawnInspectorWithEndpoint(exe_copy.as_ref(), ep, var_copy.as_ref(), path_copy.as_ref());
+            } else if (var_copy.empty()) {
+                self->m_inspector.openWorkspace();
             } else {
                 self->m_inspector.openVariable(var_copy.as_ref(), path_copy.as_ref());
             }
         }
     );
     if (rid == 0u) {
-        m_inspector.openVariable(var_name, path);
+        if (var_name.empty()) {
+            m_inspector.openWorkspace();
+        } else {
+            m_inspector.openVariable(var_name, path);
+        }
         return false;
     }
     return true;
@@ -642,7 +766,11 @@ void IdeApp::inspectVariable(keel::StringRef var_name, keel::ArrayRef<InspectSte
             break;
         case IdeSurfaceMode::ModalDialog:
         default:
-            m_inspector.openVariable(var_name, path);
+            if (var_name.empty()) {
+                m_inspector.openWorkspace();
+            } else {
+                m_inspector.openVariable(var_name, path);
+            }
             break;
     }
 }
@@ -743,7 +871,9 @@ void IdeApp::autoOpenNewFigures() {
     m_lastKnownFigureCount = figs.size();
 
     if (figs.empty()) {
-        m_figure.close();
+        if (prev_count > 0u) {
+            m_figure.close();
+        }
         return;
     }
 
@@ -811,6 +941,361 @@ bool IdeApp::openScriptLocation(keel::StringRef file, keel::u32 line, keel::u32 
     return true;
 }
 
+void IdeApp::revealFileInCurrentFolder(keel::StringRef file_path) {
+    if (file_path.empty()) {
+        return;
+    }
+    const bool files_dock_open =
+        m_showFiles &&
+        m_layout.HasDockedPanel("files") &&
+        !m_layout.IsPanelCollapsed("files");
+    if (files_dock_open) {
+        keel::discard(m_layout.SetActivePanel("files"));
+        m_folder.revealFile(file_path);
+    } else {
+        m_filesModal.revealFile(file_path);
+    }
+}
+
+void IdeApp::closeDocumentsByIds(keel::ArrayRef<keel::String> close_ids, keel::StringRef anchor_id) {
+    if (close_ids.empty()) {
+        return;
+    }
+    const keel::String prev_active_id = (m_editor.activeDocument() != nullptr)
+        ? m_editor.activeDocument()->dock_id.clone()
+        : keel::String{};
+
+    for (keel::usize idx = m_editor.documentCount(); idx > 0u; --idx) {
+        const ScriptDocument& cand = *m_editor.documents()[idx - 1u];
+        bool should_close = false;
+        for (keel::usize k = 0u; k < close_ids.size(); ++k) {
+            if (cand.dock_id == close_ids[k]) {
+                should_close = true;
+                break;
+            }
+        }
+        if (should_close) {
+            keel::discard(m_layout.RemovePanel(cand.dock_id.as_ref()));
+            m_editor.closeDocument(idx - 1u);
+        }
+    }
+
+    const auto rem = m_editor.documents();
+    bool restored_active = false;
+    if (!prev_active_id.empty()) {
+        for (keel::usize k = 0u; k < rem.size(); ++k) {
+            if (rem[k]->dock_id == prev_active_id) {
+                m_editor.setActiveIndex(keel::as<keel::i32>(k));
+                keel::discard(m_layout.SetActivePanel(prev_active_id.as_ref()));
+                restored_active = true;
+                break;
+            }
+        }
+    }
+    if (!restored_active && !anchor_id.empty()) {
+        for (keel::usize k = 0u; k < rem.size(); ++k) {
+            if (rem[k]->dock_id.as_ref() == anchor_id) {
+                m_editor.setActiveIndex(keel::as<keel::i32>(k));
+                keel::discard(m_layout.SetActivePanel(anchor_id));
+                restored_active = true;
+                break;
+            }
+        }
+    }
+    if (!restored_active && !rem.empty()) {
+        const keel::usize fallback_idx = keel::as<keel::usize>(
+            keel::clamp(m_editor.activeIndex(), 0, keel::as<keel::i32>(rem.size()) - 1)
+        );
+        m_editor.setActiveIndex(keel::as<keel::i32>(fallback_idx));
+        keel::discard(m_layout.SetActivePanel(rem[fallback_idx]->dock_id.as_ref()));
+    }
+}
+
+void IdeApp::requestCloseDocuments(keel::Array<keel::String>&& candidate_ids, keel::StringRef anchor_id) {
+    if (candidate_ids.empty()) {
+        return;
+    }
+    const auto docs = m_editor.documents();
+    keel::i32 first_dirty_idx = -1;
+    for (keel::usize i = 0u; i < docs.size(); ++i) {
+        if (!docs[i]->isDirty()) {
+            continue;
+        }
+        for (keel::usize k = 0u; k < candidate_ids.size(); ++k) {
+            if (docs[i]->dock_id == candidate_ids[k]) {
+                first_dirty_idx = keel::as<keel::i32>(i);
+                break;
+            }
+        }
+        if (first_dirty_idx >= 0) {
+            break;
+        }
+    }
+
+    if (first_dirty_idx < 0) {
+        closeDocumentsByIds(candidate_ids.as_ref(), anchor_id);
+        return;
+    }
+
+    // Focus the first dirty tab behind the confirmation dialog so the user sees what is unsaved
+    m_editor.setActiveIndex(first_dirty_idx);
+    keel::discard(m_layout.SetActivePanel(docs[keel::as<keel::usize>(first_dirty_idx)]->dock_id.as_ref()));
+    m_closeConfirmCandidateIds = keel::move(candidate_ids);
+    m_closeConfirmAnchorId = keel::String::from(anchor_id);
+    m_closeConfirmOpen = true;
+}
+
+void IdeApp::renderCloseConfirmModal(guikit::Context& ui, guikit::MainWindow* window) {
+    if (!m_closeConfirmOpen) {
+        return;
+    }
+
+    const auto docs = m_editor.documents();
+    keel::Array<keel::usize> dirty_indices;
+    bool can_save_all = true;
+    for (keel::usize i = 0u; i < docs.size(); ++i) {
+        if (!docs[i]->isDirty()) {
+            continue;
+        }
+        for (keel::usize k = 0u; k < m_closeConfirmCandidateIds.size(); ++k) {
+            if (docs[i]->dock_id == m_closeConfirmCandidateIds[k]) {
+                dirty_indices.push_back(i);
+                if (docs[i]->file_path.empty() && window == nullptr) {
+                    can_save_all = false;
+                }
+                break;
+            }
+        }
+    }
+
+    if (dirty_indices.empty()) {
+        m_closeConfirmOpen = false;
+        m_pendingConfirmedClose = true;
+        ui.RequestRepaint(2);
+        return;
+    }
+
+    bool trigger_save = false;
+    bool trigger_discard = false;
+    bool trigger_cancel = false;
+
+    if (auto modal = guikit::Modal(ui, m_closeConfirmOpen)) {
+        if (can_save_all &&
+            !ui.WantsTextInput() &&
+            (ui.IsKeyPressed(guikit::Key::Enter) || ui.IsKeyPressed(guikit::Key::NumpadEnter))) {
+            trigger_save = true;
+        }
+
+        if (auto card = guikit::Card(ui, {
+            .gap = 12.0f,
+            .padding = guikit::Padding::All(16.0f),
+            .width = 420.0f,
+            .surface = guikit::SurfaceRole::Raised
+        })) {
+            const keel::usize dirty_count = dirty_indices.size();
+            const keel::StringRef heading_lbl = (dirty_count == 1u)
+                ? ui.Format("Save changes to '{}'?", docs[dirty_indices[0u]]->title)
+                : ui.Format("Save changes to {} modified scripts?", dirty_count);
+            guikit::Heading(ui, {.label = heading_lbl});
+
+            guikit::Text(ui, "Your changes will be lost if you don't save them.", {
+                .role = guikit::TextRole::BodySmall,
+                .variant = guikit::UiVariant::Secondary
+            });
+
+            if (dirty_count > 1u) {
+                keel::String names_list;
+                const keel::usize show_n = keel::min<keel::usize>(dirty_count, 5u);
+                for (keel::usize k = 0u; k < show_n; ++k) {
+                    if (k > 0u) names_list.append(", ");
+                    names_list.append(docs[dirty_indices[k]]->title.as_ref());
+                }
+                if (dirty_count > show_n) {
+                    keel::format_into(names_list, " (+{} more)", dirty_count - show_n);
+                }
+                guikit::Text(ui, names_list.as_ref(), {
+                    .role = guikit::TextRole::BodySmall,
+                    .variant = guikit::UiVariant::Muted
+                });
+            }
+
+            if (auto row = guikit::Row(ui, {
+                .gap = 8.0f,
+                .align = guikit::Alignment::Center,
+                .width = guikit::SizeMode::Stretch
+            })) {
+                if (guikit::Button(ui, "Don't Save", {
+                    .size = guikit::UiSize::Sm,
+                    .style = guikit::ButtonStyle::Outline,
+                    .variant = guikit::UiVariant::Danger
+                })) {
+                    trigger_discard = true;
+                }
+                guikit::Spacer(ui);
+                if (guikit::Button(ui, "Cancel", {
+                    .size = guikit::UiSize::Sm,
+                    .style = guikit::ButtonStyle::Ghost
+                })) {
+                    trigger_cancel = true;
+                }
+                if (guikit::Button(ui, (dirty_count > 1u) ? "Save All" : "Save", {
+                    .disabled = !can_save_all,
+                    .size = guikit::UiSize::Sm,
+                    .variant = guikit::UiVariant::Primary
+                })) {
+                    trigger_save = true;
+                }
+            }
+        }
+    }
+
+    if (trigger_save) {
+        bool all_saved = true;
+        for (keel::usize k = 0u; k < dirty_indices.size(); ++k) {
+            const bool ok = m_editor.saveDocument(dirty_indices[k], window, [this]() {
+                m_folder.refresh();
+                m_filesModal.refresh();
+            });
+            if (!ok) {
+                all_saved = false;
+                break;
+            }
+        }
+        m_closeConfirmOpen = false;
+        if (all_saved) {
+            m_pendingConfirmedClose = true;
+        } else {
+            m_closeConfirmCandidateIds.clear();
+            m_closeConfirmAnchorId.clear();
+            if (!m_editor.lastError().empty()) {
+                keel::discard(guikit::ShowToast(ui, {
+                    .title = "Save Failed",
+                    .message = m_editor.lastError(),
+                    .variant = guikit::UiVariant::Danger,
+                    .duration = 4.0f
+                }));
+            }
+        }
+        ui.RequestRepaint(2);
+    } else if (trigger_discard) {
+        m_closeConfirmOpen = false;
+        m_pendingConfirmedClose = true;
+        ui.RequestRepaint(2);
+    } else if (trigger_cancel || !m_closeConfirmOpen) {
+        m_closeConfirmOpen = false;
+        m_closeConfirmCandidateIds.clear();
+        m_closeConfirmAnchorId.clear();
+        ui.RequestRepaint(2);
+    }
+}
+
+void IdeApp::applyPendingTabAction() {
+    if (m_pendingConfirmedClose) {
+        m_pendingConfirmedClose = false;
+        closeDocumentsByIds(m_closeConfirmCandidateIds.as_ref(), m_closeConfirmAnchorId.as_ref());
+        m_closeConfirmCandidateIds.clear();
+        m_closeConfirmAnchorId.clear();
+    }
+
+    if (m_pendingTabAction == PendingTabAction::None) {
+        return;
+    }
+    const PendingTabAction action = m_pendingTabAction;
+    const keel::String target_dock_id = keel::move(m_pendingTabActionDockId);
+    const keel::String target_file_path = keel::move(m_pendingTabActionFilePath);
+    m_pendingTabAction = PendingTabAction::None;
+    m_pendingTabActionDockId.clear();
+    m_pendingTabActionFilePath.clear();
+
+    auto collectIdsWhere = [&](auto&& predicate) {
+        keel::Array<keel::String> ids;
+        const auto docs = m_editor.documents();
+        for (keel::usize i = 0u; i < docs.size(); ++i) {
+            if (predicate(*docs[i])) {
+                ids.push_back(docs[i]->dock_id.clone());
+            }
+        }
+        return ids;
+    };
+
+    switch (action) {
+        case PendingTabAction::CloseSingle: {
+            auto ids = collectIdsWhere([&](const ScriptDocument& d) {
+                return d.dock_id == target_dock_id;
+            });
+            requestCloseDocuments(keel::move(ids), target_dock_id.as_ref());
+            break;
+        }
+        case PendingTabAction::CloseOthers: {
+            auto ids = collectIdsWhere([&](const ScriptDocument& d) {
+                return d.dock_id != target_dock_id;
+            });
+            requestCloseDocuments(keel::move(ids), target_dock_id.as_ref());
+            break;
+        }
+        case PendingTabAction::CloseToRight: {
+            keel::Array<keel::String> to_right_ids;
+            const keel::u32 node_idx = m_layout.FindPanelNode(target_dock_id.as_ref());
+            if (node_idx != guikit::kDockInvalidNode && node_idx < m_layout.Nodes().size()) {
+                const auto& pids = m_layout.Nodes()[node_idx].panelIds;
+                bool passed_target = false;
+                for (keel::usize k = 0u; k < pids.size(); ++k) {
+                    if (passed_target) {
+                        to_right_ids.push_back(keel::String::from(pids[k].as_ref()));
+                    } else if (pids[k].as_ref() == target_dock_id.as_ref()) {
+                        passed_target = true;
+                    }
+                }
+            }
+            auto ids = collectIdsWhere([&](const ScriptDocument& d) {
+                for (keel::usize k = 0u; k < to_right_ids.size(); ++k) {
+                    if (d.dock_id == to_right_ids[k]) {
+                        return true;
+                    }
+                }
+                return false;
+            });
+            requestCloseDocuments(keel::move(ids), target_dock_id.as_ref());
+            break;
+        }
+        case PendingTabAction::CloseSaved: {
+            const auto ids = collectIdsWhere([](const ScriptDocument& d) {
+                return !d.isDirty();
+            });
+            closeDocumentsByIds(ids.as_ref(), target_dock_id.as_ref());
+            break;
+        }
+        case PendingTabAction::CloseAll: {
+            auto ids = collectIdsWhere([](const ScriptDocument&) {
+                return true;
+            });
+            requestCloseDocuments(keel::move(ids), target_dock_id.as_ref());
+            break;
+        }
+        case PendingTabAction::RevealInCurrentFolder:
+            revealFileInCurrentFolder(target_file_path.as_ref());
+            break;
+        case PendingTabAction::SetFolderAsCwd: {
+            const keel::StringRef dir = keel::path_dirname(target_file_path.as_ref());
+            if (!dir.empty()) {
+                if (m_session.isConnected()) {
+                    keel::discard(m_session.setCwd(dir));
+                } else {
+                    m_session.setInitialCwd(dir);
+                }
+                m_folder.refresh();
+                m_filesModal.refresh();
+                m_folder.revealFile(target_file_path.as_ref(), dir);
+                m_filesModal.folderView().revealFile(target_file_path.as_ref(), dir);
+            }
+            break;
+        }
+        case PendingTabAction::None:
+        default:
+            break;
+    }
+}
+
 void IdeApp::autoOpenPausedDebugFile() {
     const keel::u64 rev = m_session.debugRevision();
     if (rev == m_lastAutoOpenedDebugRev) {
@@ -855,6 +1340,23 @@ void IdeApp::render(
     reapFinishedInspectors();
     autoOpenPausedDebugFile();
     autoOpenNewFigures();
+    applyPendingTabAction();
+    if (!m_closeConfirmOpen &&
+        !m_inspector.isOpen() &&
+        !m_figure.isOpen() &&
+        !m_filesModal.isOpen() &&
+        !m_folderPicker.isOpen() &&
+        !m_layout.HasExpandedPanel() &&
+        !ui.GetOpenPopupId().IsValid()) {
+        if (ui.ConsumeShortcut(guikit::KeyChord::Primary(guikit::Key::W)) ||
+            ui.ConsumeShortcut(guikit::KeyChord(guikit::Key::F4, true))) {
+            if (const ScriptDocument* act_d = m_editor.activeDocument()) {
+                m_pendingTabAction = PendingTabAction::CloseSingle;
+                m_pendingTabActionDockId = act_d->dock_id.clone();
+                applyPendingTabAction();
+            }
+        }
+    }
     syncDocumentTabsToLayout();
 
     if (auto root = guikit::Column(ui, {
@@ -913,12 +1415,26 @@ void IdeApp::render(
                 .on_save_script = [this, window]() {
                     keel::discard(m_editor.saveActiveDocument(window, [this]() {
                         m_folder.refresh();
+                        m_filesModal.refresh();
                     }));
                 },
                 .on_save_script_as = [this, window]() {
                     keel::discard(m_editor.saveActiveDocumentAs(window, [this]() {
                         m_folder.refresh();
+                        m_filesModal.refresh();
                     }));
+                },
+                .on_close_script = [this, &ui]() {
+                    if (const ScriptDocument* act_d = m_editor.activeDocument()) {
+                        m_pendingTabAction = PendingTabAction::CloseSingle;
+                        m_pendingTabActionDockId = act_d->dock_id.clone();
+                        ui.RequestRepaint(2);
+                    }
+                },
+                .on_close_all_scripts = [this, &ui]() {
+                    m_pendingTabAction = PendingTabAction::CloseAll;
+                    m_pendingTabActionDockId.clear();
+                    ui.RequestRepaint(2);
                 },
                 .on_select_engine_exe = [this](keel::StringRef exe_path) {
                     keel::discard(startEngine(exe_path));
@@ -952,9 +1468,16 @@ void IdeApp::render(
                 },
                 .on_cwd_changed = [this](keel::StringRef) {
                     m_folder.refresh();
+                    m_filesModal.refresh();
+                },
+                .on_open_inspector = [this]() {
+                    inspectVariable();
                 },
                 .on_open_figures = [this]() {
                     openFigure(m_session.currentFigureId());
+                },
+                .on_open_files = [this]() {
+                    openFiles();
                 },
                 .on_select_auto_open_figures = [this](bool enabled) {
                     setAutoOpenFigures(enabled);
@@ -1011,6 +1534,12 @@ void IdeApp::render(
                 .defaultRatio = ws_on_left ? 0.50f : 0.22f,
                 .closable = false
             })) {
+                auto open_files_modal_fn = [this]() {
+                    openFiles();
+                };
+                auto docked_fs_mutated_fn = [this]() {
+                    m_filesModal.refresh();
+                };
                 m_folder.render(
                     ui,
                     m_session,
@@ -1024,7 +1553,10 @@ void IdeApp::render(
                             syncDocumentTabsToLayout();
                             m_editor.runActiveScript(m_session, false);
                         }
-                    }
+                    },
+                    /*modal_layout=*/false,
+                    keel::FunctionRef<void()>(open_files_modal_fn),
+                    keel::FunctionRef<void()>(docked_fs_mutated_fn)
                 );
             }
 
@@ -1089,13 +1621,136 @@ void IdeApp::render(
                     .group = "scripts",
                     .dragFlags = guikit::DockDragFlags::Document,
                     .closable = true,
+                    .deferClose = doc.isDirty(),
                     .collapsible = false
                 });
+                if (auto tab_menu = guikit::ContextMenuOnRightClick(ui, p_doc.TabResponse(), {.size = guikit::UiSize::Sm})) {
+                    const bool has_others = (docs.size() > 1u);
+                    bool has_to_right = false;
+                    const keel::u32 tab_node_idx = m_layout.FindPanelNode(doc_id);
+                    if (tab_node_idx != guikit::kDockInvalidNode && tab_node_idx < m_layout.Nodes().size()) {
+                        const auto& pids = m_layout.Nodes()[tab_node_idx].panelIds;
+                        for (keel::usize k = 0u; k < pids.size(); ++k) {
+                            if (pids[k].as_ref() == doc_id) {
+                                has_to_right = (k + 1u < pids.size());
+                                break;
+                            }
+                        }
+                    }
+                    bool has_any_saved = false;
+                    for (keel::usize k = 0u; k < docs.size(); ++k) {
+                        if (!docs[k]->isDirty()) {
+                            has_any_saved = true;
+                            break;
+                        }
+                    }
+
+                    const bool on_disk = !doc.file_path.empty();
+                    const keel::String norm_file = on_disk
+                        ? keel::path_normalize(doc.file_path.as_ref())
+                        : keel::String{};
+                    const keel::String norm_cwd = !m_session.cwd().empty()
+                        ? keel::path_normalize(m_session.cwd())
+                        : (!m_folder.displayedPath().empty()
+                            ? keel::path_normalize(m_folder.displayedPath())
+                            : keel::String{});
+                    const bool inside_cwd = on_disk &&
+                        !norm_cwd.empty() &&
+                        isPathInsideDirIgnoreCase(norm_cwd.as_ref(), norm_file.as_ref());
+                    const keel::StringRef file_dir = on_disk
+                        ? keel::path_dirname(norm_file.as_ref())
+                        : keel::StringRef{};
+                    const bool same_as_cwd = on_disk &&
+                        !file_dir.empty() &&
+                        !norm_cwd.empty() &&
+                        (keel::ascii_equals_ignore_case(file_dir, norm_cwd.as_ref()) ||
+                         keel::fs_same_file(file_dir, norm_cwd.as_ref()));
+
+                    if (tab_menu.Item("Close", {
+                        .chord = guikit::KeyChord::Primary(guikit::Key::W)
+                    })) {
+                        m_pendingTabAction = PendingTabAction::CloseSingle;
+                        m_pendingTabActionDockId = doc.dock_id.clone();
+                        ui.RequestRepaint(2);
+                    }
+                    if (tab_menu.Item("Close Others", {.disabled = !has_others})) {
+                        m_pendingTabAction = PendingTabAction::CloseOthers;
+                        m_pendingTabActionDockId = doc.dock_id.clone();
+                        ui.RequestRepaint(2);
+                    }
+                    if (tab_menu.Item("Close to the Right", {.disabled = !has_to_right})) {
+                        m_pendingTabAction = PendingTabAction::CloseToRight;
+                        m_pendingTabActionDockId = doc.dock_id.clone();
+                        ui.RequestRepaint(2);
+                    }
+                    if (tab_menu.Item("Close Saved", {.disabled = !has_any_saved})) {
+                        m_pendingTabAction = PendingTabAction::CloseSaved;
+                        m_pendingTabActionDockId = doc.dock_id.clone();
+                        ui.RequestRepaint(2);
+                    }
+                    if (tab_menu.Item("Close All")) {
+                        m_pendingTabAction = PendingTabAction::CloseAll;
+                        m_pendingTabActionDockId = doc.dock_id.clone();
+                        ui.RequestRepaint(2);
+                    }
+
+                    tab_menu.Separator();
+
+                    if (tab_menu.Item("Copy Path", {
+                        .icon = guikit::Icon::Copy(),
+                        .disabled = !on_disk
+                    })) {
+                        const keel::String native_p = formatNativeOsPath(norm_file.as_ref());
+                        ui.SetClipboardText(native_p.as_ref());
+                    }
+                    if (tab_menu.Item("Copy Relative Path", {.disabled = !on_disk})) {
+                        const keel::String rel_p = computeRelativeNativePath(norm_cwd.as_ref(), norm_file.as_ref());
+                        ui.SetClipboardText(rel_p.as_ref());
+                    }
+
+                    tab_menu.Separator();
+
+                    if (tab_menu.Item("Reveal in File Explorer", {
+                        .icon = guikit::Icon::ExternalLink(),
+                        .disabled = !on_disk || !guikit::SupportsFileManagerReveal(ui)
+                    })) {
+                        keel::discard(guikit::RevealInFileManager(ui, norm_file.as_ref(), true));
+                    }
+                    if (tab_menu.Item("Reveal in Current Folder", {
+                        .icon = guikit::Icon::Folder(),
+                        .disabled = !inside_cwd
+                    })) {
+                        m_pendingTabAction = PendingTabAction::RevealInCurrentFolder;
+                        m_pendingTabActionFilePath = norm_file.clone();
+                        ui.RequestRepaint(2);
+                    }
+                    if (tab_menu.Item("Set Folder as Working Directory", {
+                        .disabled = !on_disk || file_dir.empty() || same_as_cwd
+                    })) {
+                        m_pendingTabAction = PendingTabAction::SetFolderAsCwd;
+                        m_pendingTabActionFilePath = norm_file.clone();
+                        ui.RequestRepaint(2);
+                    }
+                }
+
                 if (p_doc.Closed() || closed_dock_id == doc_id) {
-                    pending_close_doc = i;
+                    if (doc.isDirty()) {
+                        m_pendingTabAction = PendingTabAction::CloseSingle;
+                        m_pendingTabActionDockId = doc.dock_id.clone();
+                        ui.RequestRepaint(2);
+                        if (p_doc) {
+                            m_editor.renderDocument(ui, doc, m_session, window, [this]() {
+                                m_folder.refresh();
+                                m_filesModal.refresh();
+                            });
+                        }
+                    } else {
+                        pending_close_doc = i;
+                    }
                 } else if (p_doc) {
                     m_editor.renderDocument(ui, doc, m_session, window, [this]() {
                         m_folder.refresh();
+                        m_filesModal.refresh();
                     });
                 }
             }
@@ -1148,11 +1803,26 @@ void IdeApp::render(
         }
 
         // ── 4. Bottom Status Bar ────────────────────────────────────────────
-        m_statusBar.render(ui, m_session, window, backend_summary, [this]() {
+        auto restart_engine_fn = [this]() {
             keel::discard(startEngine());
-        });
+        };
+        auto open_ws_insp_fn = [this]() {
+            inspectVariable();
+        };
+        auto open_files_fn = [this]() {
+            openFiles();
+        };
+        m_statusBar.render(
+            ui,
+            m_session,
+            window,
+            backend_summary,
+            keel::FunctionRef<void()>(restart_engine_fn),
+            keel::FunctionRef<void()>(open_ws_insp_fn),
+            keel::FunctionRef<void()>(open_files_fn)
+        );
 
-        // ── 5. Modals (Variable Inspector, Figure Window & Folder Picker) ───
+        // ── 5. Modals (Variable Inspector, Figure Window, Files Browser & Folder Picker) ───
         m_inspector.render(
             ui,
             m_session,
@@ -1172,10 +1842,42 @@ void IdeApp::render(
             }
         );
 
+        auto modal_fs_mutated_fn = [this]() {
+            m_folder.refresh();
+        };
+        m_filesModal.render(
+            ui,
+            m_session,
+            m_toolbar.workingDirBar(),
+            window,
+            [this](keel::StringRef file_path) {
+                if (m_editor.openFile(file_path)) {
+                    syncDocumentTabsToLayout();
+                }
+            },
+            [this](keel::StringRef script_path) {
+                if (m_editor.openFile(script_path)) {
+                    syncDocumentTabsToLayout();
+                    m_editor.runActiveScript(m_session, false);
+                }
+            },
+            [this](keel::StringRef cur_dir) {
+                m_folderPicker.open(cur_dir);
+            },
+            [this](keel::StringRef) {
+                m_folder.refresh();
+            },
+            keel::FunctionRef<void()>(modal_fs_mutated_fn),
+            m_folderPicker.isOpen()
+        );
+
         m_folderPicker.render(ui, [this](keel::StringRef selected_dir) {
             keel::discard(m_session.setCwd(selected_dir));
             m_folder.refresh();
+            m_filesModal.refresh();
         });
+
+        renderCloseConfirmModal(ui, window);
     }
 
     if (!m_sessionFilePath.empty()) {

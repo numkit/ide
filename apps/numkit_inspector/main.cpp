@@ -1,7 +1,10 @@
 #include <guikit/native.hpp>
+#include <keel/array.h>
 #include <keel/core.h>
+#include <keel/format.h>
 #include <keel/number.h>
 #include <keel/optional.h>
+#include <keel/process.h>
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
 #include <numkit/ide/ide_session_state.hpp>
@@ -56,7 +59,7 @@ int main(int argc, char* argv[]) {
         numkit::ide::decodeInspectPath(initial_path_raw.as_ref());
 
     keel::String init_title = initial_var.empty()
-        ? keel::String::from("NumKit Inspector")
+        ? keel::String::from("Inspector Workspace")
         : keel::format("Inspector {}", numkit::ide::formatInspectTargetTitle(initial_var.as_ref(), initial_path.as_ref()));
 
     guikit::MainWindow app({
@@ -92,11 +95,60 @@ int main(int argc, char* argv[]) {
     }
     if (!initial_var.empty()) {
         inspector.openVariable(initial_var.as_ref(), initial_path.as_ref());
+    } else {
+        inspector.openWorkspace();
     }
+
+    const keel::String self_exe = (argc > 0 && argv[0] != nullptr)
+        ? keel::String::from(argv[0])
+        : numkit::ide::EngineSession::discoverInspectorExecutable();
+    keel::Array<keel::ChildProcess> child_inspectors{};
+
+    auto spawnChildInspector = [&](keel::StringRef var_name) {
+        if (var_name.empty() || self_exe.empty() || connect_endpoint.empty()) {
+            return;
+        }
+        keel::Array<keel::String> owned_args;
+        owned_args.push_back(self_exe.clone());
+        owned_args.push_back(keel::String::from("--connect"));
+        owned_args.push_back(connect_endpoint.clone());
+        owned_args.push_back(keel::String::from("--var"));
+        owned_args.push_back(keel::String::from(var_name));
+        if (theme_preset.has_value()) {
+            owned_args.push_back(keel::String::from("--theme"));
+            owned_args.push_back(keel::format("{}", keel::to_underlying(*theme_preset)));
+        } else if (light_mode) {
+            owned_args.push_back(keel::String::from("--light"));
+        }
+        if (!custom_title_bar) {
+            owned_args.push_back(keel::String::from("--system-titlebar"));
+        }
+
+        keel::Array<keel::StringRef> spawn_argv;
+        spawn_argv.reserve(owned_args.size());
+        for (keel::usize i = 0u; i < owned_args.size(); ++i) {
+            spawn_argv.push_back(owned_args[i].as_ref());
+        }
+        auto child_res = keel::ChildProcess::spawn(spawn_argv.as_ref());
+        if (child_res.is_ok()) {
+            child_inspectors.push_back(keel::move(child_res.value()));
+        }
+    };
 
     keel::String last_title = init_title.clone();
 
     const keel::i32 rc = app.Run([&](guikit::Context& ui) {
+        keel::usize ci = 0u;
+        while (ci < child_inspectors.size()) {
+            auto wr = child_inspectors[ci].try_wait();
+            if (wr.is_err() || wr.value().has_value()) {
+                child_inspectors.swap_remove(ci);
+            } else {
+                ++ci;
+            }
+        }
+
+        session.setWorkspaceStatsScope(inspector.requiredWorkspaceStatsScope());
         session.poll();
 
         const keel::String cur_title = inspector.buildWindowTitle();
@@ -111,6 +163,11 @@ int main(int argc, char* argv[]) {
         opts.bind_to_window = use_csd;
         opts.show_var_switcher = true;
         opts.can_escape_close = false;
+        if (!connect_endpoint.empty() && !self_exe.empty()) {
+            opts.on_open_var_in_window = [&](keel::StringRef var_name) {
+                spawnChildInspector(var_name);
+            };
+        }
         inspector.render(ui, session, opts);
     });
 

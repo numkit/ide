@@ -47,6 +47,8 @@ struct IdeToolbarCallbacks {
     keel::Function<void(keel::StringRef path)> on_open_script{};
     keel::Function<void()> on_save_script{};
     keel::Function<void()> on_save_script_as{};
+    keel::Function<void()> on_close_script{};
+    keel::Function<void()> on_close_all_scripts{};
     keel::Function<void(keel::StringRef exe_path)> on_select_engine_exe{};
     keel::Function<void()> on_restart_engine{};
     keel::Function<void()> on_exit{};
@@ -56,7 +58,9 @@ struct IdeToolbarCallbacks {
     keel::Function<void(WireDebugAction action)> on_debug_action{};
     keel::Function<void(keel::StringRef current_dir)> on_open_virtual_folder_picker{};
     keel::Function<void(keel::StringRef new_dir)> on_cwd_changed{};
+    keel::Function<void()> on_open_inspector{};
     keel::Function<void()> on_open_figures{};
+    keel::Function<void()> on_open_files{};
     keel::Function<void(bool enabled)> on_select_auto_open_figures{};
     keel::Function<void(IdeSurfaceMode mode)> on_select_inspect_mode{};
     keel::Function<void(IdeSurfaceMode mode)> on_select_figure_mode{};
@@ -86,6 +90,9 @@ public:
     [[nodiscard]] WorkingDirBar& workingDirBar() noexcept { return m_workingDirBar; }
     [[nodiscard]] const WorkingDirBar& workingDirBar() const noexcept { return m_workingDirBar; }
 
+    [[nodiscard]] guikit::Id inspectorButtonId() const noexcept { return m_inspectorBtnId; }
+    [[nodiscard]] guikit::Id figureButtonId() const noexcept { return m_figureBtnId; }
+    [[nodiscard]] guikit::Id filesButtonId() const noexcept { return m_filesBtnId; }
     [[nodiscard]] guikit::Id leftSidebarButtonId() const noexcept { return m_leftSidebarBtnId; }
     [[nodiscard]] guikit::Id bottomPanelButtonId() const noexcept { return m_bottomPanelBtnId; }
     [[nodiscard]] guikit::Id rightSidebarButtonId() const noexcept { return m_rightSidebarBtnId; }
@@ -93,6 +100,9 @@ public:
 private:
     RunControlsBar m_runControls{};
     WorkingDirBar m_workingDirBar{};
+    guikit::Id m_inspectorBtnId{};
+    guikit::Id m_figureBtnId{};
+    guikit::Id m_filesBtnId{};
     guikit::Id m_leftSidebarBtnId{};
     guikit::Id m_bottomPanelBtnId{};
     guikit::Id m_rightSidebarBtnId{};

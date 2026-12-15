@@ -17,7 +17,9 @@ public:
         const EngineSession& session,
         guikit::MainWindow* window,
         keel::StringRef backend_summary,
-        keel::FunctionRef<void()> on_restart_engine = {}
+        keel::FunctionRef<void()> on_restart_engine = {},
+        keel::FunctionRef<void()> on_open_workspace_inspector = {},
+        keel::FunctionRef<void()> on_open_files_browser = {}
     ) const;
 };
 

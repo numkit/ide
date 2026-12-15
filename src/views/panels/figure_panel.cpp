@@ -13,6 +13,7 @@ void FigurePanel::openFigure(keel::i32 fig_node_id) noexcept {
 void FigurePanel::close() noexcept {
     m_open = false;
     m_fullscreen = false;
+    m_view.clear();
 }
 
 void FigurePanel::render(

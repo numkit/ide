@@ -500,15 +500,17 @@ void WorkingDirBar::render(
             }
         }
 
-        if (guikit::Button(ui, {
-            .text = "Browse",
+        const guikit::Response browse_res = guikit::Button(ui, {
             .icon = guikit::Icon::Folder(),
+            .square = true,
             .tooltip = supports_native_dialogs
                 ? "Choose working directory..."
                 : "Choose working directory (virtual filesystem)...",
             .size = guikit::UiSize::Sm,
             .style = guikit::ButtonStyle::Outline
-        })) {
+        });
+        m_browseBtnId = browse_res.id;
+        if (browse_res) {
             if (supports_native_dialogs) {
                 guikit::FileDialogOptions fopts;
                 fopts.kind = guikit::FileDialogKind::SelectFolder;

@@ -744,6 +744,8 @@ void FigureView::render(
             }
             requestViewRefresh(session, false);
         }
+    } else if (session.isConnected() && figs.empty() && (m_hasData || m_targetFigId > 0)) {
+        clear();
     }
 
     // Debounced wheel-zoom commit + server M4 LOD refresh
@@ -785,7 +787,7 @@ void FigureView::render(
                 .title = "Figure",
                 .icon = guikit::Icon::LineChart(),
                 .showWindowTitle = false,
-                .centerTitle = same_as_brand,
+                .centerTitle = false,
                 .showWindowControls = opts.bind_to_window,
                 .bindToWindow = opts.bind_to_window,
                 .allowDrag = opts.bind_to_window,
@@ -799,7 +801,7 @@ void FigureView::render(
                     const guikit::Vec2 mouse_pos = ui.GetMousePos();
                     bool on_action_btn = false;
 
-                    if (opts.show_popout_button && m_targetFigId > 0) {
+                    if (opts.show_popout_button) {
                         const guikit::Response btn = guikit::Button(ui, {
                             .icon = guikit::Icon::ExternalLink(),
                             .square = true,
@@ -988,7 +990,7 @@ void FigureView::render(
             triggerSaveExportDialog(ui, session, fmt);
         };
         tcb.on_popout = [this, &opts]() {
-            if (opts.on_popout && m_targetFigId > 0) {
+            if (opts.on_popout) {
                 opts.on_popout(m_targetFigId);
             }
         };
@@ -1017,7 +1019,7 @@ void FigureView::render(
                 .justify = guikit::Justify::Center,
                 .width = guikit::SizeMode::Stretch,
                 .height = guikit::SizeMode::Stretch,
-                .background = guikit::StateColor{pal.background}
+                .background = guikit::StateColor{pal.surface}
             })) {
                 guikit::Text(
                     ui,
