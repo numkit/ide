@@ -4500,11 +4500,89 @@ int main() {
             app.commandPanel().setAutoExecuteOnPaste(false);
         }
 
+        // ── Test 19: `clc` / `home` Clear Command Window (normal eval, mid-command, & debug `K>>`) ──
+        {
+            const guikit::Id cmd_id = app.commandPanel().consoleId();
+            CHECK(cmd_id.IsValid());
+            const guikit::Rect cmd_rect = drv.GetBounds(cmd_id);
+            CHECK(cmd_rect.w > 40.0f && cmd_rect.h > 40.0f);
+            drv.Click(cmd_rect.Center());
+            CHECK(drv.GetContext().IsFocused(cmd_id));
+
+            // 19a. Standalone `clc` clears transcript while preserving command history (`Up` recalls `clc`)
+            CHECK(app.session().consoleBuffer().LineCount() > 0u);
+            const keel::usize hist_before = app.session().consoleBuffer().History().size();
+            const keel::u64 epoch_before = app.session().consoleBuffer().ClearEpoch();
+            drv.TypeText("clc");
+            drv.PressKey(guikit::Key::Enter);
+            CHECK(pumpUntil(drv, app, [&]() {
+                return !app.session().isBusy() &&
+                       app.session().consoleBuffer().ClearEpoch() > epoch_before;
+            }));
+            drv.Settle(2u);
+            CHECK(app.session().consoleBuffer().LineCount() == 0u);
+            CHECK(app.session().consoleBuffer().History().size() >= hist_before + 1u);
+            drv.PressKey(guikit::Key::Up);
+            drv.Settle(1u);
+            CHECK(app.session().consoleBuffer().Input() == "clc");
+            drv.PressKey(guikit::Key::Escape);
+            drv.Settle(1u);
+            CHECK(app.session().consoleBuffer().Input().empty());
+
+            // 19b. Mid-command `disp('before_clc_probe'); clc; disp('after_clc_probe');` keeps only output after `clc`
+            const keel::u64 epoch_mid = app.session().consoleBuffer().ClearEpoch();
+            drv.TypeText("disp('before_clc_probe'); clc; disp('after_clc_probe');");
+            drv.PressKey(guikit::Key::Enter);
+            CHECK(pumpUntil(drv, app, [&]() {
+                return !app.session().isBusy() &&
+                       app.session().consoleBuffer().ClearEpoch() > epoch_mid &&
+                       app.session().transcript().contains("after_clc_probe");
+            }));
+            drv.Settle(2u);
+            const keel::String tx_mid = app.session().transcript();
+            CHECK(tx_mid.contains("after_clc_probe"));
+            CHECK(!tx_mid.contains("before_clc_probe"));
+            CHECK(drv.ContainsText("after_clc_probe"));
+            CHECK(!drv.ContainsText("before_clc_probe"));
+
+            // 19c. Debug-paused `K>> clc` clears Command Window without leaving stale lines
+            DebugStartRequest dreq;
+            dreq.code = keel::String::from("dbg_clc_a = 1;\ndbg_clc_b = 2;\n");
+            dreq.breakpoints.push_back(2u);
+            keel::discard(app.session().debugStart(dreq));
+            CHECK(pumpUntil(drv, app, [&]() {
+                return app.session().isDebugPaused();
+            }));
+            drv.Click(drv.GetBounds(cmd_id).Center());
+            drv.TypeText("disp('dbg_stale_line')");
+            drv.PressKey(guikit::Key::Enter);
+            CHECK(pumpUntil(drv, app, [&]() {
+                return !app.session().isBusy() &&
+                       app.session().transcript().contains("dbg_stale_line");
+            }));
+            const keel::u64 epoch_dbg = app.session().consoleBuffer().ClearEpoch();
+            drv.TypeText("clc");
+            drv.PressKey(guikit::Key::Enter);
+            CHECK(pumpUntil(drv, app, [&]() {
+                return !app.session().isBusy() &&
+                       app.session().consoleBuffer().ClearEpoch() > epoch_dbg;
+            }));
+            drv.Settle(2u);
+            CHECK(app.session().consoleBuffer().LineCount() == 0u);
+
+            DebugStepRequest stop_req;
+            stop_req.action = WireDebugAction::Stop;
+            keel::discard(app.session().debugStep(stop_req));
+            CHECK(pumpUntil(drv, app, [&]() {
+                return !app.session().isDebugPaused();
+            }));
+        }
+
         app.session().stop();
     }
 
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 18 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 19 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

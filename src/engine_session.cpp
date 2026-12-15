@@ -820,7 +820,8 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
             if (evt.is_ok()) {
                 if (evt.value().clear_screen) {
                     m_console.Clear();
-                } else {
+                }
+                if (!evt.value().text.empty()) {
                     m_console.AppendStream(evt.value().text.as_ref());
                 }
             }
