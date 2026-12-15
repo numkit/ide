@@ -4576,6 +4576,27 @@ int main() {
             CHECK(pumpUntil(drv, app, [&]() {
                 return !app.session().isDebugPaused();
             }));
+
+            // 19d. Expanded Command Window modal preserves direct console focus (`IsFocused` / `IsFocusWithin`)
+            CHECK(app.dockLayout().ExpandPanel("command", false));
+            drv.Settle(2u);
+            CHECK(app.dockLayout().HasExpandedPanel());
+            const guikit::Rect exp_cmd_rect = drv.GetBounds(cmd_id);
+            CHECK(exp_cmd_rect.w > 40.0f && exp_cmd_rect.h > 40.0f);
+            drv.Click(exp_cmd_rect.Center());
+            drv.Settle(2u);
+            CHECK(drv.GetContext().IsFocused(cmd_id));
+            CHECK(drv.GetContext().IsFocusWithin(cmd_id));
+            drv.TypeText("disp('expanded_focus_ok')");
+            drv.PressKey(guikit::Key::Enter);
+            CHECK(pumpUntil(drv, app, [&]() {
+                return !app.session().isBusy() &&
+                       app.session().transcript().contains("expanded_focus_ok");
+            }));
+            drv.Settle(2u);
+            CHECK(drv.GetContext().IsFocused(cmd_id));
+            app.dockLayout().RestoreExpanded();
+            drv.Settle(2u);
         }
 
         app.session().stop();
