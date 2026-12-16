@@ -240,7 +240,7 @@ void FiguresGalleryWidget::render(
         guikit::SelectOptions col_opts;
         col_opts.tooltip = "Number of preview columns";
         col_opts.size = guikit::UiSize::Sm;
-        col_opts.width = 48.0f;
+        col_opts.width = guikit::SizeMode::Fit;
         if (guikit::Select(ui, col_idx, keel::ArrayRef<keel::StringRef>(col_items, 4u), col_opts).changed) {
             m_columns = keel::as<keel::u32>(col_idx + 1u);
         }
@@ -250,7 +250,7 @@ void FiguresGalleryWidget::render(
         guikit::SelectOptions aspect_opts;
         aspect_opts.tooltip = "Aspect ratio for figure previews";
         aspect_opts.size = guikit::UiSize::Sm;
-        aspect_opts.width = 64.0f;
+        aspect_opts.width = guikit::SizeMode::Fit;
         if (guikit::Select(ui, aspect_idx, keel::ArrayRef<keel::StringRef>(aspect_items, 4u), aspect_opts).changed) {
             m_aspect = keel::from_underlying<FigurePreviewAspect>(aspect_idx);
         }

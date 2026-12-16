@@ -13,7 +13,8 @@ public:
         guikit::ICanvas& canvas,
         const WireAxesData& ax,
         const AxesInteractiveState& state,
-        const ResolvedAxesBox& box
+        const ResolvedAxesBox& box,
+        guikit::Color fig_bg = guikit::Color::DefaultLightInk()
     );
 };
 

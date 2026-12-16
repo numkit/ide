@@ -16,7 +16,8 @@ public:
         const AxesInteractiveState& state,
         const ResolvedAxesBox& box,
         bool is_active_axes,
-        guikit::Color fig_bg
+        guikit::Color fig_bg,
+        guikit::Color active_accent = guikit::Color(0u, 122u, 204u, 150u)
     );
 
     /// Converts screen coordinates inside `box.plot_rect` into polar `(theta_rad, r)`.

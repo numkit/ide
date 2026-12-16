@@ -38,14 +38,13 @@ void drawBasicLegend(
 ) {
     if (!box.has_legend || ax.legend_entries.empty()) return;
     const guikit::Rect lr = box.legend_rect;
-    const keel::i32 luma = (keel::as<keel::i32>(fig_bg.r) * 299 + keel::as<keel::i32>(fig_bg.g) * 587 + keel::as<keel::i32>(fig_bg.b) * 114) / 1000;
-    const bool dark = (luma < 110);
-    const guikit::Color bg = dark ? guikit::Color(28u, 34u, 45u, 238u) : guikit::Color(255u, 255u, 255u, 240u);
+    const bool dark = isDarkFigureSurface(fig_bg);
+    const guikit::Color bg = dark ? guikit::Color(28u, 34u, 45u, 238u) : guikit::Color::DefaultLightInk().WithAlpha(240u);
     const guikit::Color border = ax.legend_box_on
         ? (dark ? guikit::Color(90u, 102u, 122u, 220u) : guikit::Color(60u, 60u, 60u, 200u))
         : guikit::Color(0u, 0u, 0u, 0u);
-    const guikit::Color fg = dark ? guikit::Color(226u, 232u, 240u, 255u) : guikit::Color(33u, 33u, 33u, 255u);
-    const guikit::Color fg_muted = dark ? guikit::Color(130u, 140u, 158u, 200u) : guikit::Color(150u, 150u, 150u, 200u);
+    const guikit::Color fg = resolveFigureInk(fig_bg);
+    const guikit::Color fg_muted = fg.WithAlpha(140u);
 
     canvas.DrawRoundRect(lr, 3.0f, bg, border, ax.legend_box_on ? 1.0f : 0.0f);
     canvas.PushClip(lr);
@@ -111,8 +110,7 @@ void drawBasicColorbar(
 ) {
     if (!box.has_colorbar || ax.colormap_lut.empty()) return;
     const guikit::Rect cr = box.colorbar_rect;
-    const keel::i32 luma = (keel::as<keel::i32>(fig_bg.r) * 299 + keel::as<keel::i32>(fig_bg.g) * 587 + keel::as<keel::i32>(fig_bg.b) * 114) / 1000;
-    const guikit::Color fg = (luma < 110) ? guikit::Color(218u, 224u, 234u, 255u) : guikit::Color(38u, 38u, 38u, 255u);
+    const guikit::Color fg = resolveFigureInk(fig_bg);
 
     const keel::usize n_steps = 64u;
     if (box.colorbar_horizontal) {
@@ -139,20 +137,23 @@ void drawBasicColorbar(
         box.colorbar_horizontal
     );
     for (keel::usize i = 0u; i < ct.major_values.size() && i < ct.major_labels.size(); ++i) {
+        const keel::StringRef lbl = ct.major_labels[i].as_ref();
+        const keel::f32 bw = keel::max(54.0f, canvas.MeasureText(lbl, fs).x + 6.0f);
         if (box.colorbar_horizontal) {
             const keel::f32 sx = TickEngine::dataToScreenX(ct.major_values[i], ax.c_lo, ax.c_hi, false, false, cr);
             canvas.DrawLine(guikit::Vec2(sx, cr.Bottom()), guikit::Vec2(sx, cr.Bottom() - 4.0f), fg, 1.0f);
-            canvas.DrawTextBox(ct.major_labels[i].as_ref(), guikit::Rect(sx - 28.0f, cr.Bottom() + 2.0f, 56.0f, fs + 4.0f), fs, fg, 0.5f, 0.5f);
+            canvas.DrawTextBox(lbl, guikit::Rect(sx - bw * 0.5f, cr.Bottom() + 2.0f, bw, fs + 4.0f), fs, fg, 0.5f, 0.5f);
         } else {
             const keel::f32 sy = TickEngine::dataToScreenY(ct.major_values[i], ax.c_lo, ax.c_hi, false, false, cr);
             canvas.DrawLine(guikit::Vec2(cr.Right(), sy), guikit::Vec2(cr.Right() - 4.0f, sy), fg, 1.0f);
-            canvas.DrawTextBox(ct.major_labels[i].as_ref(), guikit::Rect(cr.Right() + 4.0f, sy - fs * 0.65f, 54.0f, fs * 1.3f), fs, fg, 0.0f, 0.5f);
+            canvas.DrawTextBox(lbl, guikit::Rect(cr.Right() + 4.0f, sy - fs * 0.65f, bw, fs * 1.3f), fs, fg, 0.0f, 0.5f);
         }
     }
 }
 
 void drawDataTipCallout(
     guikit::ICanvas& canvas,
+    const guikit::UiTheme& theme,
     const FigureDataTip& tip,
     const WireAxesData& ax,
     const AxesInteractiveState& st,
@@ -173,7 +174,8 @@ void drawDataTipCallout(
     if (!box.plot_rect.Contains(pt)) return;
 
     const guikit::Color accent = toGuiColor(tip.color);
-    canvas.DrawRoundRect(guikit::Rect(pt.x - 4.5f, pt.y - 4.5f, 9.0f, 9.0f), 4.5f, accent, guikit::Color(255u, 255u, 255u, 245u), 1.5f);
+    const guikit::Color dot_ring = guikit::Color::BestTextColor(accent).WithAlpha(245u);
+    canvas.DrawRoundRect(guikit::Rect(pt.x - 4.5f, pt.y - 4.5f, 9.0f, 9.0f), 4.5f, accent, dot_ring, 1.5f);
 
     const keel::String line1 = tip.label.empty()
         ? keel::format("X: {}", TickEngine::formatValueCompact(tip.x))
@@ -199,14 +201,16 @@ void drawDataTipCallout(
     if (cy < canvas_bounds.y + 6.0f) cy = pt.y + 10.0f;
 
     const guikit::Rect card_r(keel::round(cx), keel::round(cy), keel::round(card_w), keel::round(card_h));
-    const guikit::Color card_bg = is_pinned
-        ? guikit::Color(20u, 25u, 34u, 242u)
-        : guikit::Color(28u, 35u, 48u, 224u);
-    canvas.DrawRoundRect(card_r, 4.0f, card_bg, accent, is_pinned ? 1.5f : 1.0f);
-    canvas.DrawTextBoxStyled(line1.as_ref(), guikit::Rect(card_r.x + 8.0f, card_r.y + 4.0f, card_r.w - 14.0f, 15.0f), fs, guikit::Color(240u, 244u, 250u, 255u), guikit::FontStyle::Monospace, 0.0f, 0.5f);
-    canvas.DrawTextBoxStyled(line2.as_ref(), guikit::Rect(card_r.x + 8.0f, card_r.y + 19.0f, card_r.w - 14.0f, 15.0f), fs, guikit::Color(205u, 214u, 228u, 255u), guikit::FontStyle::Monospace, 0.0f, 0.5f);
+    const guikit::Color card_bg = theme.palette.surfaceElevated.WithAlpha(is_pinned ? 246u : 232u);
+    const guikit::Color card_stroke = theme.EnsureReadableAccent(accent, card_bg, 2.5f);
+    const guikit::Color text_hi = theme.palette.textPrimary;
+    const guikit::Color text_lo = theme.palette.textSecondary;
+    const keel::f32 card_radius = theme.GetRadius(guikit::UiSize::Sm);
+    canvas.DrawRoundRect(card_r, card_radius, card_bg, card_stroke, is_pinned ? 1.5f : 1.0f);
+    canvas.DrawTextBoxStyled(line1.as_ref(), guikit::Rect(card_r.x + 8.0f, card_r.y + 4.0f, card_r.w - 14.0f, 15.0f), fs, text_hi, guikit::FontStyle::Monospace, 0.0f, 0.5f);
+    canvas.DrawTextBoxStyled(line2.as_ref(), guikit::Rect(card_r.x + 8.0f, card_r.y + 19.0f, card_r.w - 14.0f, 15.0f), fs, text_lo, guikit::FontStyle::Monospace, 0.0f, 0.5f);
     if (!line3.empty()) {
-        canvas.DrawTextBoxStyled(line3.as_ref(), guikit::Rect(card_r.x + 8.0f, card_r.y + 34.0f, card_r.w - 14.0f, 15.0f), fs, guikit::Color(205u, 214u, 228u, 255u), guikit::FontStyle::Monospace, 0.0f, 0.5f);
+        canvas.DrawTextBoxStyled(line3.as_ref(), guikit::Rect(card_r.x + 8.0f, card_r.y + 34.0f, card_r.w - 14.0f, 15.0f), fs, text_lo, guikit::FontStyle::Monospace, 0.0f, 0.5f);
     }
 }
 
@@ -218,11 +222,11 @@ void drawBaseFigureScene(
     keel::ArrayRef<ResolvedAxesBox> layout_boxes,
     guikit::Rect super_title_rect,
     keel::i32 active_axes_id,
-    keel::i32 focused_axes_id = -1
+    keel::i32 focused_axes_id = -1,
+    guikit::Color active_accent = guikit::Color(0u, 122u, 204u, 220u)
 ) {
     const guikit::Color fig_bg = toGuiColor(fig_data.bg_color);
-    const keel::i32 bg_luma = (keel::as<keel::i32>(fig_bg.r) * 299 + keel::as<keel::i32>(fig_bg.g) * 587 + keel::as<keel::i32>(fig_bg.b) * 114) / 1000;
-    const guikit::Color super_fg = (bg_luma < 110) ? guikit::Color(230u, 236u, 245u, 255u) : guikit::Color(33u, 33u, 33u, 255u);
+    const guikit::Color super_fg = resolveFigureInk(fig_bg);
     const bool single_focus = (focused_axes_id >= 0) && (fig_data.axes.size() > 1u);
 
     canvas.DrawRect(bounds, fig_bg);
@@ -264,16 +268,16 @@ void drawBaseFigureScene(
                                (ax.node_id == active_axes_id);
 
         if (ax.polar) {
-            PolarRenderer::drawPolarAxes(canvas, ax, *st, box, is_active, fig_bg);
+            PolarRenderer::drawPolarAxes(canvas, ax, *st, box, is_active, fig_bg, active_accent);
         } else if (!ax.is_3d) {
             Cartesian2DRenderer::drawBackdropAndGrids(canvas, ax, *st, box, fig_bg);
-            MatrixContourRenderer::drawMatrixAndContourSeries(canvas, ax, *st, box);
-            StatisticalRenderer::drawStatisticalSeries(canvas, ax, *st, box);
+            MatrixContourRenderer::drawMatrixAndContourSeries(canvas, ax, *st, box, fig_bg);
+            StatisticalRenderer::drawStatisticalSeries(canvas, ax, *st, box, fig_bg);
             Cartesian2DRenderer::drawSignalSeries(canvas, ax, *st, box, fig_bg);
             MatrixContourRenderer::drawScatterAndQuiverSeries(canvas, ax, *st, box);
-            Cartesian2DRenderer::drawAxesBorderAndTitles(canvas, ax, *st, box, is_active, fig_bg);
+            Cartesian2DRenderer::drawAxesBorderAndTitles(canvas, ax, *st, box, is_active, fig_bg, active_accent);
         } else {
-            Surface3DRenderer::drawAxes3D(canvas, ax, *st, box, is_active, fig_bg);
+            Surface3DRenderer::drawAxes3D(canvas, ax, *st, box, is_active, fig_bg, active_accent);
         }
 
         drawBasicColorbar(canvas, ax, box, fig_bg);
@@ -316,10 +320,13 @@ void drawBaseFigureScene(
                 drawArrowHead({ax1, ay1}, {ax0, ay0});
             }
             if (!an.text.empty()) {
+                const keel::f32 afs = keel::clamp(an.font_size, 9.0f, 20.0f);
+                const keel::f32 atw = keel::max(24.0f, canvas.MeasureText(an.text.as_ref(), afs).x + 12.0f);
+                const keel::f32 ath = afs * 1.35f;
                 canvas.DrawTextBox(
                     an.text.as_ref(),
-                    guikit::Rect(ax0 - 80.0f, ay0 - 18.0f, 160.0f, 18.0f),
-                    keel::clamp(an.font_size, 9.0f, 20.0f),
+                    guikit::Rect(ax0 - atw * 0.5f, ay0 - ath, atw, ath),
+                    afs,
                     ac,
                     0.5f,
                     0.5f
@@ -1971,8 +1978,17 @@ void FigureView::render(
         }
 
         // Compute base-layer hash & total visual hash (including live overlays)
+        const guikit::Color theme_accent = ui.GetTheme().palette.accent;
         keel::Hasher hasher;
-        hasher.add(m_syncedSceneGen, m_targetFigId, m_activeAxesId, effective_focused_axes_id);
+        hasher.add(
+            m_syncedSceneGen,
+            m_targetFigId,
+            m_activeAxesId,
+            effective_focused_axes_id,
+            theme_accent.r,
+            theme_accent.g,
+            theme_accent.b
+        );
         for (keel::usize i = 0u; i < m_axesStates.size(); ++i) {
             const AxesInteractiveState& s = m_axesStates[i];
             hasher.add(s.x_lo, s.x_hi, s.y_lo, s.y_hi, s.y2_lo, s.y2_hi,
@@ -2003,8 +2019,10 @@ void FigureView::render(
                 guikit::ICanvas& canvas,
                 guikit::Rect bounds,
                 const guikit::Response&,
-                const guikit::UiTheme&
+                const guikit::UiTheme& theme
             ) {
+                const guikit::Color fig_bg = toGuiColor(self->m_figData.bg_color);
+                const guikit::Color active_accent = theme.EnsureReadableAccent(theme.palette.accent, fig_bg, 3.0f);
                 AxesLayout::computeFigureLayout(
                     self->m_figData,
                     self->m_axesStates.as_ref(),
@@ -2041,7 +2059,8 @@ void FigureView::render(
                         self->m_layoutBoxes.as_ref(),
                         self->m_superTitleRect,
                         self->m_activeAxesId,
-                        effective_focused_axes_id
+                        effective_focused_axes_id,
+                        active_accent
                     );
 
                     if (canvas.UsesCpuFramebuffer()) {
@@ -2063,8 +2082,8 @@ void FigureView::render(
                         canvas.DrawRoundRect(
                             guikit::Rect(rx, ry, rw, rh),
                             1.0f,
-                            guikit::Color(0u, 122u, 204u, 42u),
-                            guikit::Color(0u, 122u, 204u, 230u),
+                            active_accent.WithAlpha(42u),
+                            active_accent.WithAlpha(230u),
                             1.25f
                         );
                     }
@@ -2076,7 +2095,7 @@ void FigureView::render(
                             self->m_layoutBoxes[i].plot_rect.w >= 2.0f &&
                             self->m_layoutBoxes[i].plot_rect.h >= 2.0f) {
                             if (const AxesInteractiveState* st = self->findAxesState(tip.axes_node_id)) {
-                                drawDataTipCallout(canvas, tip, self->m_figData.axes[i], *st, self->m_layoutBoxes[i], bounds, pinned);
+                                drawDataTipCallout(canvas, theme, tip, self->m_figData.axes[i], *st, self->m_layoutBoxes[i], bounds, pinned);
                             }
                             break;
                         }

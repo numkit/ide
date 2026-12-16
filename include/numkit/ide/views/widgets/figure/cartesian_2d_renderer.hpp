@@ -33,7 +33,8 @@ public:
         const AxesInteractiveState& st,
         const ResolvedAxesBox& box,
         bool is_active_axes,
-        guikit::Color fig_bg
+        guikit::Color fig_bg,
+        guikit::Color active_accent = guikit::Color(0u, 122u, 204u, 220u)
     );
 };
 

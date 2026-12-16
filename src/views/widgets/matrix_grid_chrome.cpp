@@ -235,7 +235,8 @@ void renderGridStatusBar(
                     if (!exact_val.empty()) {
                         cell_info.append(" = ");
                         if (exact_val.size() > 48u) {
-                            cell_info.append(exact_val.as_ref().substr(0u, 45u));
+                            const keel::usize cut = keel::utf8_clamp_boundary(exact_val.as_ref(), 45u);
+                            cell_info.append(exact_val.as_ref().substr(0u, cut));
                             cell_info.append("...");
                         } else {
                             cell_info.append(exact_val);
@@ -540,8 +541,6 @@ void MatrixGridView::renderSliceControls(
         dim_labels.push_back(ui.Format("d{} ({})", d + 1u, meta.dims[d]));
     }
 
-    static constexpr keel::f32 kSliceFieldWidth = 124.0f;
-
     if (auto sgrp = guikit::Row(ui, {
         .gap = 6.0f,
         .align = guikit::Alignment::Center,
@@ -558,7 +557,7 @@ void MatrixGridView::renderSliceControls(
             const guikit::Response r_sel = guikit::Select(ui, row_dim, dim_labels.as_ref(), {
                 .tooltip = "Dimension mapped to grid rows",
                 .size = guikit::UiSize::Xs,
-                .width = kSliceFieldWidth
+                .width = guikit::SizeMode::Fit
             });
             if (r_sel.changed && row_dim < ndim && row_dim != st.slice.row_dim) {
                 const keel::u32 new_row = keel::as<keel::u32>(row_dim);
@@ -585,7 +584,7 @@ void MatrixGridView::renderSliceControls(
             const guikit::Response c_sel = guikit::Select(ui, col_dim, dim_labels.as_ref(), {
                 .tooltip = "Dimension mapped to grid columns",
                 .size = guikit::UiSize::Xs,
-                .width = kSliceFieldWidth
+                .width = guikit::SizeMode::Fit
             });
             if (c_sel.changed && col_dim < ndim && col_dim != st.slice.col_dim) {
                 const keel::u32 new_col = keel::as<keel::u32>(col_dim);
@@ -616,6 +615,7 @@ void MatrixGridView::renderSliceControls(
             });
 
             bool changed = false;
+            const keel::StringRef max_dlen_str = ui.Format("{}", dlen);
             const guikit::Response sp_res = guikit::SpinBox(
                 ui,
                 one_based,
@@ -624,10 +624,11 @@ void MatrixGridView::renderSliceControls(
                 1.0,
                 {
                     .suffix = ui.Format("/{}", dlen),
+                    .valueFormat = {keel::ArrayRef<keel::StringRef>(&max_dlen_str, 1u)},
                     .stepStyle = guikit::SpinBoxStepStyle::Inline,
                     .tooltip = ui.Format("Slice index along dimension {} (1..{})", d + 1u, dlen),
                     .size = guikit::UiSize::Xs,
-                    .width = kSliceFieldWidth
+                    .width = guikit::SizeMode::Fit
                 }
             );
             if (sp_res.changed) {

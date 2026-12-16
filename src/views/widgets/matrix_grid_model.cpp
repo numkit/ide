@@ -1,5 +1,6 @@
 #include "matrix_grid_internal.hpp"
 
+#include <guikit/text/text_util.hpp>
 #include <keel/format.h>
 #include <keel/math.h>
 #include <keel/memory.h>
@@ -101,20 +102,22 @@ keel::Array<TableColumnMeta> cloneTableColMeta(
     return out;
 }
 
-keel::f32 computeGutterWidth(keel::u64 total_rows, keel::u64 total_cols) noexcept {
-    auto countDigits = [](keel::u64 n) noexcept -> keel::u64 {
-        keel::u64 d = 1u;
-        while (n >= 10u) {
-            n /= 10u;
-            ++d;
-        }
-        return d;
-    };
-    const keel::u64 row_d = countDigits(total_rows);
-    const keel::u64 corner_chars = row_d + 1u + countDigits(total_cols);
-    const keel::f32 for_rows = 18.0f + keel::as<keel::f32>(row_d) * 8.5f;
-    const keel::f32 for_corner = 14.0f + keel::as<keel::f32>(corner_chars) * 6.8f;
-    return keel::max(54.0f, keel::max(for_rows, for_corner));
+keel::f32 computeGutterWidth(
+    guikit::ICanvas* canvas,
+    keel::u64 total_rows,
+    keel::u64 total_cols
+) noexcept {
+    char row_buf[32]{};
+    char corner_buf[64]{};
+    const keel::StringRef row_str = keel::format_buf(row_buf, "{}", keel::max<keel::u64>(1u, total_rows));
+    const keel::StringRef corner_str = keel::format_buf(corner_buf, "{}x{}", total_rows, total_cols);
+    const keel::f32 for_rows = 14.0f + guikit::TextUtil::MeasureStyledWidth(
+        row_str, 11.5f, canvas, guikit::FontStyle::Monospace
+    );
+    const keel::f32 for_corner = 14.0f + guikit::TextUtil::MeasureStyledWidth(
+        corner_str, 10.5f, canvas, guikit::FontStyle::Monospace
+    );
+    return keel::max(54.0f, keel::ceil(keel::max(for_rows, for_corner)));
 }
 
 keel::f32 computeEffectiveGutterWidth(
@@ -125,7 +128,7 @@ keel::f32 computeEffectiveGutterWidth(
     keel::u64 corner_rows,
     keel::u64 corner_cols
 ) noexcept {
-    keel::f32 gutter_w = computeGutterWidth(corner_rows, corner_cols);
+    keel::f32 gutter_w = computeGutterWidth(canvas, corner_rows, corner_cols);
     if (st.table_mode && st.table_has_row_names && total_rows > 0u) {
         const keel::u64 scan_r0 = keel::min<keel::u64>(
             keel::as<keel::u64>(keel::max(0.0, keel::floor(st.scroll_row))),
@@ -139,14 +142,14 @@ keel::f32 computeEffectiveGutterWidth(
             const VarTileResponse* tile = lookupCellInCache(st, slice_key, r, 0u, lr, lc);
             if (tile != nullptr && lr < tile->row_labels.size()) {
                 const keel::StringRef lbl = tile->row_labels[lr].as_ref();
-                const keel::f32 w = (canvas != nullptr)
-                    ? canvas->MeasureTextStyled(lbl, 11.5f, guikit::FontStyle::Regular).x
-                    : keel::as<keel::f32>(lbl.size()) * 7.2f;
+                const keel::f32 w = guikit::TextUtil::MeasureStyledWidth(
+                    lbl, 11.5f, canvas, guikit::FontStyle::Bold
+                );
                 max_lbl_w = keel::max(max_lbl_w, w);
             }
         }
         if (max_lbl_w > 0.0f) {
-            gutter_w = keel::clamp(keel::ceil(max_lbl_w + 18.0f), gutter_w, 180.0f);
+            gutter_w = keel::clamp(keel::ceil(max_lbl_w + 16.0f), gutter_w, 180.0f);
         }
     }
     return gutter_w;
@@ -1255,14 +1258,9 @@ void MatrixGridView::autoFitVisibleColumns(guikit::Context& ui, const WorkspaceV
 
     refreshMonoCharWidth(canvas, st);
     const keel::f32 min_fit_px = inspectorCharsToPx(kMinInspectorColChars, st.mono_char_px);
+    constexpr keel::f32 kGridCellPadTotal = 16.0f;
     auto measureTextWidth = [canvas](keel::StringRef text, keel::f32 font_size, guikit::FontStyle style) -> keel::f32 {
-        if (text.empty()) {
-            return 0.0f;
-        }
-        if (canvas != nullptr) {
-            return canvas->MeasureTextStyled(text, font_size, style).x;
-        }
-        return keel::as<keel::f32>(text.size()) * (font_size * 0.62f);
+        return guikit::TextUtil::MeasureStyledWidth(text, font_size, canvas, style);
     };
 
     keel::Arena scratch(8192u);
@@ -1271,13 +1269,13 @@ void MatrixGridView::autoFitVisibleColumns(guikit::Context& ui, const WorkspaceV
         keel::f32 best_w = 0.0f;
         if (st.table_mode && c < st.table_columns.size()) {
             const TableColumnMeta& tc = st.table_columns[keel::as<keel::usize>(c)];
-            const keel::f32 name_w = measureTextWidth(tc.name.as_ref(), 11.5f, guikit::FontStyle::Bold) + 18.0f;
+            const keel::f32 name_w = measureTextWidth(tc.name.as_ref(), 11.5f, guikit::FontStyle::Bold) + kGridCellPadTotal;
             const keel::StringRef sub = formatTableColSubtitle(tc, scratch);
-            const keel::f32 sub_w = measureTextWidth(sub, 10.0f, guikit::FontStyle::Regular) + 18.0f;
+            const keel::f32 sub_w = measureTextWidth(sub, 10.0f, guikit::FontStyle::Regular) + kGridCellPadTotal;
             best_w = keel::max(name_w, sub_w);
         } else {
             const keel::StringRef hdr_lbl = keel::format_arena(scratch, "{}", c + 1u);
-            best_w = measureTextWidth(hdr_lbl, 11.5f, guikit::FontStyle::Bold) + 18.0f;
+            best_w = measureTextWidth(hdr_lbl, 11.5f, guikit::FontStyle::Bold) + kGridCellPadTotal;
         }
 
         bool measured_any_cell = st.table_mode;
@@ -1294,7 +1292,7 @@ void MatrixGridView::autoFitVisibleColumns(guikit::Context& ui, const WorkspaceV
                 *tile, lr, lc, st.notation, st.precision, scratch
             );
             if (!cell_txt.empty()) {
-                const keel::f32 cw = measureTextWidth(cell_txt, 12.0f, guikit::FontStyle::Monospace) + 18.0f;
+                const keel::f32 cw = measureTextWidth(cell_txt, 12.0f, guikit::FontStyle::Monospace) + kGridCellPadTotal;
                 best_w = keel::max(best_w, cw);
             }
         }

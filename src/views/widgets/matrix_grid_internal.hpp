@@ -50,7 +50,11 @@ enum class CopyScope : keel::u8 {
     keel::u64 count
 );
 
-[[nodiscard]] keel::f32 computeGutterWidth(keel::u64 total_rows, keel::u64 total_cols) noexcept;
+[[nodiscard]] keel::f32 computeGutterWidth(
+    guikit::ICanvas* canvas,
+    keel::u64 total_rows,
+    keel::u64 total_cols
+) noexcept;
 
 /// Computes active row-header gutter width, dynamically expanding for visible table `RowNames`.
 [[nodiscard]] keel::f32 computeEffectiveGutterWidth(

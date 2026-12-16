@@ -1,5 +1,6 @@
 #include <numkit/ide/views/widgets/figure/axes_layout.hpp>
 
+#include <guikit/text/text_util.hpp>
 #include <keel/math.h>
 
 namespace numkit::ide {
@@ -180,12 +181,10 @@ void AxesLayout::computeFigureLayout(
         if (ax.legend_visible && !ax.legend_entries.empty()) {
             const keel::f32 fs = keel::max(10.0f, ax.font_size * 1.05f);
             const keel::f32 row_h = keel::ceil(fs * 1.55f);
-            keel::f32 max_txt_w = 48.0f;
+            keel::f32 max_txt_w = 18.0f;
             for (keel::usize k = 0u; k < ax.legend_entries.size(); ++k) {
                 const keel::StringRef lbl = ax.legend_entries[k].label.as_ref();
-                const keel::f32 tw = (canvas != nullptr)
-                    ? canvas->MeasureText(lbl, fs).x
-                    : (keel::as<keel::f32>(lbl.size()) * fs * 0.58f);
+                const keel::f32 tw = guikit::TextUtil::MeasureWidth(lbl, fs, canvas);
                 max_txt_w = keel::max(max_txt_w, tw);
             }
             const keel::f32 leg_w = keel::min(box.plot_rect.w * 0.7f, max_txt_w + 42.0f);

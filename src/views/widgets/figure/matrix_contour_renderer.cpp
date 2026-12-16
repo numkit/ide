@@ -86,7 +86,8 @@ void drawImageOrHeatmap(
     const WireAxesData& ax,
     const AxesInteractiveState& state,
     const ResolvedAxesBox& box,
-    const WireSeriesData& s
+    const WireSeriesData& s,
+    guikit::Color fig_bg
 ) {
     const guikit::Rect pr = box.plot_rect;
     const keel::usize img_r = keel::as<keel::usize>(s.image_rows);
@@ -191,7 +192,7 @@ void drawImageOrHeatmap(
         const keel::f32 ch = dest_rect.h / keel::as<keel::f32>(img_r);
 
         if (cw >= 8.0f && ch >= 8.0f) {
-            const guikit::Color grid_c(30u, 34u, 42u, 65u);
+            const guikit::Color grid_c = resolveFigureSubtleStroke(fig_bg, 65u);
             for (keel::usize c = 1u; c < img_c; ++c) {
                 const keel::f32 gx = dest_rect.x + keel::as<keel::f32>(c) * cw;
                 canvas.DrawLine({gx, dest_rect.y}, {gx, dest_rect.Bottom()}, grid_c, 0.75f);
@@ -220,13 +221,17 @@ void drawImageOrHeatmap(
                         txt = keel::format_f64_general_to(val, 4, num_buf);
                     }
                     const keel::u32 px = abgr[dr * img_c + dc];
-                    const keel::i32 r8 = keel::as<keel::i32>(px & 0xFFu);
-                    const keel::i32 g8 = keel::as<keel::i32>((px >> 8u) & 0xFFu);
-                    const keel::i32 b8 = keel::as<keel::i32>((px >> 16u) & 0xFFu);
-                    const keel::i32 luma = (r8 * 299 + g8 * 587 + b8 * 114) / 1000;
-                    const guikit::Color fg = (luma > 138)
-                        ? guikit::Color(22u, 24u, 28u, 245u)
-                        : guikit::Color(248u, 250u, 252u, 245u);
+                    const guikit::Color cell_col(
+                        keel::as<keel::u8>(px & 0xFFu),
+                        keel::as<keel::u8>((px >> 8u) & 0xFFu),
+                        keel::as<keel::u8>((px >> 16u) & 0xFFu),
+                        255u
+                    );
+                    const guikit::Color fg = guikit::Color::BestTextColor(
+                        cell_col,
+                        guikit::Color(22u, 24u, 28u, 255u),
+                        guikit::Color(248u, 250u, 252u, 255u)
+                    ).WithAlpha(245u);
                     canvas.DrawTextBox(
                         txt,
                         guikit::Rect(rx_px + 2.0f, ry_px, cw - 4.0f, ch),
@@ -470,9 +475,11 @@ void drawContour2D(
     for (keel::usize li = 0u; li < levels.size(); ++li) {
         const keel::f64 lv = levels[li];
         const guikit::Color line_col = s.contour_filled
-            ? guikit::Color(30u, 33u, 38u, 210u)
+            ? ((s.edge_mode == WireColorMode::Fixed)
+                ? toGuiColor(s.edge_color, 210u)
+                : guikit::Color(30u, 33u, 38u, 210u))
             : ((s.edge_mode == WireColorMode::Fixed && s.face_mode == WireColorMode::None)
-                ? sampleColormapLut(ax.colormap_lut.as_ref(), lv, clo, chi, 255u)
+                ? toGuiColor(s.edge_color, 255u)
                 : sampleColormapLut(ax.colormap_lut.as_ref(), lv, clo, chi, 255u));
 
         for (keel::usize r = 0u; r + 1u < rows; ++r) {
@@ -703,7 +710,8 @@ void MatrixContourRenderer::drawMatrixAndContourSeries(
     guikit::ICanvas& canvas,
     const WireAxesData& ax,
     const AxesInteractiveState& state,
-    const ResolvedAxesBox& box
+    const ResolvedAxesBox& box,
+    guikit::Color fig_bg
 ) {
     if (box.plot_rect.w <= 2.0f || box.plot_rect.h <= 2.0f) return;
     canvas.PushClip(box.plot_rect);
@@ -716,7 +724,7 @@ void MatrixContourRenderer::drawMatrixAndContourSeries(
         case WireChartKind::ImageIndexed:
         case WireChartKind::ImageRgb:
         case WireChartKind::Heatmap:
-            drawImageOrHeatmap(canvas, ax, state, box, s);
+            drawImageOrHeatmap(canvas, ax, state, box, s, fig_bg);
             break;
         case WireChartKind::Surface:
             if (!ax.is_3d) {

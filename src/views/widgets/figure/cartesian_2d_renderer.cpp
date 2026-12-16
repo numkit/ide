@@ -9,13 +9,6 @@ namespace numkit::ide {
 
 namespace {
 
-[[nodiscard]] bool isDarkBackground(guikit::Color c) noexcept {
-    const keel::i32 luma = (keel::as<keel::i32>(c.r) * 299 +
-                            keel::as<keel::i32>(c.g) * 587 +
-                            keel::as<keel::i32>(c.b) * 114) / 1000;
-    return luma < 110;
-}
-
 void resolveMarkerColors(
     const WireSeriesData& s,
     guikit::Color fig_bg,
@@ -52,11 +45,11 @@ void Cartesian2DRenderer::drawBackdropAndGrids(
 ) {
     if (!ax.visible) return;
     const guikit::Rect pr = box.plot_rect;
-    const bool dark = isDarkBackground(fig_bg);
-    const guikit::Color plot_bg = dark ? guikit::Color(22u, 27u, 36u, 255u) : guikit::Color(255u, 255u, 255u, 255u);
-    const guikit::Color fg = dark ? guikit::Color(218u, 224u, 234u, 255u) : guikit::Color(38u, 38u, 38u, 255u);
-    const guikit::Color grid_major_col = dark ? guikit::Color(255u, 255u, 255u, 34u) : guikit::Color(0u, 0u, 0u, 34u);
-    const guikit::Color grid_minor_col = dark ? guikit::Color(255u, 255u, 255u, 16u) : guikit::Color(0u, 0u, 0u, 16u);
+    const bool dark = isDarkFigureSurface(fig_bg);
+    const guikit::Color plot_bg = dark ? guikit::Color(22u, 27u, 36u, 255u) : guikit::Color::DefaultLightInk();
+    const guikit::Color fg = resolveFigureInk(fig_bg);
+    const guikit::Color grid_major_col = resolveFigureSubtleStroke(plot_bg, 34u);
+    const guikit::Color grid_minor_col = resolveFigureSubtleStroke(plot_bg, 16u);
 
     canvas.DrawRect(pr, plot_bg);
 
@@ -119,13 +112,15 @@ void Cartesian2DRenderer::drawBackdropAndGrids(
             if (keel::abs(ax.x_tick_rot) > 1.0f) {
                 canvas.DrawTextStyled(lbl, guikit::Vec2(sx - 6.0f, pr.Bottom() + fs + 4.0f), fs, fg, guikit::FontStyle::Regular, -ax.x_tick_rot);
             } else {
-                canvas.DrawTextBox(lbl, guikit::Rect(sx - 36.0f, pr.Bottom() + 3.0f, 72.0f, fs + 6.0f), fs, fg, 0.5f, 0.5f);
+                const keel::f32 xbw = keel::max(72.0f, canvas.MeasureText(lbl, fs).x + 8.0f);
+                canvas.DrawTextBox(lbl, guikit::Rect(sx - xbw * 0.5f, pr.Bottom() + 3.0f, xbw, fs + 6.0f), fs, fg, 0.5f, 0.5f);
             }
         }
     }
     if (xt.sci_exponent != 0) {
         const keel::String exp_str = keel::format("×10^{}", xt.sci_exponent);
-        canvas.DrawTextBox(exp_str.as_ref(), guikit::Rect(pr.Right() - 72.0f, pr.Bottom() + fs + 6.0f, 72.0f, fs + 4.0f), fs * 0.92f, fg, 1.0f, 0.5f);
+        const keel::f32 ebw = keel::max(72.0f, canvas.MeasureText(exp_str.as_ref(), fs * 0.92f).x + 8.0f);
+        canvas.DrawTextBox(exp_str.as_ref(), guikit::Rect(pr.Right() - ebw, pr.Bottom() + fs + 6.0f, ebw, fs + 4.0f), fs * 0.92f, fg, 1.0f, 0.5f);
     }
 
     // Left Y ticks
@@ -138,12 +133,14 @@ void Cartesian2DRenderer::drawBackdropAndGrids(
         }
         if (i < yt.major_labels.size()) {
             const keel::StringRef lbl = yt.major_labels[i].as_ref();
-            canvas.DrawTextBox(lbl, guikit::Rect(pr.x - 66.0f, sy - (fs * 0.7f), 61.0f, fs * 1.4f), fs, y_left_col, 1.0f, 0.5f);
+            const keel::f32 ybw = keel::max(61.0f, canvas.MeasureText(lbl, fs).x + 6.0f);
+            canvas.DrawTextBox(lbl, guikit::Rect(pr.x - ybw - 5.0f, sy - (fs * 0.7f), ybw, fs * 1.4f), fs, y_left_col, 1.0f, 0.5f);
         }
     }
     if (yt.sci_exponent != 0) {
         const keel::String exp_str = keel::format("×10^{}", yt.sci_exponent);
-        canvas.DrawTextBox(exp_str.as_ref(), guikit::Rect(pr.x, pr.y - fs - 5.0f, 76.0f, fs + 4.0f), fs * 0.92f, y_left_col, 0.0f, 0.5f);
+        const keel::f32 ebw = keel::max(76.0f, canvas.MeasureText(exp_str.as_ref(), fs * 0.92f).x + 8.0f);
+        canvas.DrawTextBox(exp_str.as_ref(), guikit::Rect(pr.x, pr.y - fs - 5.0f, ebw, fs + 4.0f), fs * 0.92f, y_left_col, 0.0f, 0.5f);
     }
 
     // Right Y ticks (`yyaxis right`)
@@ -157,7 +154,9 @@ void Cartesian2DRenderer::drawBackdropAndGrids(
             if (sy < pr.y - 0.5f || sy > pr.Bottom() + 0.5f) continue;
             canvas.DrawLine(guikit::Vec2(pr.Right(), sy), guikit::Vec2(pr.Right() - tick_len, sy), y_right_col, 1.0f);
             if (i < y2t.major_labels.size()) {
-                canvas.DrawTextBox(y2t.major_labels[i].as_ref(), guikit::Rect(pr.Right() + 5.0f, sy - (fs * 0.7f), 64.0f, fs * 1.4f), fs, y_right_col, 0.0f, 0.5f);
+                const keel::StringRef lbl = y2t.major_labels[i].as_ref();
+                const keel::f32 y2bw = keel::max(64.0f, canvas.MeasureText(lbl, fs).x + 6.0f);
+                canvas.DrawTextBox(lbl, guikit::Rect(pr.Right() + 5.0f, sy - (fs * 0.7f), y2bw, fs * 1.4f), fs, y_right_col, 0.0f, 0.5f);
             }
         }
     }
@@ -299,7 +298,7 @@ void Cartesian2DRenderer::drawSignalSeries(
                 y_log ? keel::max(y_lo, s.base_value > 0.0 ? s.base_value : y_lo) : s.base_value,
                 y_lo, y_hi, y_log, y_rev, pr
             );
-            canvas.DrawLine(guikit::Vec2(pr.x, base_y), guikit::Vec2(pr.Right(), base_y), guikit::Color(128u, 128u, 128u, 140u), 1.0f);
+            canvas.DrawLine(guikit::Vec2(pr.x, base_y), guikit::Vec2(pr.Right(), base_y), resolveFigureInk(fig_bg).WithAlpha(165u), 1.0f);
 
             guikit::Color me{}, mf{};
             bool de = false, df = false;
@@ -427,15 +426,14 @@ void Cartesian2DRenderer::drawAxesBorderAndTitles(
     const AxesInteractiveState& st,
     const ResolvedAxesBox& box,
     bool is_active_axes,
-    guikit::Color fig_bg
+    guikit::Color fig_bg,
+    guikit::Color active_accent
 ) {
-    keel::unused(st);
     if (!ax.visible) return;
     const guikit::Rect pr = box.plot_rect;
-    const bool dark = isDarkBackground(fig_bg);
-    const guikit::Color fg = dark ? guikit::Color(218u, 224u, 234u, 255u) : guikit::Color(38u, 38u, 38u, 255u);
+    const guikit::Color fg = resolveFigureInk(fig_bg);
     const guikit::Color border_col = is_active_axes
-        ? guikit::Color(0u, 122u, 204u, 220u)
+        ? active_accent.WithAlpha(220u)
         : fg;
     const keel::f32 bw = keel::max(1.0f, ax.line_width);
 
@@ -486,23 +484,37 @@ void Cartesian2DRenderer::drawAxesBorderAndTitles(
         );
     }
 
-    // YLabel (rotated -90 deg)
+    // YLabel (rotated -90 deg), offset dynamically past measured Y tick labels
     if (!ax.ylabel.empty()) {
+        const ComputedAxisTicks yt = ax.y_log
+            ? TickEngine::computeLog10(st.y_lo, st.y_hi, pr.h, ax.y_ticks.as_ref(), ax.y_tick_labels.as_ref())
+            : TickEngine::computeLinear(st.y_lo, st.y_hi, pr.h, false, ax.y_ticks.as_ref(), ax.y_tick_labels.as_ref());
+        keel::f32 max_ytick_w = 24.0f;
+        for (keel::usize i = 0u; i < yt.major_labels.size(); ++i) {
+            max_ytick_w = keel::max(max_ytick_w, canvas.MeasureText(yt.major_labels[i].as_ref(), base_fs).x);
+        }
         const keel::f32 tw = canvas.MeasureText(ax.ylabel.as_ref(), lbl_fs).x;
         canvas.DrawTextStyled(
             ax.ylabel.as_ref(),
-            guikit::Vec2(keel::max(12.0f, pr.x - 46.0f), pr.Center().y + tw * 0.5f),
+            guikit::Vec2(keel::max(10.0f, pr.x - max_ytick_w - 16.0f), pr.Center().y + tw * 0.5f),
             lbl_fs, y_left_col, guikit::FontStyle::Regular, -90.0f
         );
     }
 
     // Right YLabel (`yyaxis right`)
     if (ax.yy_enabled && !ax.ylabel2.empty()) {
+        const ComputedAxisTicks y2t = ax.y2_log
+            ? TickEngine::computeLog10(st.y2_lo, st.y2_hi, pr.h)
+            : TickEngine::computeLinear(st.y2_lo, st.y2_hi, pr.h, false);
+        keel::f32 max_y2tick_w = 24.0f;
+        for (keel::usize i = 0u; i < y2t.major_labels.size(); ++i) {
+            max_y2tick_w = keel::max(max_y2tick_w, canvas.MeasureText(y2t.major_labels[i].as_ref(), base_fs).x);
+        }
         const guikit::Color y_right_col = ax.has_y_right_color ? toGuiColor(ax.y_right_color) : guikit::Color(217u, 83u, 25u, 255u);
         const keel::f32 tw = canvas.MeasureText(ax.ylabel2.as_ref(), lbl_fs).x;
         canvas.DrawTextStyled(
             ax.ylabel2.as_ref(),
-            guikit::Vec2(pr.Right() + 46.0f, pr.Center().y - tw * 0.5f),
+            guikit::Vec2(pr.Right() + max_y2tick_w + 16.0f, pr.Center().y - tw * 0.5f),
             lbl_fs, y_right_col, guikit::FontStyle::Regular, 90.0f
         );
     }

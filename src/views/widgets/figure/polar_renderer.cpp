@@ -9,13 +9,6 @@ namespace numkit::ide {
 
 namespace {
 
-[[nodiscard]] bool isDarkBg(guikit::Color c) noexcept {
-    const keel::i32 luma = (keel::as<keel::i32>(c.r) * 299 +
-                            keel::as<keel::i32>(c.g) * 587 +
-                            keel::as<keel::i32>(c.b) * 114) / 1000;
-    return luma < 110;
-}
-
 // Maps MATLAB polar angle `theta_rad` into screen radians (`0` = +X right, clockwise positive on screen Y-down).
 [[nodiscard]] keel::f64 polarThetaToScreenRad(const WireAxesData& ax, keel::f64 theta_rad) noexcept {
     keel::f64 zero_screen = 0.0; // 'right' (East)
@@ -115,18 +108,19 @@ void PolarRenderer::drawPolarAxes(
     const AxesInteractiveState& state,
     const ResolvedAxesBox& box,
     bool is_active_axes,
-    guikit::Color fig_bg
+    guikit::Color fig_bg,
+    guikit::Color active_accent
 ) {
     const guikit::Rect pr = box.plot_rect;
     const keel::f32 rad_px = 0.5f * keel::min(pr.w, pr.h) - 18.0f;
     if (rad_px <= 8.0f) return;
 
     const guikit::Vec2 center{pr.x + pr.w * 0.5f, pr.y + pr.h * 0.5f};
-    const bool dark = isDarkBg(fig_bg);
-    const guikit::Color disc_bg = dark ? guikit::Color(22u, 26u, 33u, 255u) : guikit::Color(255u, 255u, 255u, 255u);
-    const guikit::Color grid_col = dark ? guikit::Color(255u, 255u, 255u, 38u) : guikit::Color(38u, 38u, 38u, 38u);
+    const bool dark = isDarkFigureSurface(fig_bg);
+    const guikit::Color disc_bg = dark ? guikit::Color(22u, 26u, 33u, 255u) : guikit::Color::DefaultLightInk();
+    const guikit::Color grid_col = resolveFigureSubtleStroke(disc_bg, 38u);
     const guikit::Color rim_col = dark ? guikit::Color(185u, 194u, 208u, 235u) : guikit::Color(38u, 38u, 38u, 235u);
-    const guikit::Color txt_col = dark ? guikit::Color(214u, 222u, 235u, 255u) : guikit::Color(38u, 38u, 38u, 255u);
+    const guikit::Color txt_col = resolveFigureInk(fig_bg);
     const keel::f32 fs = keel::clamp(ax.font_size, 8.5f, 14.0f);
 
     // 1. Disc backdrop
@@ -280,7 +274,7 @@ void PolarRenderer::drawPolarAxes(
     // 4. Outer rim, angular degree labels & radial tick labels
     drawCirclePoly(canvas, center, rad_px, guikit::Color(0u, 0u, 0u, 0u), rim_col, keel::max(1.0f, ax.line_width));
     if (is_active_axes) {
-        drawCirclePoly(canvas, center, rad_px + 2.0f, guikit::Color(0u, 0u, 0u, 0u), guikit::Color(0u, 122u, 204u, 150u), 1.2f);
+        drawCirclePoly(canvas, center, rad_px + 2.0f, guikit::Color(0u, 0u, 0u, 0u), active_accent.WithAlpha(150u), 1.2f);
     }
 
     for (keel::usize i = 0u; i < pticks.theta_deg.size(); ++i) {
@@ -290,7 +284,10 @@ void PolarRenderer::drawPolarAxes(
             ? pticks.theta_labels[i].as_ref()
             : keel::StringRef{};
         if (!lbl.empty()) {
-            canvas.DrawTextBox(lbl, guikit::Rect(lp.x - 24.0f, lp.y - 8.0f, 48.0f, 16.0f), fs * 0.92f, txt_col, 0.5f, 0.5f);
+            const keel::f32 tfs = fs * 0.92f;
+            const keel::f32 tbw = keel::max(48.0f, canvas.MeasureText(lbl, tfs).x + 6.0f);
+            const keel::f32 tbh = keel::max(16.0f, tfs * 1.35f);
+            canvas.DrawTextBox(lbl, guikit::Rect(lp.x - tbw * 0.5f, lp.y - tbh * 0.5f, tbw, tbh), tfs, txt_col, 0.5f, 0.5f);
         }
     }
 
@@ -299,7 +296,11 @@ void PolarRenderer::drawPolarAxes(
         const keel::f64 rv = pticks.r_values[i];
         if (rv <= state.r_lo + r_span * 0.04) continue;
         const guikit::Vec2 rp = polarToScreen(ax, r_lbl_rad, rv, state.r_lo, state.r_hi, center, rad_px);
-        canvas.DrawTextBox(pticks.r_labels[i].as_ref(), guikit::Rect(rp.x + 3.0f, rp.y - 8.0f, 54.0f, 16.0f), fs * 0.86f, txt_col, 0.0f, 0.5f);
+        const keel::StringRef rlbl = pticks.r_labels[i].as_ref();
+        const keel::f32 rfs = fs * 0.86f;
+        const keel::f32 rbw = keel::max(54.0f, canvas.MeasureText(rlbl, rfs).x + 6.0f);
+        const keel::f32 rbh = keel::max(16.0f, rfs * 1.35f);
+        canvas.DrawTextBox(rlbl, guikit::Rect(rp.x + 3.0f, rp.y - rbh * 0.5f, rbw, rbh), rfs, txt_col, 0.0f, 0.5f);
     }
 
     // 5. Polar Title

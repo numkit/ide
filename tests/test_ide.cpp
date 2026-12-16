@@ -1,6 +1,9 @@
+#include <guikit/backend/null_canvas.hpp>
 #include <guikit/backend/system_dialogs.hpp>
+#include <guikit/fields/input_field.hpp>
 #include <guikit/overlays/toast.hpp>
 #include <guikit/testing/test_driver.hpp>
+#include <guikit/text/text_util.hpp>
 #include <keel/core.h>
 #include <keel/fs.h>
 #include <keel/io.h>
@@ -8,7 +11,10 @@
 #include <keel/memory.h>
 #include <keel/process.h>
 #include <keel/time.h>
+#include <keel/utf8.h>
 #include <numkit/ide/ide_app.hpp>
+#include <numkit/ide/views/widgets/figure/figure_types.hpp>
+#include <numkit/ide/views/widgets/figure/figure_view.hpp>
 #include <numkit/ide/views/widgets/figure/tick_engine.hpp>
 
 using namespace numkit::ide;
@@ -5893,8 +5899,101 @@ int main() {
         app.session().stop();
     }
 
+    // ── Scenario 28: WCAG surface luminance, SizeMode::Fit UTF-8 metrics & UTF-8 boundary truncation ──
+    {
+        // 28a. Theme gutter resolution is opaque, hue-faithful, and distinct across dark/light themes
+        const guikit::UiTheme dark_th = guikit::UiTheme::Dark();
+        const guikit::UiTheme light_th = guikit::UiTheme::Light();
+        const guikit::Color dark_surf = dark_th.ResolveEditorSurface(dark_th.syntax);
+        const guikit::Color dark_gut = dark_th.ResolveEditorGutter(dark_th.syntax);
+        const guikit::Color light_surf = light_th.ResolveEditorSurface(light_th.syntax);
+        const guikit::Color light_gut = light_th.ResolveEditorGutter(light_th.syntax);
+        CHECK(dark_gut.a == 255u && light_gut.a == 255u);
+        CHECK(dark_gut != dark_surf && light_gut != light_surf);
+        CHECK(dark_surf.IsDarkSurface() && !light_surf.IsDarkSurface());
+
+        // 28b. UTF-8 Cyrillic vs ASCII inline-field measurement (SizeMode::Fit & TextUtil) never 2x-inflates UTF-8 bytes
+        guikit::NullCanvas null_canvas;
+        const keel::StringRef ascii_8 = "Test1234";
+        const keel::StringRef cyr_8 = "Тест1234"; // 8 codepoints, 12 UTF-8 bytes
+        CHECK(keel::utf8_codepoint_count(ascii_8) == 8u);
+        CHECK(keel::utf8_codepoint_count(cyr_8) == 8u);
+        CHECK(cyr_8.size() == 12u);
+
+        const keel::f32 w_ascii = guikit::TextUtil::MeasureStyledWidth(
+            ascii_8, 12.0f, &null_canvas, guikit::FontStyle::Monospace
+        );
+        const keel::f32 w_cyr = guikit::TextUtil::MeasureStyledWidth(
+            cyr_8, 12.0f, &null_canvas, guikit::FontStyle::Monospace
+        );
+        CHECK(keel::abs(w_ascii - w_cyr) < 0.5f);
+
+        guikit::InputFieldOptions fit_opts{};
+        fit_opts.size = guikit::UiSize::Xs;
+        fit_opts.width = guikit::SizeMode::Fit;
+        const guikit::Vec2 box_ascii = guikit::detail::InputField::Measure(
+            ascii_8, fit_opts, guikit::UiSize::Xs, &null_canvas, dark_th
+        );
+        const guikit::Vec2 box_cyr = guikit::detail::InputField::Measure(
+            cyr_8, fit_opts, guikit::UiSize::Xs, &null_canvas, dark_th
+        );
+        CHECK(keel::abs(box_ascii.x - box_cyr.x) < 0.5f);
+
+        const guikit::Vec2 box_short = guikit::detail::InputField::Measure(
+            "42", fit_opts, guikit::UiSize::Xs, &null_canvas, dark_th
+        );
+        CHECK(box_short.x >= 18.0f && box_short.x < 50.0f);
+
+        // Light & dark matrix zebra stripes stay perceptually distinct from inputBackground
+        const guikit::Color light_base = light_th.palette.inputBackground.WithAlpha(255u);
+        const guikit::Color light_stripe = light_base.Darken(0.024f);
+        CHECK(light_stripe != light_base && light_base.r - light_stripe.r >= 4);
+
+        // 28c. UTF-8 boundary-safe preview truncation never splits a multi-byte Cyrillic codepoint
+        const keel::StringRef long_utf8 = "Матрица_значений_длинной_строки_для_статус_бара_инспектора";
+        const keel::usize cut = keel::utf8_clamp_boundary(long_utf8, 44u);
+        CHECK(cut <= 44u && cut > 0u);
+        CHECK(keel::utf8_validate(long_utf8.substr(0u, cut)));
+
+        // 28d. Figure surface luminance & preview rendering on both light and dark figure backgrounds
+        CHECK(isDarkFigureSurface(guikit::Color(15u, 23u, 42u, 255u)));
+        CHECK(!isDarkFigureSurface(guikit::Color(255u, 255u, 255u, 255u)));
+        const guikit::Color dark_fig_ink = resolveFigureInk(guikit::Color(15u, 23u, 42u, 255u));
+        const guikit::Color light_fig_ink = resolveFigureInk(guikit::Color(255u, 255u, 255u, 255u));
+        CHECK(!dark_fig_ink.IsDarkSurface());
+        CHECK(light_fig_ink.IsDarkSurface());
+
+        FigureViewResponse fig{};
+        fig.ok = true;
+        fig.fig_number = 1;
+        fig.bg_color = WireRgb{15u, 23u, 42u};
+        fig.super_title = keel::String::from("Кириллица и WCAG контраст");
+        WireAxesData ax{};
+        ax.node_id = 10;
+        ax.visible = true;
+        ax.x_lo = 0.0;
+        ax.x_hi = 10.0;
+        ax.y_lo = -1.0;
+        ax.y_hi = 1.0;
+        ax.title = keel::String::from("Сигнал");
+        ax.xlabel = keel::String::from("Время, с");
+        ax.ylabel = keel::String::from("Амплитуда");
+        ax.legend_visible = true;
+        WireLegendEntry le{};
+        le.label = keel::String::from("Канал А");
+        le.series_visible = true;
+        ax.legend_entries.push_back(keel::move(le));
+        fig.axes.push_back(keel::move(ax));
+
+        null_canvas.Begin(480u, 320u);
+        FigureView::renderPreview(null_canvas, guikit::Rect(0.0f, 0.0f, 480.0f, 320.0f), fig);
+        fig.bg_color = WireRgb{255u, 255u, 255u};
+        FigureView::renderPreview(null_canvas, guikit::Rect(0.0f, 0.0f, 480.0f, 320.0f), fig);
+        null_canvas.End();
+    }
+
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 27 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 28 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

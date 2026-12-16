@@ -24,15 +24,20 @@ using namespace matrix_grid_detail;
     keel::StringRef text
 ) noexcept {
     const keel::f32 min_w = keel::max(cell_w, kMinColWidth);
-    const auto& m = ui.GetTheme().GetMetrics(guikit::UiSize::Xs);
-    keel::f32 text_w = 0.0f;
-    if (guikit::ICanvas* canvas = ui.GetCanvas(); canvas != nullptr && !text.empty()) {
-        text_w = canvas->MeasureText(text, m.fontSize).x;
-    } else {
-        text_w = keel::as<keel::f32>(text.size()) * (m.fontSize * 0.6f);
-    }
-    const keel::f32 desired_w = text_w + m.paddingX * 2.0f + 16.0f;
-    return keel::clamp(keel::max(min_w, desired_w), min_w, keel::max(min_w, 340.0f));
+    const keel::f32 max_w = keel::max(min_w, 340.0f);
+    const guikit::InputFieldOptions measure_opts{
+        .size = guikit::UiSize::Xs,
+        .width = guikit::SizeMode::Fit,
+        .minWidth = min_w,
+        .maxWidth = max_w
+    };
+    return guikit::detail::InputField::Measure(
+        text,
+        measure_opts,
+        guikit::UiSize::Xs,
+        ui.GetCanvas(),
+        ui.GetTheme()
+    ).x;
 }
 
 void renderInlineCellEditor(
@@ -240,9 +245,14 @@ void MatrixGridView::render(
                     .intrinsicSize = {320.0f, 220.0f},
                     .focusable = !st.editing_cell,
                     .clip = true,
-                    .contentHash = keel::as<keel::u64>(st.cache.generation() * 1315423911ULL) ^
-                                   keel::as<keel::u64>(slice_key * 2654435761ULL) ^
-                                   keel::as<keel::u64>(keel::to_underlying(st.notation) * 31u + keel::as<keel::u32>(st.precision)),
+                    .contentHash = keel::hash_u64(keel::hash_args(
+                        st.cache.generation(),
+                        slice_key,
+                        keel::to_underlying(st.notation),
+                        st.precision,
+                        theme_pre.palette.inputBackground,
+                        theme_pre.palette.accent
+                    )),
                     .alwaysDirty = true,
                     .width = guikit::SizeMode::Stretch,
                     .height = guikit::SizeMode::Stretch
@@ -257,7 +267,7 @@ void MatrixGridView::render(
                     refreshMonoCharWidth(&canvas, *st_ptr);
                     const guikit::ThemePalette& pal = theme.palette;
                     if (render_internal_chrome) {
-                        const keel::f32 corner_r = theme.GetMetrics(guikit::UiSize::Sm).cornerRadius;
+                        const keel::f32 corner_r = theme.GetRadius(guikit::UiSize::Sm);
                         canvas.DrawRoundRect(bounds, corner_r, pal.inputBackground, pal.borderSubtle, 1.0f);
                     } else {
                         canvas.DrawRect(bounds, pal.inputBackground);
@@ -322,7 +332,10 @@ void MatrixGridView::render(
 
                     keel::Arena draw_arena(16384u);
                     const guikit::Color grid_line = pal.borderSubtle;
-                    const guikit::Color stripe_bg = pal.surface.WithAlpha(90u);
+                    const guikit::Color base_surf = pal.inputBackground.WithAlpha(255u);
+                    const guikit::Color stripe_bg = base_surf.IsDarkSurface()
+                        ? ((base_surf.RelativeLuminance() < 0.008f) ? base_surf.Lighten(0.03f) : base_surf.Lighten(0.02f))
+                        : base_surf.Darken(0.024f);
                     const guikit::Color header_bg = pal.surfaceElevated;
                     const guikit::Color sel_fill = pal.accent.WithAlpha(44u);
                     const guikit::Color active_cell_bg = pal.accent.WithAlpha(24u);

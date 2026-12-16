@@ -130,7 +130,7 @@ namespace {
 
     const keel::StringRef raw = (ext[0] == '.') ? ext.substr(1u) : ext;
     char upper_buf[16]{};
-    const keel::usize copy_n = (raw.size() < 15u) ? raw.size() : 15u;
+    const keel::usize copy_n = keel::utf8_clamp_boundary(raw, 15u);
     for (keel::usize i = 0u; i < copy_n; ++i) {
         upper_buf[i] = keel::to_ascii_upper(raw[i]);
     }

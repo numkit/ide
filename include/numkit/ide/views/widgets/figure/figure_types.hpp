@@ -190,6 +190,25 @@ struct FigureBaseLayerCache {
     return guikit::Color(c.r, c.g, c.b, alpha);
 }
 
+/// Evaluates whether a figure/axes surface (`c`) is dark using linear WCAG sRGB relative luminance (`< 0.25`).
+[[nodiscard]] constexpr bool isDarkFigureSurface(guikit::Color c) noexcept {
+    return c.IsDarkSurface();
+}
+
+/// Resolves the primary axes/ruler/title ink color against `fig_bg`.
+[[nodiscard]] constexpr guikit::Color resolveFigureInk(guikit::Color fig_bg) noexcept {
+    return isDarkFigureSurface(fig_bg)
+        ? guikit::Color(226u, 232u, 240u, 255u)
+        : guikit::Color(38u, 38u, 38u, 255u);
+}
+
+/// Resolves a subtle grid/cell-border stroke against `surface_bg`.
+[[nodiscard]] constexpr guikit::Color resolveFigureSubtleStroke(guikit::Color surface_bg, keel::u8 alpha) noexcept {
+    return isDarkFigureSurface(surface_bg)
+        ? guikit::Color::DefaultLightInk().WithAlpha(alpha)
+        : guikit::Color(38u, 38u, 38u, alpha);
+}
+
 [[nodiscard]] inline guikit::Color sampleColormapLut(
     keel::ArrayRef<WireRgb> lut,
     keel::f64 val,

@@ -19,12 +19,14 @@ namespace {
     return toGuiColor(rgb, (s.face_alpha < 0.999f) ? alpha : default_alpha);
 }
 
-[[nodiscard]] guikit::Color resolveBarStroke(const WireSeriesData& s) noexcept {
+[[nodiscard]] guikit::Color resolveBarStroke(const WireSeriesData& s, guikit::Color fig_bg) noexcept {
     if (s.edge_mode == WireColorMode::None || s.line_style == WireLineStyle::None) {
         return guikit::Color(0u, 0u, 0u, 0u);
     }
-    const WireRgb rgb = (s.edge_mode == WireColorMode::Fixed) ? s.edge_color : WireRgb{38u, 38u, 38u};
-    return toGuiColor(rgb, 235u);
+    if (s.edge_mode == WireColorMode::Fixed) {
+        return toGuiColor(s.edge_color, 235u);
+    }
+    return resolveFigureInk(fig_bg).WithAlpha(225u);
 }
 
 [[nodiscard]] keel::f64 computeMinAdjacentSpacing(keel::ArrayRef<keel::f64> xs) noexcept {
@@ -45,10 +47,12 @@ void StatisticalRenderer::drawStatisticalSeries(
     guikit::ICanvas& canvas,
     const WireAxesData& ax,
     const AxesInteractiveState& state,
-    const ResolvedAxesBox& box
+    const ResolvedAxesBox& box,
+    guikit::Color fig_bg
 ) {
     const guikit::Rect pr = box.plot_rect;
     if (pr.w <= 2.0f || pr.h <= 2.0f) return;
+    const guikit::Color baseline_col = resolveFigureInk(fig_bg).WithAlpha(180u);
 
     canvas.PushClip(pr);
 
@@ -84,7 +88,7 @@ void StatisticalRenderer::drawStatisticalSeries(
             if (n == 0u) break;
 
             const guikit::Color fill_col = resolveBarFill(s, 240u);
-            const guikit::Color stroke_col = resolveBarStroke(s);
+            const guikit::Color stroke_col = resolveBarStroke(s, fig_bg);
             const keel::f32 sw = (stroke_col.a > 0u) ? keel::max(0.75f, s.line_width) : 0.0f;
 
             const keel::f64 min_step = computeMinAdjacentSpacing(s.x.as_ref());
@@ -156,7 +160,7 @@ void StatisticalRenderer::drawStatisticalSeries(
                 if (!drew_v_baseline && !y_log) {
                     const keel::f32 by = TickEngine::dataToScreenY(s.base_value, y_lo, y_hi, false, ax.y_reverse, pr);
                     if (keel::is_finite(by) && by >= pr.y && by <= pr.Bottom()) {
-                        canvas.DrawLine({pr.x, by}, {pr.Right(), by}, guikit::Color(90u, 96u, 108u, 190u), 1.0f);
+                        canvas.DrawLine({pr.x, by}, {pr.Right(), by}, baseline_col, 1.0f);
                         drew_v_baseline = true;
                     }
                 }
@@ -225,7 +229,7 @@ void StatisticalRenderer::drawStatisticalSeries(
                 if (!drew_h_baseline && !ax.x_log) {
                     const keel::f32 bx = TickEngine::dataToScreenX(s.base_value, state.x_lo, state.x_hi, false, ax.x_reverse, pr);
                     if (keel::is_finite(bx) && bx >= pr.x && bx <= pr.Right()) {
-                        canvas.DrawLine({bx, pr.y}, {bx, pr.Bottom()}, guikit::Color(90u, 96u, 108u, 190u), 1.0f);
+                        canvas.DrawLine({bx, pr.y}, {bx, pr.Bottom()}, baseline_col, 1.0f);
                         drew_h_baseline = true;
                     }
                 }
@@ -243,7 +247,7 @@ void StatisticalRenderer::drawStatisticalSeries(
             const guikit::Color fill_col = (s.face_mode == WireColorMode::None)
                 ? guikit::Color(0u, 0u, 0u, 0u)
                 : toGuiColor((s.face_mode == WireColorMode::Fixed) ? s.face_color : s.color, def_alpha);
-            const guikit::Color stroke_col = resolveBarStroke(s);
+            const guikit::Color stroke_col = resolveBarStroke(s, fig_bg);
             const keel::f32 sw = (stroke_col.a > 0u) ? keel::max(0.75f, s.line_width) : 0.0f;
 
             const keel::f64 base_y = y_log ? keel::max(1e-12, y_lo) : 0.0;
@@ -282,7 +286,7 @@ void StatisticalRenderer::drawStatisticalSeries(
             const keel::f64 chi = (ax.c_hi > ax.c_lo) ? ax.c_hi : (s.c_max > s.c_min ? s.c_max : (clo + 1.0));
             const guikit::Color stroke_col = (s.edge_mode == WireColorMode::None)
                 ? guikit::Color(0u, 0u, 0u, 0u)
-                : guikit::Color(38u, 38u, 38u, 70u);
+                : resolveFigureSubtleStroke(fig_bg, 70u);
 
             for (keel::usize r = 0u; r < nbx; ++r) {
                 const keel::f64 xe0 = s.aux1[r];
@@ -316,7 +320,7 @@ void StatisticalRenderer::drawStatisticalSeries(
             const WireRgb base_rgb = (s.face_mode == WireColorMode::Fixed) ? s.face_color : s.color;
             const guikit::Color box_fill = toGuiColor(base_rgb, 75u);
             const guikit::Color box_stroke = toGuiColor(base_rgb, 245u);
-            const guikit::Color whisker_col = guikit::Color(60u, 66u, 76u, 225u);
+            const guikit::Color whisker_col = resolveFigureInk(fig_bg).WithAlpha(225u);
             const keel::f32 lw = keel::max(1.1f, s.line_width);
 
             for (keel::usize bi = 0u; bi < s.boxes.size(); ++bi) {

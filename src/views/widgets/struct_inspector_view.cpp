@@ -11,6 +11,7 @@
 #include <guikit/overlays/context_menu.hpp>
 #include <guikit/overlays/modal.hpp>
 #include <guikit/surfaces/card.hpp>
+#include <guikit/text/text_util.hpp>
 #include <keel/format.h>
 #include <keel/math.h>
 #include <numkit/ide/value_formatter.hpp>
@@ -75,15 +76,8 @@ void StructInspectorView::autoFitStructArrayColumns(guikit::Context& ui, const I
     const keel::f32 body_fs = theme.ResolveFontSize(
         guikit::UiText{}, guikit::TextRole::BodySmall, guikit::UiSize::Sm
     );
-    auto measureTextWidth = [canvas](keel::StringRef text, keel::f32 font_size, guikit::FontStyle style) -> keel::f32 {
-        if (text.empty()) {
-            return 0.0f;
-        }
-        if (canvas != nullptr) {
-            return canvas->MeasureTextStyled(text, font_size, style).x;
-        }
-        return keel::as<keel::f32>(text.size()) * (font_size * 0.62f);
-    };
+    constexpr keel::f32 kTableHeaderSlackPx = 22.0f;
+    constexpr keel::f32 kTableBodyPadPx = 18.0f;
 
     m_structArrayAutoWidths.clear();
     m_structArrayAutoWidths.reserve(total_cols);
@@ -92,16 +86,21 @@ void StructInspectorView::autoFitStructArrayColumns(guikit::Context& ui, const I
     const keel::usize scan_elems = keel::min<keel::usize>(n_elems, 256u);
 
     // Column 0: Linear index `#` (`1` .. `N`)
-    keel::f32 lin_w = measureTextWidth("#", hdr_fs, guikit::FontStyle::Bold) + 22.0f;
+    keel::f32 lin_w = guikit::TextUtil::MeasureStyledWidth("#", hdr_fs, canvas, guikit::FontStyle::Bold)
+        + kTableHeaderSlackPx;
     if (n_elems > 0u) {
         scratch.reset();
         const keel::StringRef last_lin = keel::format_arena(scratch, "{}", n_elems);
-        lin_w = keel::max(lin_w, measureTextWidth(last_lin, body_fs, guikit::FontStyle::Regular) + 20.0f);
+        lin_w = keel::max(
+            lin_w,
+            guikit::TextUtil::MeasureStyledWidth(last_lin, body_fs, canvas, guikit::FontStyle::Regular) + kTableBodyPadPx
+        );
     }
     m_structArrayAutoWidths.push_back(keel::clamp(keel::ceil(lin_w), 44.0f, 120.0f));
 
     // Column 1: Multi-dimensional subscript `Index` (`(1,1)` .. `(M,N)`)
-    keel::f32 sub_w = measureTextWidth("Index", hdr_fs, guikit::FontStyle::Bold) + 22.0f;
+    keel::f32 sub_w = guikit::TextUtil::MeasureStyledWidth("Index", hdr_fs, canvas, guikit::FontStyle::Bold)
+        + kTableHeaderSlackPx;
     if (n_elems > 0u) {
         scratch.reset();
         const keel::StringRef last_sub = formatMultiDimSubscript(
@@ -111,18 +110,23 @@ void StructInspectorView::autoFitStructArrayColumns(guikit::Context& ui, const I
             ')',
             scratch
         );
-        sub_w = keel::max(sub_w, measureTextWidth(last_sub, body_fs, guikit::FontStyle::Regular) + 20.0f);
+        sub_w = keel::max(
+            sub_w,
+            guikit::TextUtil::MeasureStyledWidth(last_sub, body_fs, canvas, guikit::FontStyle::Regular) + kTableBodyPadPx
+        );
     }
     m_structArrayAutoWidths.push_back(keel::clamp(keel::ceil(sub_w), 64.0f, 180.0f));
 
     for (keel::usize f = 0u; f < n_fields; ++f) {
-        keel::f32 best_w = measureTextWidth(inspect.fields[f].as_ref(), hdr_fs, guikit::FontStyle::Bold) + 24.0f;
+        keel::f32 best_w = guikit::TextUtil::MeasureStyledWidth(
+            inspect.fields[f].as_ref(), hdr_fs, canvas, guikit::FontStyle::Bold
+        ) + kTableHeaderSlackPx;
         for (keel::usize e = 0u; e < scan_elems; ++e) {
             const keel::usize ci = e * n_fields + f;
             if (ci < inspect.children.size()) {
-                const keel::f32 cw = measureTextWidth(
-                    inspect.children[ci].preview.as_ref(), body_fs, guikit::FontStyle::Regular
-                ) + 20.0f;
+                const keel::f32 cw = guikit::TextUtil::MeasureStyledWidth(
+                    inspect.children[ci].preview.as_ref(), body_fs, canvas, guikit::FontStyle::Regular
+                ) + kTableBodyPadPx;
                 best_w = keel::max(best_w, cw);
             }
         }

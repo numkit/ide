@@ -22,18 +22,14 @@ struct Vec3 {
     return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
 }
 
-[[nodiscard]] bool isDarkBg(guikit::Color c) noexcept {
-    const keel::i32 luma = (keel::as<keel::i32>(c.r) * 299 +
-                            keel::as<keel::i32>(c.g) * 587 +
-                            keel::as<keel::i32>(c.b) * 114) / 1000;
-    return luma < 110;
-}
-
 [[nodiscard]] guikit::Color shadeColor(guikit::Color c, keel::f64 factor) noexcept {
-    const keel::i64 r = keel::clamp(keel::round_i64(keel::as<keel::f64>(c.r) * factor), keel::i64(0), keel::i64(255));
-    const keel::i64 g = keel::clamp(keel::round_i64(keel::as<keel::f64>(c.g) * factor), keel::i64(0), keel::i64(255));
-    const keel::i64 b = keel::clamp(keel::round_i64(keel::as<keel::f64>(c.b) * factor), keel::i64(0), keel::i64(255));
-    return guikit::Color(keel::as<keel::u8>(r), keel::as<keel::u8>(g), keel::as<keel::u8>(b), c.a);
+    if (factor <= 0.0) {
+        return guikit::Color(0u, 0u, 0u, c.a);
+    }
+    if (factor <= 1.0) {
+        return guikit::Color::Lerp(guikit::Color(0u, 0u, 0u, c.a), c, keel::as<keel::f32>(factor));
+    }
+    return c.Lighten(keel::clamp(keel::as<keel::f32>((factor - 1.0) * 0.5), 0.0f, 0.35f));
 }
 
 struct Camera3D {
@@ -247,18 +243,19 @@ void Surface3DRenderer::drawAxes3D(
     const AxesInteractiveState& state,
     const ResolvedAxesBox& box,
     bool is_active_axes,
-    guikit::Color fig_bg
+    guikit::Color fig_bg,
+    guikit::Color active_accent
 ) {
     const guikit::Rect pr = box.plot_rect;
     if (pr.w <= 12.0f || pr.h <= 12.0f) return;
 
     const Camera3D cam = buildCamera3D(ax, state, pr);
-    const bool dark = isDarkBg(fig_bg);
+    const bool dark = isDarkFigureSurface(fig_bg);
     const guikit::Color wall_bg_xy = dark ? guikit::Color(24u, 28u, 36u, 255u) : guikit::Color(250u, 251u, 253u, 255u);
     const guikit::Color wall_bg_side = dark ? guikit::Color(28u, 33u, 42u, 255u) : guikit::Color(244u, 246u, 249u, 255u);
     const guikit::Color box_edge_col = dark ? guikit::Color(150u, 160u, 178u, 210u) : guikit::Color(60u, 66u, 76u, 200u);
-    const guikit::Color grid_col = dark ? guikit::Color(255u, 255u, 255u, 34u) : guikit::Color(38u, 38u, 38u, 34u);
-    const guikit::Color txt_col = dark ? guikit::Color(214u, 222u, 235u, 255u) : guikit::Color(38u, 38u, 38u, 255u);
+    const guikit::Color grid_col = resolveFigureSubtleStroke(wall_bg_xy, 34u);
+    const guikit::Color txt_col = resolveFigureInk(fig_bg);
     const keel::f32 fs = keel::clamp(ax.font_size, 8.5f, 14.0f);
 
     const keel::f64 hx = cam.box_half.x;
@@ -852,7 +849,11 @@ void Surface3DRenderer::drawAxes3D(
                 dir.x /= cl; dir.y /= cl;
             }
             const guikit::Vec2 lp{s1.x + dir.x * 13.0f, s1.y + dir.y * 8.0f};
-            canvas.DrawTextBox(ticks.major_labels[i].as_ref(), guikit::Rect(lp.x - 28.0f, lp.y - 8.0f, 56.0f, 16.0f), fs * 0.88f, txt_col, 0.5f, 0.5f);
+            const keel::StringRef tlbl = ticks.major_labels[i].as_ref();
+            const keel::f32 tfs = fs * 0.88f;
+            const keel::f32 tbw = keel::max(56.0f, canvas.MeasureText(tlbl, tfs).x + 6.0f);
+            const keel::f32 tbh = keel::max(16.0f, tfs * 1.35f);
+            canvas.DrawTextBox(tlbl, guikit::Rect(lp.x - tbw * 0.5f, lp.y - tbh * 0.5f, tbw, tbh), tfs, txt_col, 0.5f, 0.5f);
         }
 
         if (!axis_title.empty()) {
@@ -862,7 +863,9 @@ void Surface3DRenderer::drawAxes3D(
                 0.5 * (p_start.z + p_end.z) + out_step.z * 4.2
             };
             const guikit::Vec2 mp = cam.projectCube(mid);
-            canvas.DrawTextBoxStyled(axis_title, guikit::Rect(mp.x - 70.0f, mp.y - 10.0f, 140.0f, 20.0f), fs, txt_col, guikit::FontStyle::Regular, 0.5f, 0.5f);
+            const keel::f32 abw = keel::max(140.0f, canvas.MeasureText(axis_title, fs).x + 12.0f);
+            const keel::f32 abh = keel::max(20.0f, fs * 1.4f);
+            canvas.DrawTextBoxStyled(axis_title, guikit::Rect(mp.x - abw * 0.5f, mp.y - abh * 0.5f, abw, abh), fs, txt_col, guikit::FontStyle::Regular, 0.5f, 0.5f);
         }
     };
 
@@ -894,7 +897,7 @@ void Surface3DRenderer::drawAxes3D(
     );
 
     if (is_active_axes) {
-        canvas.DrawRoundRect(pr, 2.0f, guikit::Color(0u, 0u, 0u, 0u), guikit::Color(0u, 122u, 204u, 120u), 1.2f);
+        canvas.DrawRoundRect(pr, 2.0f, guikit::Color(0u, 0u, 0u, 0u), active_accent.WithAlpha(120u), 1.2f);
     }
 
     if (!ax.title.empty()) {
