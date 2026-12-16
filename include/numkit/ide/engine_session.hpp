@@ -44,6 +44,9 @@ public:
     /// Locates the standalone `numkit_figure` executable via explicit hint, `NUMKIT_FIGURE_EXE`, or `<exe_dir>`.
     [[nodiscard]] static keel::String discoverFigureExecutable(keel::StringRef explicit_hint = {});
 
+    /// Locates the standalone `numkit_files` executable via explicit hint, `NUMKIT_FILES_EXE`, or `<exe_dir>`.
+    [[nodiscard]] static keel::String discoverFilesExecutable(keel::StringRef explicit_hint = {});
+
     /// Spawns a separate `numkit --ide-connect <endpoint>` child process and connects over binary IPC.
     [[nodiscard]] keel::Result<void> start(keel::StringRef numkit_exe_path = {}, WakeFn ui_wake = {});
 

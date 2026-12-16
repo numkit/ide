@@ -6,8 +6,20 @@
 #include <keel/string.h>
 #include <numkit/ide/value_formatter.hpp>
 #include <numkit/ide/views/chrome/ide_toolbar.hpp>
+#include <numkit/ide/views/panels/current_folder_panel.hpp>
 
 namespace numkit::ide {
+
+/// Persisted column visibility, sorting, and grouping preferences for the `Files` browser (`FilesPanel` & `numkit_files`).
+struct IdeFilesBrowserSettings {
+    bool show_date_modified = true;
+    bool show_type = true;
+    bool show_size = true;
+    bool show_hidden_files = true;
+    FolderSortKey sort_key = FolderSortKey::Name;
+    bool sort_ascending = true;
+    FolderGroupMode group_mode = FolderGroupMode::None;
+};
 
 /// Persisted per-tab state for a disk-backed script document in `IdeSessionState`.
 struct IdeSavedOpenFile {
@@ -60,6 +72,8 @@ struct IdeSessionState {
 
     IdeSurfaceMode inspect_mode = IdeSurfaceMode::ModalDialog;
     IdeSurfaceMode figure_mode = IdeSurfaceMode::ModalDialog;
+    IdeSurfaceMode files_mode = IdeSurfaceMode::ModalDialog;
+    IdeFilesBrowserSettings files_browser{};
     bool auto_open_figures = false;
     bool auto_open_paused_file = true;
     bool stop_on_error = false;

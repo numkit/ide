@@ -1,25 +1,13 @@
 #include <numkit/ide/views/panels/files_panel.hpp>
 
-#include <guikit/actions/button.hpp>
-#include <guikit/display/separator.hpp>
 #include <guikit/overlays/modal.hpp>
-#include <guikit/surfaces/box.hpp>
-#include <guikit/surfaces/card.hpp>
-#include <guikit/surfaces/header_bar.hpp>
-#include <keel/fs.h>
 #include <keel/math.h>
 
 namespace numkit::ide {
 
-FilesPanel::FilesPanel() {
-    m_folder.setShowDateModified(true);
-    m_folder.setShowType(true);
-    m_folder.setShowSize(true);
-}
-
 void FilesPanel::open() noexcept {
     m_open = true;
-    m_folder.refresh();
+    m_view.refresh();
 }
 
 void FilesPanel::close() noexcept {
@@ -37,16 +25,22 @@ void FilesPanel::render(
     BrowseVirtualCallback on_open_virtual_picker,
     CwdChangedCallback on_cwd_changed,
     keel::FunctionRef<void()> on_fs_mutated,
-    bool external_modal_busy
+    bool external_modal_busy,
+    PopOutCallback on_popout,
+    keel::FunctionRef<void()> on_restart_engine
 ) {
-    const bool modal_busy = m_open && (m_folder.isSubModalOpen() || external_modal_busy);
+    const bool modal_busy = m_open && (m_view.isModalBusy() || external_modal_busy);
     const bool editing_text = m_open && ui.WantsTextInput();
     const bool has_popup = ui.GetOpenPopupId().IsValid();
     if (editing_text && !modal_busy && !has_popup && ui.ConsumeKey(guikit::Key::Escape)) {
         ui.ClearFocus();
     }
 
+    const bool was_open = m_open;
     bool close_after_open = false;
+    bool pending_popout = false;
+    keel::String popout_dir{};
+    keel::String popout_selected{};
 
     if (auto modal = guikit::Modal(ui, m_open, {
         .backdropOpacity = 0.55f,
@@ -67,126 +61,61 @@ void FilesPanel::render(
             ? guikit::Border{.width = 0.0f, .radius = 0.0f}
             : guikit::Border{.width = 1.0f};
 
-        const guikit::ThemePalette& pal = ui.GetTheme().palette;
-
-        if (auto shell = guikit::Card(ui, {
-            .gap = 0.0f,
-            .padding = guikit::Padding::All(0.0f),
-            .width = card_w,
-            .height = card_h,
-            .border = card_border,
-            .surface = guikit::SurfaceRole::Flat,
-            .clipChildren = true
-        })) {
-            // ── 1. Top Modal HeaderBar (identical clean brand chrome across Figure, Inspector & Files) ──
-            if (auto hb = guikit::HeaderBar(ui, {
-                .title = "Files",
-                .icon = guikit::Icon::Folder(),
-                .showWindowTitle = false,
-                .centerTitle = false,
-                .showWindowControls = false,
-                .bindToWindow = false,
-                .allowDrag = false,
-                .allowDoubleClickMaximize = false,
-                .size = guikit::UiSize::Sm
-            })) {
-                hb.Spacer();
-
-                const guikit::Vec2 mouse_pos = ui.GetMousePos();
-                bool on_action_btn = false;
-
-                const guikit::Response fs_btn = guikit::Button(ui, {
-                    .icon = m_fullscreen ? guikit::Icon::Collapse() : guikit::Icon::Expand(),
-                    .square = true,
-                    .tooltip = m_fullscreen ? "Restore window size" : "Expand to full window",
-                    .size = guikit::UiSize::Sm,
-                    .style = guikit::ButtonStyle::Ghost
-                });
-                on_action_btn = on_action_btn || fs_btn.hovered || fs_btn.clicked || fs_btn.rect.Contains(mouse_pos);
-                if (fs_btn.clicked) {
-                    m_fullscreen = !m_fullscreen;
-                }
-
-                const guikit::Response close_btn = guikit::Button(ui, {
-                    .icon = guikit::Icon::Close(),
-                    .square = true,
-                    .tooltip = "Close (Esc)",
-                    .size = guikit::UiSize::Sm,
-                    .style = guikit::ButtonStyle::Ghost
-                });
-                on_action_btn = on_action_btn || close_btn.hovered || close_btn.clicked || close_btn.rect.Contains(mouse_pos);
-                if (close_btn.clicked) {
-                    modal.Close();
-                }
-
-                if (!on_action_btn &&
-                    !ui.GetOpenPopupId().IsValid() &&
-                    hb.response.rect.w > 1.0f &&
-                    hb.response.rect.Contains(mouse_pos) &&
-                    ui.IsMouseDoubleClicked()) {
-                    ui.ConsumeMouseClick();
-                    m_fullscreen = !m_fullscreen;
-                }
+        FilesViewOptions vopts;
+        vopts.show_title_bar = true;
+        vopts.bind_to_window = false;
+        vopts.show_popout_button = static_cast<bool>(on_popout);
+        vopts.show_fullscreen_button = true;
+        vopts.show_close_button = true;
+        vopts.is_fullscreen = m_fullscreen;
+        vopts.width = card_w;
+        vopts.height = card_h;
+        vopts.border = card_border;
+        vopts.external_working_dir_bar = &working_dir_bar;
+        vopts.window = window;
+        vopts.on_open_file = [&on_open_file, &close_after_open](keel::StringRef full_path) {
+            if (on_open_file) {
+                on_open_file(full_path);
             }
-
-            // ── 2. Unified Working Directory AddressBar (`← → ↑ [C: > ...] [Browse]`) ──
-            if (auto nav_bar = guikit::Box(ui, {
-                .direction = guikit::FlexDirection::Row,
-                .gap = 4.0f,
-                .padding = guikit::Padding::Symmetric(10.0f, 4.0f),
-                .align = guikit::Alignment::Center,
-                .width = guikit::SizeMode::Stretch,
-                .height = guikit::SizeMode::Fit,
-                .background = guikit::StateColor{pal.surface}
-            })) {
-                ui.PushId("files_modal_wd");
-                working_dir_bar.render(
-                    ui,
-                    session,
-                    window,
-                    [&on_open_virtual_picker](keel::StringRef dir) {
-                        if (on_open_virtual_picker) {
-                            on_open_virtual_picker(dir);
-                        }
-                    },
-                    [this, &on_cwd_changed](keel::StringRef new_dir) {
-                        m_folder.refresh();
-                        if (on_cwd_changed) {
-                            on_cwd_changed(new_dir);
-                        }
-                    }
-                );
-                ui.PopId();
+            close_after_open = true;
+        };
+        vopts.on_run_script = [&on_run_script, &close_after_open](keel::StringRef full_path) {
+            if (on_run_script) {
+                on_run_script(full_path);
             }
+            close_after_open = true;
+        };
+        vopts.on_open_virtual_picker = [&on_open_virtual_picker](keel::StringRef dir) {
+            if (on_open_virtual_picker) {
+                on_open_virtual_picker(dir);
+            }
+        };
+        vopts.on_cwd_changed = [&on_cwd_changed](keel::StringRef new_dir) {
+            if (on_cwd_changed) {
+                on_cwd_changed(new_dir);
+            }
+        };
+        vopts.on_fs_mutated = on_fs_mutated;
+        vopts.on_popout = [&](keel::StringRef dir, keel::StringRef sel_path) {
+            pending_popout = true;
+            popout_dir = keel::String::from(dir);
+            popout_selected = keel::String::from(sel_path);
+        };
+        vopts.on_toggle_fullscreen = [this]() {
+            m_fullscreen = !m_fullscreen;
+        };
+        vopts.on_close = [&modal]() {
+            modal.Close();
+        };
+        vopts.on_restart_engine = on_restart_engine;
 
-            guikit::Separator(ui);
-
-            // ── 3. Shared Multi-Column Directory Tree + Toolbar + StatusBar ──
-            ui.PushId("files_modal_tree");
-            m_folder.render(
-                ui,
-                session,
-                [&on_open_file, &close_after_open](keel::StringRef full_path) {
-                    if (on_open_file) {
-                        on_open_file(full_path);
-                    }
-                    close_after_open = true;
-                },
-                [&on_run_script, &close_after_open](keel::StringRef full_path) {
-                    if (on_run_script) {
-                        on_run_script(full_path);
-                    }
-                    close_after_open = true;
-                },
-                /*modal_layout=*/true,
-                {},
-                on_fs_mutated
-            );
-            ui.PopId();
-        }
+        m_view.render(ui, session, vopts);
     }
 
-    if (close_after_open || !m_open) {
+    if (pending_popout && on_popout) {
+        on_popout(popout_dir.as_ref(), popout_selected.as_ref());
+        close();
+    } else if (close_after_open || (was_open && !m_open)) {
         close();
     }
 }

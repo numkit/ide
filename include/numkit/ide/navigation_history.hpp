@@ -127,7 +127,7 @@ public:
         ++m_recentRev;
     }
 
-private:
+    /// Inserts or promotes `location` to the front of the MRU list without altering the Back/Forward stack.
     void recordRecent(keel::StringRef location) {
         if (location.empty()) {
             return;
@@ -162,6 +162,7 @@ private:
         ++m_recentRev;
     }
 
+private:
     keel::usize m_maxStack = kDefaultMaxStack;
     keel::usize m_maxRecent = kDefaultMaxRecent;
     keel::Array<keel::String> m_stack{};

@@ -53,6 +53,7 @@ public:
     void revealFile(keel::StringRef full_path, keel::StringRef await_root_dir = {});
 
     [[nodiscard]] keel::i32 selectedRowIndex() const noexcept { return m_selectedRowIdx; }
+    [[nodiscard]] keel::StringRef selectedPath() const noexcept { return m_selectedNodePath.as_ref(); }
 
     void render(
         guikit::Context& ui,
@@ -61,7 +62,8 @@ public:
         RunScriptCallback on_run_script = {},
         bool modal_layout = false,
         keel::FunctionRef<void()> on_open_files_modal = {},
-        keel::FunctionRef<void()> on_fs_mutated = {}
+        keel::FunctionRef<void()> on_fs_mutated = {},
+        keel::FunctionRef<void(keel::StringRef)> on_cwd_changed = {}
     );
 
     [[nodiscard]] bool isSubModalOpen() const noexcept {
@@ -137,6 +139,7 @@ private:
     guikit::Id m_lastTreeId{};
     guikit::Rect m_lastTreeBounds{};
     keel::i32 m_selectedRowIdx = -1;
+    keel::String m_selectedNodePath{};
     keel::String m_pendingRevealPath{};
     keel::String m_pendingRevealRoot{};
 };

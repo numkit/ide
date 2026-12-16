@@ -408,7 +408,8 @@ void CurrentFolderPanel::render(
     RunScriptCallback on_run_script,
     bool modal_layout,
     keel::FunctionRef<void()> on_open_files_modal,
-    keel::FunctionRef<void()> on_fs_mutated
+    keel::FunctionRef<void()> on_fs_mutated,
+    keel::FunctionRef<void(keel::StringRef)> on_cwd_changed
 ) {
     syncToCwdIfNeeded(session);
 
@@ -794,6 +795,7 @@ void CurrentFolderPanel::render(
         if (auto tree = guikit::TreeView(ui, tv_opts)) {
             tree_id = tree.GetId();
             m_lastTreeId = tree_id;
+            m_selectedNodePath.clear();
 
             if (tree.SortChanged() &&
                 bound_sort_col >= 0 && keel::as<keel::usize>(bound_sort_col) < col_count) {
@@ -841,6 +843,9 @@ void CurrentFolderPanel::render(
                         .icon = guikit::Icon::Folder(),
                         .forceBranch = true
                     });
+                    if (item.selected) {
+                        m_selectedNodePath = node.full_path.clone();
+                    }
                     if (has_extra_cols) {
                         item.RowCells([&]() {
                             emitTrailingMetaCells(&node);
@@ -907,13 +912,18 @@ void CurrentFolderPanel::render(
                         .badge = m_showType ? keel::StringRef{} : extensionBadge(ext),
                         .icon = (ext == ".m" || ext == ".nk") ? guikit::Icon::Edit() : guikit::Icon{}
                     });
+                    if (leaf.selected) {
+                        m_selectedNodePath = node.full_path.clone();
+                    }
                     if (leaf) {
                         emitTrailingMetaCells(&node);
                     }
                     if (leaf->doubleClicked || (tree_enter_pressed && leaf.selected)) {
                         if (ext == ".mat") {
-                            action.kind = PendingAction::Kind::LoadMat;
-                            action.path = node.full_path.clone();
+                            if (session.isConnected()) {
+                                action.kind = PendingAction::Kind::LoadMat;
+                                action.path = node.full_path.clone();
+                            }
                         } else if (isEditableTextExtension(ext) || ext.empty()) {
                             action.kind = PendingAction::Kind::OpenFile;
                             action.path = node.full_path.clone();
@@ -928,13 +938,19 @@ void CurrentFolderPanel::render(
                             action.path = node.full_path.clone();
                         }
                         if ((ext == ".m" || ext == ".nk") && on_run_script) {
-                            if (menu.Item("Run Script", {.icon = guikit::Icon::Play()})) {
+                            if (menu.Item("Run Script", {
+                                .icon = guikit::Icon::Play(),
+                                .disabled = !session.isConnected()
+                            })) {
                                 action.kind = PendingAction::Kind::RunFile;
                                 action.path = node.full_path.clone();
                             }
                         }
                         if (ext == ".mat") {
-                            if (menu.Item("Load into Workspace", {.icon = guikit::Icon::Download()})) {
+                            if (menu.Item("Load into Workspace", {
+                                .icon = guikit::Icon::Download(),
+                                .disabled = !session.isConnected()
+                            })) {
                                 action.kind = PendingAction::Kind::LoadMat;
                                 action.path = node.full_path.clone();
                             }
@@ -1346,10 +1362,19 @@ void CurrentFolderPanel::render(
                 on_open_files_modal();
             }
             break;
-        case PendingAction::Kind::SetCwd:
-            keel::discard(session.setCwd(action.path.as_ref()));
+        case PendingAction::Kind::SetCwd: {
+            const keel::String norm_target = keel::path_normalize(action.path.as_ref());
+            if (session.isConnected()) {
+                keel::discard(session.setCwd(norm_target.as_ref()));
+            } else if (keel::fs_is_dir(norm_target.as_ref())) {
+                session.setInitialCwd(norm_target.as_ref());
+            }
+            if (on_cwd_changed) {
+                on_cwd_changed(norm_target.as_ref());
+            }
             m_needsReload = true;
             break;
+        }
         case PendingAction::Kind::OpenFile:
             if (on_open_file) {
                 on_open_file(action.path.as_ref());

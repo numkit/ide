@@ -295,6 +295,20 @@ void IdeToolbar::render(
                         }
                     }
                 }
+                if (view_toggles.files_mode != nullptr) {
+                    if (auto flm = view.SubMenu("Files Mode")) {
+                        IdeSurfaceMode cur = *view_toggles.files_mode;
+                        bool changed = false;
+                        changed = flm.Radio("Modal Dialog", cur, IdeSurfaceMode::ModalDialog, {.keepOpen = true}).changed || changed;
+                        changed = flm.Radio("Separate Window", cur, IdeSurfaceMode::SeparateWindow, {.keepOpen = true}).changed || changed;
+                        if (changed) {
+                            *view_toggles.files_mode = cur;
+                            if (cb.on_select_files_mode) {
+                                cb.on_select_files_mode(cur);
+                            }
+                        }
+                    }
+                }
                 view.Separator();
                 if (view.Item("Reset Layout")) {
                     if (cb.on_reset_layout) {

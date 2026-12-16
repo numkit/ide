@@ -9,6 +9,7 @@
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
+#include <numkit/ide/ide_companion.hpp>
 #include <numkit/ide/ide_session_state.hpp>
 #include <numkit/ide/views/chrome/ide_status_bar.hpp>
 #include <numkit/ide/views/chrome/ide_toolbar.hpp>
@@ -88,6 +89,9 @@ public:
     [[nodiscard]] IdeSurfaceMode figureMode() const noexcept { return m_figureMode; }
     void setFigureMode(IdeSurfaceMode mode) noexcept { m_figureMode = mode; }
 
+    [[nodiscard]] IdeSurfaceMode filesMode() const noexcept { return m_filesMode; }
+    void setFilesMode(IdeSurfaceMode mode) noexcept { m_filesMode = mode; }
+
     [[nodiscard]] bool inspectInSeparateWindow() const noexcept {
         return m_inspectMode == IdeSurfaceMode::SeparateWindow;
     }
@@ -101,6 +105,16 @@ public:
     void setFiguresInSeparateWindow(bool enabled) noexcept {
         setFigureMode(enabled ? IdeSurfaceMode::SeparateWindow : IdeSurfaceMode::ModalDialog);
     }
+
+    [[nodiscard]] bool filesInSeparateWindow() const noexcept {
+        return m_filesMode == IdeSurfaceMode::SeparateWindow;
+    }
+    void setFilesInSeparateWindow(bool enabled) noexcept {
+        setFilesMode(enabled ? IdeSurfaceMode::SeparateWindow : IdeSurfaceMode::ModalDialog);
+    }
+
+    [[nodiscard]] IdeCompanionServer& companionServer() noexcept { return m_companion; }
+    [[nodiscard]] const IdeCompanionServer& companionServer() const noexcept { return m_companion; }
 
     [[nodiscard]] guikit::ThemePreset themePreset() const noexcept { return m_themePreset; }
     void setThemePreset(guikit::ThemePreset preset) noexcept;
@@ -127,9 +141,13 @@ public:
     /// Opens `var_name` (or the root `Workspace` overview page when empty) using the active `Inspect Mode`.
     void inspectVariable(keel::StringRef var_name = {}, keel::ArrayRef<InspectStep> path = {});
 
-    /// Launches a standalone `numkit_inspector` window attached directly to the live `numkit` IPC hub.
+    /// Launches (or reuses an already-open when `allow_reuse` is true) standalone `numkit_inspector` window.
     /// Falls back to the in-IDE modal if the standalone binary cannot be located.
-    bool openInspectorWindow(keel::StringRef var_name = {}, keel::ArrayRef<InspectStep> path = {});
+    bool openInspectorWindow(
+        keel::StringRef var_name = {},
+        keel::ArrayRef<InspectStep> path = {},
+        bool allow_reuse = true
+    );
 
     /// Opens `fig_id` (`-1` = active `gcf` or root `Figures` overview when no figures exist) and optional `axes_id` using `Figure Mode`.
     void openFigure(keel::i32 fig_id = -1, keel::i32 axes_id = -1);
@@ -137,8 +155,16 @@ public:
     /// Opens the root `Figures` gallery overview using the user's active `Figure Mode`.
     void openFiguresOverview();
 
-    /// Opens the full-featured Files Browser modal on the current working directory.
-    void openFiles() noexcept { m_filesModal.open(); }
+    /// Opens the full-featured Files Browser using the user's active `Files Mode` (`Modal Dialog` or `Separate Window`).
+    void openFiles(keel::StringRef reveal_path = {}, keel::StringRef await_root_dir = {});
+
+    /// Launches (or focuses an already-open when `allow_reuse` is true) standalone `numkit_files` OS window.
+    /// Falls back to the in-IDE `FilesPanel` modal if the standalone binary cannot be located.
+    bool openFilesWindow(
+        keel::StringRef initial_dir = {},
+        keel::StringRef reveal_path = {},
+        bool allow_reuse = true
+    );
 
     /// Opens or focuses `file` in a dedicated editor tab and jumps to 1-based `(line, col)`.
     bool openScriptLocation(keel::StringRef file, keel::u32 line = 0u, keel::u32 col = 1u);
@@ -149,9 +175,14 @@ public:
     /// Returns true when the unsaved-changes confirmation modal is open for a dirty script tab close request.
     [[nodiscard]] bool isCloseConfirmOpen() const noexcept { return m_closeConfirmOpen; }
 
-    /// Launches a standalone `numkit_figure` window attached directly to the live `numkit` IPC hub.
+    /// Launches (or reuses an already-open when `allow_reuse` is true) standalone `numkit_figure` window.
     /// Falls back to the in-IDE modal if the standalone binary cannot be located.
-    bool openFigureWindow(keel::i32 fig_id = -1, keel::i32 axes_id = -1, bool overview = false);
+    bool openFigureWindow(
+        keel::i32 fig_id = -1,
+        keel::i32 axes_id = -1,
+        bool overview = false,
+        bool allow_reuse = true
+    );
 
 private:
     enum class PendingTabAction : keel::u8 {
@@ -174,6 +205,11 @@ private:
     void healCorruptedToolPaneTabs();
     void dockDocumentTabId(keel::StringRef id, bool activate);
     void applyPendingTheme(guikit::Context& ui, guikit::MainWindow* window);
+    void ensureCompanionServerStarted();
+    void allowWindowForegroundTransfer() noexcept;
+    void pollCompanionServer(guikit::Context& ui, guikit::MainWindow* window);
+    [[nodiscard]] IdeCompanionSyncSnapshot buildCompanionSnapshot(keel::StringRef engine_ep) const;
+    void pushCompanionStateToClient(keel::u64 client_id);
     void spawnInspectorWithEndpoint(
         keel::StringRef inspector_exe,
         keel::StringRef endpoint,
@@ -187,6 +223,12 @@ private:
         keel::i32 axes_id,
         bool overview
     );
+    void spawnFilesWithEndpoint(
+        keel::StringRef files_exe,
+        keel::StringRef engine_endpoint,
+        keel::StringRef initial_dir,
+        keel::StringRef reveal_path
+    );
     void reapFinishedInspectors() noexcept;
     void autoOpenNewFigures();
     void syncDocumentTabsToLayout();
@@ -196,10 +238,24 @@ private:
 
     keel::Arc<bool> m_alive{keel::make_arc<bool>(true)};
     EngineSession m_session{};
+    IdeCompanionServer m_companion{};
     EngineSession::WakeFn m_savedWake{};
     keel::String m_exeHint{};
     keel::Array<keel::ChildProcess> m_inspectorChildren{};
     keel::Array<keel::ChildProcess> m_figureChildren{};
+    keel::Array<keel::ChildProcess> m_filesChildren{};
+    guikit::MainWindow* m_activeWindow = nullptr;
+    keel::u64 m_lastBroadcastRecentDirsRev = 0u;
+    bool m_hasPendingFilesNav = false;
+    keel::String m_pendingFilesRevealPath{};
+    keel::String m_pendingFilesRevealDir{};
+    bool m_hasPendingFigureNav = false;
+    keel::i32 m_pendingFigId = -1;
+    keel::i32 m_pendingAxesId = -1;
+    bool m_pendingFigOverview = false;
+    bool m_hasPendingInspectorNav = false;
+    keel::String m_pendingInspectorVar{};
+    keel::String m_pendingInspectorPath{};
 
     guikit::DockLayout m_layout{};
     keel::Array<keel::String> m_trackedDocIds{};
@@ -217,6 +273,7 @@ private:
     bool m_autoOpenFigures = false;
     IdeSurfaceMode m_inspectMode = IdeSurfaceMode::ModalDialog;
     IdeSurfaceMode m_figureMode = IdeSurfaceMode::ModalDialog;
+    IdeSurfaceMode m_filesMode = IdeSurfaceMode::ModalDialog;
     guikit::ThemePreset m_themePreset = guikit::ThemePreset::Dark;
     guikit::SyntaxPreset m_syntaxPreset = guikit::SyntaxPreset::Auto;
     bool m_themeInitialized = false;

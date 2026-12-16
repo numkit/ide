@@ -284,6 +284,48 @@ keel::String EngineSession::discoverFigureExecutable(keel::StringRef explicit_hi
     return {};
 }
 
+keel::String EngineSession::discoverFilesExecutable(keel::StringRef explicit_hint) {
+    if (!explicit_hint.empty() && keel::fs_exists(explicit_hint)) {
+        return keel::String::from(explicit_hint);
+    }
+
+    if (const auto env_exe = keel::env_get("NUMKIT_FILES_EXE");
+        env_exe.has_value() && keel::fs_exists(env_exe->as_ref())) {
+        return env_exe->clone();
+    }
+
+    const keel::String exe_name = keel::format("numkit_files{}", keel::process_exe_extension());
+
+    if (const auto exe_dir = keel::fs_exe_dir(); exe_dir.is_ok()) {
+        keel::String same_dir = keel::path_join(*exe_dir, exe_name);
+        if (keel::fs_exists(same_dir)) {
+            return same_dir;
+        }
+        const keel::String rel_candidates[] = {
+            keel::path_join(*exe_dir, "..", "Release"),
+            keel::path_join(*exe_dir, "..", "Debug"),
+        };
+        for (const keel::String& rel_dir : rel_candidates) {
+            keel::String full = keel::path_join(rel_dir.as_ref(), exe_name.as_ref());
+            if (keel::fs_exists(full)) {
+                return full;
+            }
+        }
+    }
+
+    const keel::String cwd_candidates[] = {
+        keel::path_join("build", "Release", exe_name),
+        keel::path_join("build", "Debug", exe_name),
+    };
+    for (const keel::String& cand : cwd_candidates) {
+        if (keel::fs_exists(cand)) {
+            return cand.clone();
+        }
+    }
+
+    return {};
+}
+
 keel::Result<void> EngineSession::start(keel::StringRef numkit_exe_path, WakeFn ui_wake) {
     const keel::String prev_exe = m_exePath.clone();
     WakeFn effective_wake = ui_wake ? keel::move(ui_wake) : keel::move(m_wake);

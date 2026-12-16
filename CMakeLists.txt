@@ -71,9 +71,9 @@ endforeach()
 
 # ── 2. GuiKit Core, Text & Native Backends (text must precede native!) ──────
 foreach(_gk_spec IN ITEMS
-    "guikit|guikit::core|../../../guikit/bundle/guikit|../../guikit/bundle/guikit|../../guikit/guikit|https://github.com/guikit/guikit.git|b0580c427ec5132d5b8e419512972444c588703a"
+    "guikit|guikit::core|../../../guikit/bundle/guikit|../../guikit/bundle/guikit|../../guikit/guikit|https://github.com/guikit/guikit.git|1d826d55e2e60b4ff64e00f9ae879c6ce7d96e4e"
     "guikit_text|guikit::text|../../../guikit/bundle/text|../../guikit/bundle/text|../../guikit/text|https://github.com/guikit/text.git|71d75663344fefc41d72f0576abc63491c8d6676"
-    "guikit_native|guikit::native|../../../guikit/bundle/native|../../guikit/bundle/native|../../guikit/native|https://github.com/guikit/native.git|57431bc8deab9e123771e88d6d3fc6692e6e4b28"
+    "guikit_native|guikit::native|../../../guikit/bundle/native|../../guikit/bundle/native|../../guikit/native|https://github.com/guikit/native.git|d20127b5e825d04f7682ecbd16b09af99c828ad9"
 )
     string(REPLACE "|" ";" _parts "${_gk_spec}")
     list(GET _parts 0 _name)
@@ -118,12 +118,14 @@ set(NUMKIT_IDE_CORE_SOURCES
     src/matrix_serializer.cpp
     src/tile_cache.cpp
     src/engine_session.cpp
+    src/ide_companion.cpp
     src/ide_session_state.cpp
     src/views/chrome/title_bar.cpp
     src/views/chrome/ide_toolbar.cpp
     src/views/chrome/ide_status_bar.cpp
     src/views/widgets/folder_picker_dialog.cpp
     src/views/widgets/working_dir_bar.cpp
+    src/views/widgets/files_view.cpp
     src/views/widgets/run_controls_bar.cpp
     src/views/widgets/matrix_grid_model.cpp
     src/views/widgets/matrix_grid_chrome.cpp
@@ -256,6 +258,33 @@ if(NUMKIT_IDE_BUILD_APP)
             guikit::text
     )
     guikit_enforce_guidelines(numkit_figure
+        SCOPE ALL
+        BAN_RAW_INTS ALL
+        BAN_RAW_FLOATS ALL
+        BAN_PLATFORM_MACROS ALL
+        ALLOW_STDEXCEPT OFF
+        ALLOW_STDEXCEPT_IN_HEADERS OFF
+        WARNINGS ON
+        WARNINGS_AS_ERRORS ${NUMKIT_IDE_WARNINGS_AS_ERRORS}
+        ALLOWED_INCLUDE_ROOTS
+            "${CMAKE_CURRENT_SOURCE_DIR}/include"
+            "${NUMKIT_PROTOCOL_INCLUDE_DIR}"
+        ALLOWED_ANGLE_PREFIXES "keel/" "numkit/ide/" "guikit/"
+        FORBID_HEADERS
+            "numkit/core/engine.hpp"
+            "numkit/core/standard_engine.hpp"
+            "numkit/value/value.hpp"
+    )
+
+    # ── 5d. Standalone Executable: numkit_files ─────────────────────────────
+    add_executable(numkit_files apps/numkit_files/main.cpp)
+    target_link_libraries(numkit_files
+        PRIVATE
+            numkit_ide_core
+            guikit::native
+            guikit::text
+    )
+    guikit_enforce_guidelines(numkit_files
         SCOPE ALL
         BAN_RAW_INTS ALL
         BAN_RAW_FLOATS ALL

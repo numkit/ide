@@ -8,6 +8,7 @@
 
 int main(int argc, char* argv[]) {
     keel::String exe_hint;
+    keel::Array<keel::String> cli_open_files{};
     bool cli_light_mode = false;
     keel::Optional<guikit::ThemePreset> cli_theme_preset = keel::kNullOpt;
     bool custom_title_bar = true;
@@ -19,6 +20,10 @@ int main(int argc, char* argv[]) {
             exe_hint = keel::String::from(argv[++i]);
         } else if (arg.starts_with("--numkit-exe=")) {
             exe_hint = keel::String::from(arg.substr(13u));
+        } else if (arg == "--open" && (i + 1) < arg_count) {
+            cli_open_files.push_back(keel::String::from(argv[++i]));
+        } else if (arg.starts_with("--open=")) {
+            cli_open_files.push_back(keel::String::from(arg.substr(7u)));
         } else if (arg == "--theme" && (i + 1) < arg_count) {
             const auto parsed = keel::parse_u64(keel::StringRef(argv[++i]));
             if (parsed.is_ok() && parsed.value() < guikit::kThemePresetCount) {
@@ -33,6 +38,8 @@ int main(int argc, char* argv[]) {
             cli_light_mode = true;
         } else if (arg == "--system-titlebar") {
             custom_title_bar = false;
+        } else if (!arg.empty() && arg[0u] != '-') {
+            cli_open_files.push_back(keel::String::from(arg));
         }
     }
 
@@ -67,6 +74,9 @@ int main(int argc, char* argv[]) {
             saved_session.theme_preset = *cli_theme_preset;
         }
         ide.applySessionState(saved_session);
+    }
+    for (keel::usize fi = 0u; fi < cli_open_files.size(); ++fi) {
+        keel::discard(ide.openScriptLocation(cli_open_files[fi].as_ref()));
     }
     ide.setSessionFilePath(session_path.as_ref());
 

@@ -4,10 +4,13 @@
 #include <keel/optional.h>
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
+#include <numkit/ide/ide_companion.hpp>
+#include <numkit/ide/ide_session_state.hpp>
 #include <numkit/ide/views/widgets/figure/figure_view.hpp>
 
 int main(int argc, char* argv[]) {
     keel::String connect_endpoint;
+    keel::String ide_endpoint;
     keel::i32 initial_fig = -1;
     keel::i32 initial_axes = -1;
     bool initial_overview = false;
@@ -22,6 +25,10 @@ int main(int argc, char* argv[]) {
             connect_endpoint = keel::String::from(argv[++i]);
         } else if (arg.starts_with("--connect=")) {
             connect_endpoint = keel::String::from(arg.substr(10u));
+        } else if (arg == "--ide-connect" && (i + 1) < arg_count) {
+            ide_endpoint = keel::String::from(argv[++i]);
+        } else if (arg.starts_with("--ide-connect=")) {
+            ide_endpoint = keel::String::from(arg.substr(14u));
         } else if (arg == "--fig" && (i + 1) < arg_count) {
             const auto parsed = keel::parse_i64(keel::StringRef(argv[++i]));
             if (parsed.is_ok()) {
@@ -61,8 +68,16 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    if (!theme_preset.has_value() && light_mode) {
-        theme_preset = guikit::ThemePreset::Light;
+    if (!theme_preset.has_value()) {
+        if (light_mode) {
+            theme_preset = guikit::ThemePreset::Light;
+        } else {
+            numkit::ide::IdeSessionState saved_session{};
+            const keel::String session_path = numkit::ide::defaultIdeSessionFilePath();
+            if (numkit::ide::loadIdeSessionFromFile(session_path.as_ref(), saved_session)) {
+                theme_preset = saved_session.theme_preset;
+            }
+        }
     }
 
     guikit::MainWindow app({
@@ -75,10 +90,22 @@ int main(int argc, char* argv[]) {
     });
 
     numkit::ide::EngineSession session;
-    if (!connect_endpoint.empty()) {
-        keel::discard(session.connect(connect_endpoint.as_ref(), [&app]() {
+    keel::String active_engine_ep = connect_endpoint.clone();
+    if (!active_engine_ep.empty()) {
+        keel::discard(session.connect(active_engine_ep.as_ref(), [&app]() {
             app.WakeUp();
         }));
+    }
+
+    numkit::ide::IdeCompanionClient companion;
+    if (!ide_endpoint.empty()) {
+        keel::discard(companion.connect(
+            ide_endpoint.as_ref(),
+            numkit::ide::IdeCompanionRole::Figure,
+            [&app]() {
+                app.WakeUp();
+            }
+        ));
     }
 
     numkit::ide::FigureView fig_view;
@@ -91,6 +118,32 @@ int main(int argc, char* argv[]) {
     keel::String last_title = keel::String::from("NumKit Figure");
 
     const keel::i32 rc = app.Run([&](guikit::Context& ui) {
+        companion.poll(numkit::ide::IdeCompanionClientCallbacks{
+            .on_sync_state = [&](const numkit::ide::IdeCompanionSyncSnapshot& snap) {
+                app.SetShellThemePreset(snap.theme_preset);
+                if (!snap.engine_endpoint.empty() &&
+                    (snap.engine_endpoint != active_engine_ep || !session.isConnected())) {
+                    active_engine_ep = snap.engine_endpoint.clone();
+                    keel::discard(session.connect(active_engine_ep.as_ref(), [&app]() {
+                        app.WakeUp();
+                    }));
+                }
+            },
+            .on_theme_changed = [&](guikit::ThemePreset preset) {
+                app.SetShellThemePreset(preset);
+            },
+            .on_focus_window = [&]() {
+                app.Focus();
+            },
+            .on_navigate_figure = [&](keel::i32 fid, keel::i32 aid, bool ov) {
+                if (ov) {
+                    fig_view.openOverview();
+                } else {
+                    fig_view.openFigure(fid, aid);
+                }
+            }
+        });
+
         session.poll();
 
         const keel::String cur_title = fig_view.buildWindowTitle();
@@ -99,14 +152,22 @@ int main(int argc, char* argv[]) {
             app.SetTitle(last_title.as_ref());
         }
 
+        auto on_restart_fn = [&]() {
+            keel::discard(companion.sendRequestRestartEngine());
+        };
+
         const bool use_csd = app.IsCustomTitleBar();
         numkit::ide::FigureViewOptions opts;
         opts.show_title_bar = use_csd;
         opts.bind_to_window = use_csd;
         opts.show_fig_switcher = true;
+        if (companion.isConnected()) {
+            opts.on_restart_engine = keel::FunctionRef<void()>(on_restart_fn);
+        }
         fig_view.render(ui, session, opts);
     });
 
+    companion.disconnect();
     session.stop();
     return rc;
 }

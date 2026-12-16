@@ -119,6 +119,7 @@ void splitSlashSegments(keel::StringRef norm, keel::Array<keel::StringRef>& out)
 } // namespace
 
 IdeApp::IdeApp() {
+    ensureCompanionServerStarted();
     resetLayout();
 }
 
@@ -129,6 +130,7 @@ IdeApp::~IdeApp() {
     if (m_alive) {
         *m_alive = false;
     }
+    m_companion.stop();
     m_session.stop();
 }
 
@@ -273,6 +275,7 @@ void IdeApp::setThemePreset(guikit::ThemePreset preset) noexcept {
     m_themePreset = preset;
     m_themeInitialized = true;
     m_pendingThemeApply = true;
+    m_companion.broadcastTheme(preset);
 }
 
 void IdeApp::setSyntaxPreset(guikit::SyntaxPreset preset) noexcept {
@@ -304,6 +307,14 @@ keel::u64 IdeApp::computeSessionDirtyHash() const noexcept {
         m_inspector.view().listColumnsMask(),
         keel::to_underlying(m_inspectMode),
         keel::to_underlying(m_figureMode),
+        keel::to_underlying(m_filesMode),
+        m_filesModal.folderPanel().showDateModified(),
+        m_filesModal.folderPanel().showType(),
+        m_filesModal.folderPanel().showSize(),
+        m_filesModal.folderPanel().showHiddenFiles(),
+        keel::to_underlying(m_filesModal.folderPanel().sortKey()),
+        m_filesModal.folderPanel().sortAscending(),
+        keel::to_underlying(m_filesModal.folderPanel().groupMode()),
         m_autoOpenFigures,
         m_autoOpenPausedFile,
         m_editor.stopOnError(),
@@ -366,6 +377,14 @@ IdeSessionState IdeApp::captureSessionState(const guikit::MainWindow* window) co
     st.inspector_list_columns_mask = m_inspector.view().listColumnsMask();
     st.inspect_mode = m_inspectMode;
     st.figure_mode = m_figureMode;
+    st.files_mode = m_filesMode;
+    st.files_browser.show_date_modified = m_filesModal.folderPanel().showDateModified();
+    st.files_browser.show_type = m_filesModal.folderPanel().showType();
+    st.files_browser.show_size = m_filesModal.folderPanel().showSize();
+    st.files_browser.show_hidden_files = m_filesModal.folderPanel().showHiddenFiles();
+    st.files_browser.sort_key = m_filesModal.folderPanel().sortKey();
+    st.files_browser.sort_ascending = m_filesModal.folderPanel().sortAscending();
+    st.files_browser.group_mode = m_filesModal.folderPanel().groupMode();
     st.auto_open_figures = m_autoOpenFigures;
     st.auto_open_paused_file = m_autoOpenPausedFile;
     st.stop_on_error = m_editor.stopOnError();
@@ -441,6 +460,14 @@ void IdeApp::applySessionState(const IdeSessionState& state) {
 
     m_inspectMode = state.inspect_mode;
     m_figureMode = state.figure_mode;
+    m_filesMode = state.files_mode;
+    m_filesModal.folderPanel().setShowDateModified(state.files_browser.show_date_modified);
+    m_filesModal.folderPanel().setShowType(state.files_browser.show_type);
+    m_filesModal.folderPanel().setShowSize(state.files_browser.show_size);
+    m_filesModal.folderPanel().setShowHiddenFiles(state.files_browser.show_hidden_files);
+    m_filesModal.folderPanel().setSortKey(state.files_browser.sort_key);
+    m_filesModal.folderPanel().setSortAscending(state.files_browser.sort_ascending);
+    m_filesModal.folderPanel().setGroupMode(state.files_browser.group_mode);
     m_autoOpenFigures = state.auto_open_figures;
     m_autoOpenPausedFile = state.auto_open_paused_file;
     m_editor.setStopOnError(state.stop_on_error);
@@ -627,6 +654,136 @@ void IdeApp::applyPendingTheme(guikit::Context& ui, guikit::MainWindow* window) 
     }
 }
 
+void IdeApp::ensureCompanionServerStarted() {
+    EngineSession::WakeFn* wake_ptr = &m_savedWake;
+    auto wake_fn = [wake_ptr]() {
+        if (*wake_ptr) {
+            (*wake_ptr)();
+        }
+    };
+    if (!m_companion.isRunning()) {
+        keel::discard(m_companion.start(keel::move(wake_fn)));
+    } else {
+        m_companion.setWakeCallback(keel::move(wake_fn));
+    }
+}
+
+void IdeApp::allowWindowForegroundTransfer() noexcept {
+    if (m_activeWindow != nullptr) {
+        m_activeWindow->AllowForegroundTransfer();
+    }
+}
+
+IdeCompanionSyncSnapshot IdeApp::buildCompanionSnapshot(keel::StringRef engine_ep) const {
+    IdeCompanionSyncSnapshot snap;
+    snap.engine_endpoint = keel::String::from(engine_ep);
+    snap.theme_preset = m_themePreset;
+    if (!m_session.cwd().empty()) {
+        snap.cwd = keel::path_normalize(m_session.cwd());
+    } else if (!m_folder.displayedPath().empty()) {
+        snap.cwd = keel::path_normalize(m_folder.displayedPath());
+    }
+    const auto rec = m_toolbar.workingDirBar().recentDirectories();
+    snap.recent_dirs.reserve(rec.size());
+    for (keel::usize i = 0u; i < rec.size(); ++i) {
+        snap.recent_dirs.push_back(rec[i].clone());
+    }
+    return snap;
+}
+
+void IdeApp::pushCompanionStateToClient(keel::u64 client_id) {
+    const keel::StringRef existing_ep = m_session.isConnected()
+        ? m_session.clientEndpoint()
+        : keel::StringRef{};
+    m_companion.sendSyncState(client_id, buildCompanionSnapshot(existing_ep));
+
+    if (m_session.isConnected() && existing_ep.empty()) {
+        keel::Arc<bool> alive = m_alive;
+        IdeApp* self = this;
+        keel::discard(m_session.requestClientEndpoint(
+            [alive, self, client_id](keel::u32, bool ok, keel::StringRef ep, keel::StringRef) {
+                if (!*alive || !ok || ep.empty()) {
+                    return;
+                }
+                self->m_companion.sendSyncState(client_id, self->buildCompanionSnapshot(ep));
+            }
+        ));
+    }
+}
+
+void IdeApp::pollCompanionServer(guikit::Context& ui, guikit::MainWindow* window) {
+    m_companion.poll(IdeCompanionHostCallbacks{
+        .on_client_hello = [this](keel::u64 client_id, IdeCompanionRole role) {
+            pushCompanionStateToClient(client_id);
+            if (role == IdeCompanionRole::Files && m_hasPendingFilesNav) {
+                const keel::String rev_path = keel::move(m_pendingFilesRevealPath);
+                const keel::String rev_dir = keel::move(m_pendingFilesRevealDir);
+                m_hasPendingFilesNav = false;
+                m_pendingFilesRevealPath.clear();
+                m_pendingFilesRevealDir.clear();
+                allowWindowForegroundTransfer();
+                keel::discard(m_companion.focusFilesWindow(rev_path.as_ref(), rev_dir.as_ref()));
+            } else if (role == IdeCompanionRole::Figure && m_hasPendingFigureNav) {
+                const keel::i32 fid = m_pendingFigId;
+                const keel::i32 aid = m_pendingAxesId;
+                const bool ov = m_pendingFigOverview;
+                m_hasPendingFigureNav = false;
+                allowWindowForegroundTransfer();
+                keel::discard(m_companion.focusFigureWindow(fid, aid, ov));
+            } else if (role == IdeCompanionRole::Inspector && m_hasPendingInspectorNav) {
+                const keel::String vname = keel::move(m_pendingInspectorVar);
+                const keel::String vpath = keel::move(m_pendingInspectorPath);
+                m_hasPendingInspectorNav = false;
+                m_pendingInspectorVar.clear();
+                m_pendingInspectorPath.clear();
+                allowWindowForegroundTransfer();
+                keel::discard(m_companion.focusInspectorWindow(vname.as_ref(), vpath.as_ref()));
+            }
+        },
+        .on_open_file = [this, &ui, window](keel::StringRef path, keel::u32 line, keel::u32 col) {
+            if (openScriptLocation(path, line, col)) {
+                if (window != nullptr) {
+                    window->Focus();
+                }
+                ui.RequestRepaint(2);
+            }
+        },
+        .on_run_script = [this, &ui](keel::StringRef path) {
+            if (m_editor.openFile(path)) {
+                syncDocumentTabsToLayout();
+                m_editor.runActiveScript(m_session, false);
+                ui.RequestRepaint(2);
+            }
+        },
+        .on_fs_mutated = [this, &ui](keel::StringRef) {
+            m_folder.refresh();
+            m_filesModal.refresh();
+            ui.RequestRepaint(2);
+        },
+        .on_cwd_visited = [this, &ui](keel::StringRef dir) {
+            if (!dir.empty() && keel::fs_is_dir(dir)) {
+                m_toolbar.workingDirBar().recordRecentDirectory(dir);
+                if (!m_session.isConnected()) {
+                    m_session.setInitialCwd(dir);
+                }
+            }
+            m_folder.refresh();
+            m_filesModal.refresh();
+            ui.RequestRepaint(2);
+        },
+        .on_request_restart_engine = [this, &ui]() {
+            keel::discard(startEngine());
+            ui.RequestRepaint(2);
+        }
+    });
+
+    const keel::u64 cur_recent_rev = m_toolbar.workingDirBar().historyRevision();
+    if (cur_recent_rev != m_lastBroadcastRecentDirsRev) {
+        m_lastBroadcastRecentDirsRev = cur_recent_rev;
+        m_companion.broadcastRecentDirs(m_toolbar.workingDirBar().recentDirectories());
+    }
+}
+
 bool IdeApp::startEngine(keel::StringRef explicit_exe, EngineSession::WakeFn ui_wake) {
     if (!explicit_exe.empty()) {
         m_exeHint = keel::String::from(explicit_exe);
@@ -634,6 +791,8 @@ bool IdeApp::startEngine(keel::StringRef explicit_exe, EngineSession::WakeFn ui_
     if (ui_wake) {
         m_savedWake = keel::move(ui_wake);
     }
+    ensureCompanionServerStarted();
+
     EngineSession::WakeFn wake_copy;
     if (m_savedWake) {
         EngineSession::WakeFn* wake_ptr = &m_savedWake;
@@ -645,6 +804,9 @@ bool IdeApp::startEngine(keel::StringRef explicit_exe, EngineSession::WakeFn ui_
     if (res.is_ok()) {
         m_folder.refresh();
         m_filesModal.refresh();
+        if (m_companion.clientCount() > 0u) {
+            pushCompanionStateToClient(0u);
+        }
     }
     return res.is_ok();
 }
@@ -669,6 +831,16 @@ void IdeApp::reapFinishedInspectors() noexcept {
             ++j;
         }
     }
+
+    keel::usize k = 0u;
+    while (k < m_filesChildren.size()) {
+        auto wr = m_filesChildren[k].try_wait();
+        if (wr.is_err() || wr.value().has_value()) {
+            m_filesChildren.swap_remove(k);
+        } else {
+            ++k;
+        }
+    }
 }
 
 void IdeApp::spawnInspectorWithEndpoint(
@@ -677,10 +849,15 @@ void IdeApp::spawnInspectorWithEndpoint(
     keel::StringRef var_name,
     keel::ArrayRef<InspectStep> path
 ) {
+    ensureCompanionServerStarted();
     keel::Array<keel::String> owned_args;
     owned_args.push_back(keel::String::from(inspector_exe));
     owned_args.push_back(keel::String::from("--connect"));
     owned_args.push_back(keel::String::from(endpoint));
+    if (!m_companion.endpoint().empty()) {
+        owned_args.push_back(keel::String::from("--ide-connect"));
+        owned_args.push_back(keel::String::from(m_companion.endpoint()));
+    }
     if (!var_name.empty()) {
         owned_args.push_back(keel::String::from("--var"));
         owned_args.push_back(keel::String::from(var_name));
@@ -699,8 +876,10 @@ void IdeApp::spawnInspectorWithEndpoint(
         argv.push_back(owned_args[i].as_ref());
     }
 
+    allowWindowForegroundTransfer();
     auto child_res = keel::ChildProcess::spawn(argv.as_ref());
     if (child_res.is_ok()) {
+        m_companion.notifyExpectingClient();
         m_inspectorChildren.push_back(keel::move(child_res.value()));
     } else if (var_name.empty()) {
         m_inspector.openWorkspace();
@@ -709,9 +888,30 @@ void IdeApp::spawnInspectorWithEndpoint(
     }
 }
 
-bool IdeApp::openInspectorWindow(keel::StringRef var_name, keel::ArrayRef<InspectStep> path) {
+bool IdeApp::openInspectorWindow(
+    keel::StringRef var_name,
+    keel::ArrayRef<InspectStep> path,
+    bool allow_reuse
+) {
     if (!m_session.isConnected()) {
         return false;
+    }
+
+    ensureCompanionServerStarted();
+    reapFinishedInspectors();
+
+    if (allow_reuse) {
+        const keel::String encoded_path = encodeInspectPath(path);
+        allowWindowForegroundTransfer();
+        if (m_companion.focusInspectorWindow(var_name, encoded_path.as_ref())) {
+            return true;
+        }
+        if (!m_inspectorChildren.empty()) {
+            m_hasPendingInspectorNav = true;
+            m_pendingInspectorVar = keel::String::from(var_name);
+            m_pendingInspectorPath = encoded_path.clone();
+            return true;
+        }
     }
 
     const keel::String inspector_exe = EngineSession::discoverInspectorExecutable();
@@ -787,10 +987,15 @@ void IdeApp::spawnFigureWithEndpoint(
     keel::i32 axes_id,
     bool overview
 ) {
+    ensureCompanionServerStarted();
     keel::Array<keel::String> owned_args;
     owned_args.push_back(keel::String::from(figure_exe));
     owned_args.push_back(keel::String::from("--connect"));
     owned_args.push_back(keel::String::from(endpoint));
+    if (!m_companion.endpoint().empty()) {
+        owned_args.push_back(keel::String::from("--ide-connect"));
+        owned_args.push_back(keel::String::from(m_companion.endpoint()));
+    }
     if (overview) {
         owned_args.push_back(keel::String::from("--overview"));
     } else {
@@ -812,8 +1017,10 @@ void IdeApp::spawnFigureWithEndpoint(
         argv.push_back(owned_args[i].as_ref());
     }
 
+    allowWindowForegroundTransfer();
     auto child_res = keel::ChildProcess::spawn(argv.as_ref());
     if (child_res.is_ok()) {
+        m_companion.notifyExpectingClient();
         m_figureChildren.push_back(keel::move(child_res.value()));
     } else if (overview) {
         m_figure.openOverview();
@@ -822,7 +1029,7 @@ void IdeApp::spawnFigureWithEndpoint(
     }
 }
 
-bool IdeApp::openFigureWindow(keel::i32 fig_id, keel::i32 axes_id, bool overview) {
+bool IdeApp::openFigureWindow(keel::i32 fig_id, keel::i32 axes_id, bool overview, bool allow_reuse) {
     if (!m_session.isConnected()) {
         return false;
     }
@@ -831,6 +1038,23 @@ bool IdeApp::openFigureWindow(keel::i32 fig_id, keel::i32 axes_id, bool overview
     const keel::i32 resolved_id = effective_overview
         ? -1
         : ((fig_id >= 0) ? fig_id : m_session.currentFigureId());
+
+    ensureCompanionServerStarted();
+    reapFinishedInspectors();
+
+    if (allow_reuse) {
+        allowWindowForegroundTransfer();
+        if (m_companion.focusFigureWindow(resolved_id, axes_id, effective_overview)) {
+            return true;
+        }
+        if (!m_figureChildren.empty()) {
+            m_hasPendingFigureNav = true;
+            m_pendingFigId = resolved_id;
+            m_pendingAxesId = axes_id;
+            m_pendingFigOverview = effective_overview;
+            return true;
+        }
+    }
     const keel::String figure_exe = EngineSession::discoverFigureExecutable();
     if (figure_exe.empty()) {
         if (effective_overview) {
@@ -905,6 +1129,125 @@ void IdeApp::openFiguresOverview() {
     }
 }
 
+void IdeApp::spawnFilesWithEndpoint(
+    keel::StringRef files_exe,
+    keel::StringRef engine_endpoint,
+    keel::StringRef initial_dir,
+    keel::StringRef reveal_path
+) {
+    ensureCompanionServerStarted();
+    keel::Array<keel::String> owned_args;
+    owned_args.push_back(keel::String::from(files_exe));
+    if (!engine_endpoint.empty()) {
+        owned_args.push_back(keel::String::from("--connect"));
+        owned_args.push_back(keel::String::from(engine_endpoint));
+    }
+    if (!m_companion.endpoint().empty()) {
+        owned_args.push_back(keel::String::from("--ide-connect"));
+        owned_args.push_back(keel::String::from(m_companion.endpoint()));
+    }
+    if (!initial_dir.empty()) {
+        owned_args.push_back(keel::String::from("--dir"));
+        owned_args.push_back(keel::String::from(initial_dir));
+    }
+    if (!reveal_path.empty()) {
+        owned_args.push_back(keel::String::from("--reveal"));
+        owned_args.push_back(keel::String::from(reveal_path));
+    }
+    owned_args.push_back(keel::String::from("--theme"));
+    owned_args.push_back(keel::format("{}", keel::to_underlying(m_themePreset)));
+
+    keel::Array<keel::StringRef> argv;
+    argv.reserve(owned_args.size());
+    for (keel::usize i = 0u; i < owned_args.size(); ++i) {
+        argv.push_back(owned_args[i].as_ref());
+    }
+
+    allowWindowForegroundTransfer();
+    auto child_res = keel::ChildProcess::spawn(argv.as_ref());
+    if (child_res.is_ok()) {
+        m_companion.notifyExpectingClient();
+        m_filesChildren.push_back(keel::move(child_res.value()));
+    } else if (!reveal_path.empty()) {
+        m_filesModal.revealFile(reveal_path, initial_dir);
+    } else {
+        m_filesModal.open();
+    }
+}
+
+bool IdeApp::openFilesWindow(
+    keel::StringRef initial_dir,
+    keel::StringRef reveal_path,
+    bool allow_reuse
+) {
+    ensureCompanionServerStarted();
+    reapFinishedInspectors();
+
+    const keel::String target_dir = !initial_dir.empty()
+        ? keel::path_normalize(initial_dir)
+        : (!m_session.cwd().empty()
+               ? keel::path_normalize(m_session.cwd())
+               : (!m_folder.displayedPath().empty()
+                      ? keel::path_normalize(m_folder.displayedPath())
+                      : keel::String{}));
+
+    if (allow_reuse) {
+        // 1. Reuse an already-connected `numkit_files` window instead of spawning duplicates!
+        allowWindowForegroundTransfer();
+        if (m_companion.focusFilesWindow(reveal_path, target_dir.as_ref())) {
+            return true;
+        }
+
+        // 2. If a `numkit_files` process was just spawned and hasn't sent `Hello` yet, queue reveal for its `Hello`.
+        if (!m_filesChildren.empty()) {
+            m_hasPendingFilesNav = true;
+            m_pendingFilesRevealPath = keel::String::from(reveal_path);
+            m_pendingFilesRevealDir = target_dir.clone();
+            return true;
+        }
+    }
+
+    const keel::String files_exe = EngineSession::discoverFilesExecutable();
+    if (files_exe.empty()) {
+        if (!reveal_path.empty()) {
+            m_filesModal.revealFile(reveal_path, target_dir.as_ref());
+        } else {
+            m_filesModal.open();
+        }
+        return false;
+    }
+
+    const keel::StringRef existing_ep = m_session.isConnected()
+        ? m_session.clientEndpoint()
+        : keel::StringRef{};
+    spawnFilesWithEndpoint(files_exe.as_ref(), existing_ep, target_dir.as_ref(), reveal_path);
+
+    // If engine is connected without a cached `clientEndpoint()` yet, resolve it now; `pushCompanionStateToClient`
+    // will deliver it to `numkit_files` on `Hello`!
+    if (m_session.isConnected() && existing_ep.empty()) {
+        keel::discard(m_session.requestClientEndpoint(
+            [](keel::u32, bool, keel::StringRef, keel::StringRef) {}
+        ));
+    }
+    return true;
+}
+
+void IdeApp::openFiles(keel::StringRef reveal_path, keel::StringRef await_root_dir) {
+    switch (m_filesMode) {
+        case IdeSurfaceMode::SeparateWindow:
+            keel::discard(openFilesWindow(await_root_dir, reveal_path));
+            break;
+        case IdeSurfaceMode::ModalDialog:
+        default:
+            if (!reveal_path.empty()) {
+                m_filesModal.revealFile(reveal_path, await_root_dir);
+            } else {
+                m_filesModal.open();
+            }
+            break;
+    }
+}
+
 void IdeApp::autoOpenNewFigures() {
     const keel::u64 rev = m_session.figureListRevision();
     if (rev == m_lastFigureListRev) {
@@ -926,8 +1269,9 @@ void IdeApp::autoOpenNewFigures() {
 
     switch (m_figureMode) {
         case IdeSurfaceMode::SeparateWindow:
-            if (figs.size() > prev_count || m_figureChildren.empty()) {
-                keel::discard(openFigureWindow(m_session.currentFigureId()));
+            if (figs.size() > prev_count ||
+                (m_figureChildren.empty() && !m_companion.hasConnectedRole(IdeCompanionRole::Figure))) {
+                keel::discard(openFigureWindow(m_session.currentFigureId(), -1, false, /*allow_reuse=*/true));
             }
             break;
         case IdeSurfaceMode::ModalDialog:
@@ -996,7 +1340,7 @@ void IdeApp::revealFileInCurrentFolder(keel::StringRef file_path) {
         keel::discard(m_layout.SetActivePanel("files"));
         m_folder.revealFile(file_path);
     } else {
-        m_filesModal.revealFile(file_path);
+        openFiles(file_path);
     }
 }
 
@@ -1370,6 +1714,7 @@ void IdeApp::render(
     guikit::MainWindow* window,
     keel::StringRef backend_summary
 ) {
+    m_activeWindow = window;
     applyPendingTheme(ui, window);
     if (window != nullptr) {
         const keel::i32 rw = window->GetRestoredLogicalWidth();
@@ -1380,6 +1725,7 @@ void IdeApp::render(
     }
     syncWorkspaceStatsScope();
     m_session.poll();
+    pollCompanionServer(ui, window);
     reapFinishedInspectors();
     autoOpenPausedDebugFile();
     autoOpenNewFigures();
@@ -1439,6 +1785,7 @@ void IdeApp::render(
                 .auto_open_figures = &m_autoOpenFigures,
                 .inspect_mode = &m_inspectMode,
                 .figure_mode = &m_figureMode,
+                .files_mode = &m_filesMode,
                 .theme_preset = m_themePreset,
                 .syntax_preset = m_syntaxPreset,
                 .left_sidebar_open = isLeftSidebarOpen(),
@@ -1459,12 +1806,14 @@ void IdeApp::render(
                     keel::discard(m_editor.saveActiveDocument(window, [this]() {
                         m_folder.refresh();
                         m_filesModal.refresh();
+                        m_companion.broadcastFsMutated(m_session.cwd());
                     }));
                 },
                 .on_save_script_as = [this, window]() {
                     keel::discard(m_editor.saveActiveDocumentAs(window, [this]() {
                         m_folder.refresh();
                         m_filesModal.refresh();
+                        m_companion.broadcastFsMutated(m_session.cwd());
                     }));
                 },
                 .on_close_script = [this, &ui]() {
@@ -1509,9 +1858,12 @@ void IdeApp::render(
                 .on_open_virtual_folder_picker = [this](keel::StringRef cur_dir) {
                     m_folderPicker.open(cur_dir);
                 },
-                .on_cwd_changed = [this](keel::StringRef) {
+                .on_cwd_changed = [this](keel::StringRef new_dir) {
                     m_folder.refresh();
                     m_filesModal.refresh();
+                    if (!m_session.isConnected()) {
+                        m_companion.broadcastCwdChanged(new_dir);
+                    }
                 },
                 .on_open_inspector = [this]() {
                     inspectVariable();
@@ -1530,6 +1882,9 @@ void IdeApp::render(
                 },
                 .on_select_figure_mode = [this](IdeSurfaceMode mode) {
                     setFigureMode(mode);
+                },
+                .on_select_files_mode = [this](IdeSurfaceMode mode) {
+                    setFilesMode(mode);
                 },
                 .on_select_theme = [this, &ui, window](guikit::ThemePreset preset) {
                     setThemePreset(preset);
@@ -1589,6 +1944,7 @@ void IdeApp::render(
                     };
                     auto docked_fs_mutated_fn = [this]() {
                         m_filesModal.refresh();
+                        m_companion.broadcastFsMutated(m_session.cwd());
                     };
                     m_folder.render(
                         ui,
@@ -1638,7 +1994,7 @@ void IdeApp::render(
                             m_inspector.closeVariable(deleted_name);
                         },
                         [this](keel::StringRef var_name) {
-                            keel::discard(openInspectorWindow(var_name));
+                            keel::discard(openInspectorWindow(var_name, {}, /*allow_reuse=*/false));
                         }
                     );
                 }
@@ -1667,7 +2023,7 @@ void IdeApp::render(
                             openFigure(fid, aid);
                         },
                         .on_open_window = [this](keel::i32 fid) {
-                            keel::discard(openFigureWindow(fid));
+                            keel::discard(openFigureWindow(fid, -1, false, /*allow_reuse=*/false));
                         }
                     });
                 }
@@ -1897,7 +2253,7 @@ void IdeApp::render(
             ui,
             m_session,
             [this](keel::StringRef root_name, keel::ArrayRef<InspectStep> path) {
-                keel::discard(openInspectorWindow(root_name, path));
+                keel::discard(openInspectorWindow(root_name, path, /*allow_reuse=*/false));
             },
             [this]() {
                 keel::discard(startEngine());
@@ -1908,7 +2264,7 @@ void IdeApp::render(
             ui,
             m_session,
             [this](keel::i32 fig_id, keel::i32 axes_id, bool overview) {
-                keel::discard(openFigureWindow(fig_id, axes_id, overview));
+                keel::discard(openFigureWindow(fig_id, axes_id, overview, /*allow_reuse=*/false));
             },
             [this]() {
                 keel::discard(startEngine());
@@ -1917,6 +2273,10 @@ void IdeApp::render(
 
         auto modal_fs_mutated_fn = [this]() {
             m_folder.refresh();
+            m_companion.broadcastFsMutated(m_session.cwd());
+        };
+        auto files_restart_fn = [this]() {
+            keel::discard(startEngine());
         };
         m_filesModal.render(
             ui,
@@ -1937,15 +2297,27 @@ void IdeApp::render(
             [this](keel::StringRef cur_dir) {
                 m_folderPicker.open(cur_dir);
             },
-            [this](keel::StringRef) {
+            [this](keel::StringRef new_dir) {
                 m_folder.refresh();
+                if (!m_session.isConnected()) {
+                    m_companion.broadcastCwdChanged(new_dir);
+                }
             },
             keel::FunctionRef<void()>(modal_fs_mutated_fn),
-            m_folderPicker.isOpen()
+            m_folderPicker.isOpen(),
+            [this](keel::StringRef cur_dir, keel::StringRef sel_path) {
+                keel::discard(openFilesWindow(cur_dir, sel_path));
+            },
+            keel::FunctionRef<void()>(files_restart_fn)
         );
 
         m_folderPicker.render(ui, [this](keel::StringRef selected_dir) {
-            keel::discard(m_session.setCwd(selected_dir));
+            if (m_session.isConnected()) {
+                keel::discard(m_session.setCwd(selected_dir));
+            } else if (keel::fs_is_dir(selected_dir)) {
+                m_session.setInitialCwd(selected_dir);
+                m_companion.broadcastCwdChanged(selected_dir);
+            }
             m_folder.refresh();
             m_filesModal.refresh();
         });

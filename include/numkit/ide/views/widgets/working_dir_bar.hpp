@@ -5,6 +5,7 @@
 #include <guikit/fields/address_bar.hpp>
 #include <keel/array.h>
 #include <keel/core.h>
+#include <keel/fs.h>
 #include <keel/function.h>
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
@@ -38,6 +39,11 @@ public:
     }
     void setRecentDirectories(keel::ArrayRef<keel::String> dirs) {
         m_history.setRecent(dirs);
+    }
+    void recordRecentDirectory(keel::StringRef dir) {
+        if (!dir.empty()) {
+            m_history.recordRecent(keel::path_normalize(dir));
+        }
     }
     [[nodiscard]] keel::u64 historyRevision() const noexcept {
         return m_history.recentRevision();

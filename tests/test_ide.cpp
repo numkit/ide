@@ -2891,7 +2891,7 @@ int main() {
 
             // 12d. Live WorkingDirBar AddressBar: `>` subfolder dropdown + Back/Forward
             const keel::String saved_cwd = keel::String::from(app.session().cwd());
-            auto tmp_nav = keel::fs_create_temp_dir("numkit_ide_addr_");
+            auto tmp_nav = keel::fs_create_temp_dir("nk_nav_");
             CHECK(tmp_nav.is_ok());
             if (tmp_nav.is_ok()) {
                 const keel::String nav_root = keel::path_normalize(tmp_nav.value().as_ref());
@@ -2963,9 +2963,12 @@ int main() {
                 }));
 
                 // WorkingDirBar manual typing autocomplete: type `<nav_root>/dir_al`, Down + Enter -> jumps to `dir_alpha`
+                const guikit::Rect cur_beta_r = drv.GetBounds("dir_beta");
                 const guikit::Rect browse_r = drv.GetBounds(app.toolbar().workingDirBar().browseButtonId());
-                CHECK(browse_r.w > 1.0f && browse_r.x > beta_r.Right() + 40.0f);
-                drv.Click({browse_r.x - 42.0f, beta_r.Center().y});
+                const keel::f32 trailing_left = cur_beta_r.Right() + 6.0f;
+                const keel::f32 trailing_right = browse_r.x - 28.0f;
+                CHECK(browse_r.w > 1.0f && trailing_right > trailing_left + 4.0f);
+                drv.Click({(trailing_left + trailing_right) * 0.5f, cur_beta_r.Center().y});
                 drv.Settle(2u);
                 const keel::String partial_alpha = keel::format("{}/dir_al", nav_root);
                 drv.TypeText(partial_alpha.as_ref());
@@ -5640,11 +5643,258 @@ int main() {
             drv.Settle(2u);
         }
 
+        // ── 27. Standalone `FilesView`, Offline Navigation, `Files Mode`, and `IdeCompanion` IPC Hub ──
+        {
+            // 27a. `IdeSessionState` round-trips `filesMode = SeparateWindow` + `filesBrowser` settings
+            {
+                IdeSessionState s_in{};
+                s_in.files_mode = IdeSurfaceMode::SeparateWindow;
+                s_in.files_browser.show_date_modified = false;
+                s_in.files_browser.show_type = true;
+                s_in.files_browser.show_size = false;
+                s_in.files_browser.show_hidden_files = false;
+                s_in.files_browser.sort_key = FolderSortKey::Size;
+                s_in.files_browser.sort_ascending = false;
+                s_in.files_browser.group_mode = FolderGroupMode::Type;
+                const keel::String json = serializeIdeSessionJson(s_in);
+                IdeSessionState s_out{};
+                CHECK(parseIdeSessionJson(json.as_ref(), s_out));
+                CHECK(s_out.files_mode == IdeSurfaceMode::SeparateWindow);
+                CHECK(!s_out.files_browser.show_date_modified);
+                CHECK(s_out.files_browser.show_type);
+                CHECK(!s_out.files_browser.show_size);
+                CHECK(!s_out.files_browser.show_hidden_files);
+                CHECK(s_out.files_browser.sort_key == FolderSortKey::Size);
+                CHECK(!s_out.files_browser.sort_ascending);
+                CHECK(s_out.files_browser.group_mode == FolderGroupMode::Type);
+            }
+
+            auto comp_dir_res = keel::fs_create_temp_dir("nk_comp_files_");
+            CHECK(comp_dir_res.is_ok());
+            if (comp_dir_res.is_ok()) {
+                const keel::String comp_dir = keel::path_normalize(comp_dir_res.value().as_ref());
+                const keel::String sub_dir = keel::path_normalize(
+                    keel::path_join(comp_dir.as_ref(), "sub_mod").as_ref()
+                );
+                keel::discard(keel::fs_create_dirs(sub_dir.as_ref()));
+                const keel::String comp_script = keel::path_normalize(
+                    keel::path_join(comp_dir.as_ref(), "from_companion.m").as_ref()
+                );
+                keel::discard(keel::fs_write_text(comp_script.as_ref(), "comp_ans = 777;\n"));
+
+                // 27b. Standalone `FilesView` offline folder navigation (`..` & subfolder double-click without engine)
+                {
+                    EngineSession offline_sess;
+                    offline_sess.setInitialCwd(comp_dir.as_ref());
+                    FilesView standalone_fv;
+                    guikit::TestDriver fdrv({960.0f, 620.0f});
+                    fdrv.Mount([&](guikit::Context& ui) {
+                        FilesViewOptions fv_opts;
+                        fv_opts.show_title_bar = true;
+                        fv_opts.bind_to_window = true;
+                        fv_opts.show_disconnected_banner = false;
+                        standalone_fv.render(ui, offline_sess, fv_opts);
+                    }, 2u);
+                    CHECK(fdrv.Exists("sub_mod"));
+                    CHECK(fdrv.Exists("from_companion.m"));
+                    CHECK(standalone_fv.buildWindowTitle(offline_sess).as_ref().contains(keel::path_basename(comp_dir.as_ref())));
+
+                    // Double-click `sub_mod` folder while engine is disconnected -> navigates offline via `setInitialCwd`!
+                    fdrv.DoubleClick(fdrv.GetBounds("sub_mod").Center());
+                    fdrv.Settle(3u);
+                    CHECK(keel::path_normalize(offline_sess.cwd()) == sub_dir);
+                    CHECK(fdrv.Exists(".."));
+
+                    // Double-click `..` parent row -> returns offline to `comp_dir`!
+                    fdrv.DoubleClick(fdrv.GetBounds("..").Center());
+                    fdrv.Settle(3u);
+                    CHECK(keel::path_normalize(offline_sess.cwd()) == comp_dir);
+                }
+
+                // 27c. Connect `IdeCompanionClient` (`Files` role) to `IdeApp`'s `IdeCompanionServer`
+                CHECK(app.companionServer().isRunning());
+                CHECK(!app.companionServer().endpoint().empty());
+
+                app.companionServer().notifyExpectingClient();
+                IdeCompanionClient comp_client;
+                CHECK(comp_client.connect(app.companionServer().endpoint(), IdeCompanionRole::Files));
+
+                bool got_sync = false;
+                keel::String synced_engine_ep{};
+                guikit::ThemePreset synced_theme = guikit::ThemePreset::Dark;
+                keel::u32 focus_count = 0u;
+                keel::String revealed_path{};
+                keel::u32 fs_mut_notifies = 0u;
+                keel::Array<keel::String> synced_recent_dirs{};
+
+                auto pollBoth = [&]() {
+                    comp_client.poll(IdeCompanionClientCallbacks{
+                        .on_sync_state = [&](const IdeCompanionSyncSnapshot& snap) {
+                            got_sync = true;
+                            synced_engine_ep = snap.engine_endpoint.clone();
+                            synced_theme = snap.theme_preset;
+                        },
+                        .on_theme_changed = [&](guikit::ThemePreset p) {
+                            synced_theme = p;
+                        },
+                        .on_fs_mutated = [&](keel::StringRef) {
+                            ++fs_mut_notifies;
+                        },
+                        .on_reveal_file = [&](keel::StringRef fp, keel::StringRef) {
+                            revealed_path = keel::path_normalize(fp);
+                        },
+                        .on_focus_window = [&]() {
+                            ++focus_count;
+                        },
+                        .on_recent_dirs_changed = [&](keel::ArrayRef<keel::String> dirs) {
+                            synced_recent_dirs.clear();
+                            for (keel::usize i = 0u; i < dirs.size(); ++i) {
+                                synced_recent_dirs.push_back(dirs[i].clone());
+                            }
+                        }
+                    });
+                };
+
+                CHECK(pumpUntil(drv, app, [&]() {
+                    pollBoth();
+                    return got_sync && !synced_engine_ep.empty();
+                }, 4000ULL));
+                CHECK(app.companionServer().hasConnectedRole(IdeCompanionRole::Files));
+
+                // 27d. `Files Mode = SeparateWindow` reuses connected `Files` companion (`FocusWindow` + `RevealFile`)
+                app.setFilesMode(IdeSurfaceMode::SeparateWindow);
+                app.openFiles(comp_script.as_ref(), comp_dir.as_ref());
+                CHECK(!app.filesPanel().isOpen());
+                CHECK(pumpUntil(drv, app, [&]() {
+                    pollBoth();
+                    return focus_count >= 1u && revealed_path == comp_script;
+                }, 3000ULL));
+
+                // Live `CwdVisited` from companion updates `IdeApp`'s MRU history and broadcasts `RecentDirsChanged`!
+                CHECK(comp_client.sendCwdVisited(sub_dir.as_ref()));
+                CHECK(pumpUntil(drv, app, [&]() {
+                    pollBoth();
+                    const auto rec = app.toolbar().workingDirBar().recentDirectories();
+                    return !rec.empty() && rec[0u] == sub_dir &&
+                           !synced_recent_dirs.empty() && synced_recent_dirs[0u] == sub_dir;
+                }, 3000ULL));
+
+                // 27e. Companion `OpenFile` & `RunScript` open tab in `IdeApp` Editor and execute in live engine!
+                CHECK(comp_client.sendOpenFile(comp_script.as_ref()));
+                CHECK(pumpUntil(drv, app, [&]() {
+                    return app.editorPanel().activeDocument() != nullptr &&
+                           keel::path_normalize(app.editorPanel().activeDocument()->file_path.as_ref()) == comp_script;
+                }, 4000ULL));
+
+                CHECK(comp_client.sendRunScript(comp_script.as_ref()));
+                CHECK(pumpUntil(drv, app, [&]() {
+                    if (app.session().isBusy()) return false;
+                    for (const WorkspaceVarEntry& v : app.session().workspace()) {
+                        if (v.name == "comp_ans") return true;
+                    }
+                    return false;
+                }, 6000ULL));
+
+                // 27f. Symmetric single-window reuse for `Figure` and `Inspector` companions (`Navigate*` + `FocusWindow`)
+                {
+                    app.companionServer().notifyExpectingClient();
+                    IdeCompanionClient fig_comp;
+                    IdeCompanionClient insp_comp;
+                    CHECK(fig_comp.connect(app.companionServer().endpoint(), IdeCompanionRole::Figure));
+                    drv.StepFrame();
+                    CHECK(insp_comp.connect(app.companionServer().endpoint(), IdeCompanionRole::Inspector));
+
+                    bool fig_synced = false;
+                    bool insp_synced = false;
+                    keel::i32 nav_fig_id = -99;
+                    keel::i32 nav_axes_id = -99;
+                    bool nav_fig_overview = false;
+                    keel::u32 fig_focuses = 0u;
+                    keel::String nav_insp_var{};
+                    keel::u32 insp_focuses = 0u;
+
+                    auto pollFigInsp = [&]() {
+                        fig_comp.poll(IdeCompanionClientCallbacks{
+                            .on_sync_state = [&](const IdeCompanionSyncSnapshot&) { fig_synced = true; },
+                            .on_focus_window = [&]() { ++fig_focuses; },
+                            .on_navigate_figure = [&](keel::i32 fid, keel::i32 aid, bool ov) {
+                                nav_fig_id = fid;
+                                nav_axes_id = aid;
+                                nav_fig_overview = ov;
+                            }
+                        });
+                        insp_comp.poll(IdeCompanionClientCallbacks{
+                            .on_sync_state = [&](const IdeCompanionSyncSnapshot&) { insp_synced = true; },
+                            .on_focus_window = [&]() { ++insp_focuses; },
+                            .on_navigate_inspector = [&](keel::StringRef vn, keel::StringRef) {
+                                nav_insp_var = keel::String::from(vn);
+                            }
+                        });
+                    };
+
+                    CHECK(pumpUntil(drv, app, [&]() {
+                        pollFigInsp();
+                        return fig_synced && insp_synced;
+                    }, 3000ULL));
+
+                    app.setFigureMode(IdeSurfaceMode::SeparateWindow);
+                    app.openFigure(2, 5);
+                    CHECK(!app.figurePanel().isOpen());
+                    CHECK(pumpUntil(drv, app, [&]() {
+                        pollFigInsp();
+                        return fig_focuses >= 1u && nav_fig_id == 2 && nav_axes_id == 5 && !nav_fig_overview;
+                    }, 3000ULL));
+
+                    app.openFiguresOverview();
+                    CHECK(pumpUntil(drv, app, [&]() {
+                        pollFigInsp();
+                        return fig_focuses >= 2u && nav_fig_overview;
+                    }, 3000ULL));
+
+                    app.setInspectMode(IdeSurfaceMode::SeparateWindow);
+                    app.inspectVariable("comp_ans");
+                    CHECK(!app.inspectorPanel().isOpen());
+                    CHECK(pumpUntil(drv, app, [&]() {
+                        pollFigInsp();
+                        return insp_focuses >= 1u && nav_insp_var == "comp_ans";
+                    }, 3000ULL));
+
+                    fig_comp.disconnect();
+                    insp_comp.disconnect();
+                    app.setFigureMode(IdeSurfaceMode::ModalDialog);
+                    app.setInspectMode(IdeSurfaceMode::ModalDialog);
+                }
+
+                // 27g. Live `ThemeChanged` broadcast & `RequestRestartEngine` auto-reconnects companion to new engine endpoint!
+                app.setThemePreset(guikit::ThemePreset::Nord);
+                CHECK(pumpUntil(drv, app, [&]() {
+                    pollBoth();
+                    return synced_theme == guikit::ThemePreset::Nord;
+                }, 3000ULL));
+                app.setThemePreset(guikit::ThemePreset::Dark);
+
+                const keel::String old_engine_ep = synced_engine_ep.clone();
+                got_sync = false;
+                CHECK(comp_client.sendRequestRestartEngine());
+                CHECK(pumpUntil(drv, app, [&]() {
+                    pollBoth();
+                    return got_sync &&
+                           app.session().isConnected() &&
+                           !synced_engine_ep.empty() &&
+                           synced_engine_ep != old_engine_ep;
+                }, 8000ULL));
+
+                comp_client.disconnect();
+                app.setFilesMode(IdeSurfaceMode::ModalDialog);
+                keel::discard(keel::fs_remove_all(comp_dir.as_ref()));
+            }
+        }
+
         app.session().stop();
     }
 
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 26 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 27 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

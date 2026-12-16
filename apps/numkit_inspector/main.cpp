@@ -7,12 +7,14 @@
 #include <keel/process.h>
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
+#include <numkit/ide/ide_companion.hpp>
 #include <numkit/ide/ide_session_state.hpp>
 #include <numkit/ide/value_formatter.hpp>
 #include <numkit/ide/views/widgets/variable_inspector_view.hpp>
 
 int main(int argc, char* argv[]) {
     keel::String connect_endpoint;
+    keel::String ide_endpoint;
     keel::String initial_var;
     keel::String initial_path_raw;
     bool light_mode = false;
@@ -26,6 +28,10 @@ int main(int argc, char* argv[]) {
             connect_endpoint = keel::String::from(argv[++i]);
         } else if (arg.starts_with("--connect=")) {
             connect_endpoint = keel::String::from(arg.substr(10u));
+        } else if (arg == "--ide-connect" && (i + 1) < arg_count) {
+            ide_endpoint = keel::String::from(argv[++i]);
+        } else if (arg.starts_with("--ide-connect=")) {
+            ide_endpoint = keel::String::from(arg.substr(14u));
         } else if (arg == "--var" && (i + 1) < arg_count) {
             initial_var = keel::String::from(argv[++i]);
         } else if (arg.starts_with("--var=")) {
@@ -51,8 +57,16 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    if (!theme_preset.has_value() && light_mode) {
-        theme_preset = guikit::ThemePreset::Light;
+    numkit::ide::IdeSessionState saved_session{};
+    const keel::String session_path = numkit::ide::defaultIdeSessionFilePath();
+    const bool has_saved_session = numkit::ide::loadIdeSessionFromFile(session_path.as_ref(), saved_session);
+
+    if (!theme_preset.has_value()) {
+        if (light_mode) {
+            theme_preset = guikit::ThemePreset::Light;
+        } else if (has_saved_session) {
+            theme_preset = saved_session.theme_preset;
+        }
     }
 
     const keel::Array<numkit::ide::InspectStep> initial_path =
@@ -73,25 +87,36 @@ int main(int argc, char* argv[]) {
 
     numkit::ide::EngineSession session;
     session.setWorkspaceStatsScope(numkit::ide::VarStatsScope::None);
-    if (!connect_endpoint.empty()) {
-        keel::discard(session.connect(connect_endpoint.as_ref(), [&app]() {
+    keel::String active_engine_ep = connect_endpoint.clone();
+    guikit::ThemePreset active_theme = theme_preset.has_value()
+        ? *theme_preset
+        : (light_mode ? guikit::ThemePreset::Light : guikit::ThemePreset::Dark);
+    if (!active_engine_ep.empty()) {
+        keel::discard(session.connect(active_engine_ep.as_ref(), [&app]() {
             app.WakeUp();
         }));
     }
 
+    numkit::ide::IdeCompanionClient companion;
+    if (!ide_endpoint.empty()) {
+        keel::discard(companion.connect(
+            ide_endpoint.as_ref(),
+            numkit::ide::IdeCompanionRole::Inspector,
+            [&app]() {
+                app.WakeUp();
+            }
+        ));
+    }
+
     numkit::ide::VariableInspectorView inspector;
-    {
-        numkit::ide::IdeSessionState saved_session{};
-        const keel::String session_path = numkit::ide::defaultIdeSessionFilePath();
-        if (numkit::ide::loadIdeSessionFromFile(session_path.as_ref(), saved_session)) {
-            inspector.setCopySettings(saved_session.inspector_copy);
-            inspector.setStatsSettings(saved_session.inspector_stats);
-            inspector.setColumnWidthSettings(saved_session.inspector_col_widths);
-            inspector.setCellViewMode(saved_session.inspector_cell_view_mode);
-            inspector.setStructViewMode(saved_session.inspector_struct_view_mode);
-            inspector.setTableViewMode(saved_session.inspector_table_view_mode);
-            inspector.setListColumnsMask(saved_session.inspector_list_columns_mask);
-        }
+    if (has_saved_session) {
+        inspector.setCopySettings(saved_session.inspector_copy);
+        inspector.setStatsSettings(saved_session.inspector_stats);
+        inspector.setColumnWidthSettings(saved_session.inspector_col_widths);
+        inspector.setCellViewMode(saved_session.inspector_cell_view_mode);
+        inspector.setStructViewMode(saved_session.inspector_struct_view_mode);
+        inspector.setTableViewMode(saved_session.inspector_table_view_mode);
+        inspector.setListColumnsMask(saved_session.inspector_list_columns_mask);
     }
     if (!initial_var.empty()) {
         inspector.openVariable(initial_var.as_ref(), initial_path.as_ref());
@@ -105,21 +130,21 @@ int main(int argc, char* argv[]) {
     keel::Array<keel::ChildProcess> child_inspectors{};
 
     auto spawnChildInspector = [&](keel::StringRef var_name) {
-        if (var_name.empty() || self_exe.empty() || connect_endpoint.empty()) {
+        if (var_name.empty() || self_exe.empty() || active_engine_ep.empty()) {
             return;
         }
         keel::Array<keel::String> owned_args;
         owned_args.push_back(self_exe.clone());
         owned_args.push_back(keel::String::from("--connect"));
-        owned_args.push_back(connect_endpoint.clone());
+        owned_args.push_back(active_engine_ep.clone());
+        if (!ide_endpoint.empty()) {
+            owned_args.push_back(keel::String::from("--ide-connect"));
+            owned_args.push_back(ide_endpoint.clone());
+        }
         owned_args.push_back(keel::String::from("--var"));
         owned_args.push_back(keel::String::from(var_name));
-        if (theme_preset.has_value()) {
-            owned_args.push_back(keel::String::from("--theme"));
-            owned_args.push_back(keel::format("{}", keel::to_underlying(*theme_preset)));
-        } else if (light_mode) {
-            owned_args.push_back(keel::String::from("--light"));
-        }
+        owned_args.push_back(keel::String::from("--theme"));
+        owned_args.push_back(keel::format("{}", keel::to_underlying(active_theme)));
         if (!custom_title_bar) {
             owned_args.push_back(keel::String::from("--system-titlebar"));
         }
@@ -129,6 +154,7 @@ int main(int argc, char* argv[]) {
         for (keel::usize i = 0u; i < owned_args.size(); ++i) {
             spawn_argv.push_back(owned_args[i].as_ref());
         }
+        app.AllowForegroundTransfer();
         auto child_res = keel::ChildProcess::spawn(spawn_argv.as_ref());
         if (child_res.is_ok()) {
             child_inspectors.push_back(keel::move(child_res.value()));
@@ -148,6 +174,36 @@ int main(int argc, char* argv[]) {
             }
         }
 
+        companion.poll(numkit::ide::IdeCompanionClientCallbacks{
+            .on_sync_state = [&](const numkit::ide::IdeCompanionSyncSnapshot& snap) {
+                active_theme = snap.theme_preset;
+                app.SetShellThemePreset(snap.theme_preset);
+                if (!snap.engine_endpoint.empty() &&
+                    (snap.engine_endpoint != active_engine_ep || !session.isConnected())) {
+                    active_engine_ep = snap.engine_endpoint.clone();
+                    keel::discard(session.connect(active_engine_ep.as_ref(), [&app]() {
+                        app.WakeUp();
+                    }));
+                }
+            },
+            .on_theme_changed = [&](guikit::ThemePreset preset) {
+                active_theme = preset;
+                app.SetShellThemePreset(preset);
+            },
+            .on_focus_window = [&]() {
+                app.Focus();
+            },
+            .on_navigate_inspector = [&](keel::StringRef var_name, keel::StringRef encoded_path) {
+                if (var_name.empty()) {
+                    inspector.openWorkspace();
+                } else {
+                    const keel::Array<numkit::ide::InspectStep> decoded =
+                        numkit::ide::decodeInspectPath(encoded_path);
+                    inspector.openVariable(var_name, decoded.as_ref());
+                }
+            }
+        });
+
         session.setWorkspaceStatsScope(inspector.requiredWorkspaceStatsScope());
         session.poll();
 
@@ -157,20 +213,28 @@ int main(int argc, char* argv[]) {
             app.SetTitle(last_title.as_ref());
         }
 
+        auto on_restart_fn = [&]() {
+            keel::discard(companion.sendRequestRestartEngine());
+        };
+
         const bool use_csd = app.IsCustomTitleBar();
         numkit::ide::InspectorViewOptions opts;
         opts.show_title_bar = use_csd;
         opts.bind_to_window = use_csd;
         opts.show_var_switcher = true;
         opts.can_escape_close = false;
-        if (!connect_endpoint.empty() && !self_exe.empty()) {
+        if (!active_engine_ep.empty() && !self_exe.empty()) {
             opts.on_open_var_in_window = [&](keel::StringRef var_name) {
                 spawnChildInspector(var_name);
             };
         }
+        if (companion.isConnected()) {
+            opts.on_restart_engine = keel::FunctionRef<void()>(on_restart_fn);
+        }
         inspector.render(ui, session, opts);
     });
 
+    companion.disconnect();
     session.stop();
     return rc;
 }

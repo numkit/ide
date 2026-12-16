@@ -85,6 +85,40 @@ namespace {
     return fallback;
 }
 
+[[nodiscard]] keel::StringRef folderSortKeyName(FolderSortKey k) noexcept {
+    switch (k) {
+        case FolderSortKey::DateModified: return "DateModified";
+        case FolderSortKey::Type:         return "Type";
+        case FolderSortKey::Size:         return "Size";
+        case FolderSortKey::Name:
+        default:                          return "Name";
+    }
+}
+
+[[nodiscard]] FolderSortKey parseFolderSortKeyName(keel::StringRef key, FolderSortKey fallback) noexcept {
+    if (keel::ascii_equals_ignore_case(key, "DateModified")) return FolderSortKey::DateModified;
+    if (keel::ascii_equals_ignore_case(key, "Type"))         return FolderSortKey::Type;
+    if (keel::ascii_equals_ignore_case(key, "Size"))         return FolderSortKey::Size;
+    if (keel::ascii_equals_ignore_case(key, "Name"))         return FolderSortKey::Name;
+    return fallback;
+}
+
+[[nodiscard]] keel::StringRef folderGroupModeName(FolderGroupMode m) noexcept {
+    switch (m) {
+        case FolderGroupMode::Type: return "Type";
+        case FolderGroupMode::Size: return "Size";
+        case FolderGroupMode::None:
+        default:                    return "None";
+    }
+}
+
+[[nodiscard]] FolderGroupMode parseFolderGroupModeName(keel::StringRef key, FolderGroupMode fallback) noexcept {
+    if (keel::ascii_equals_ignore_case(key, "Type")) return FolderGroupMode::Type;
+    if (keel::ascii_equals_ignore_case(key, "Size")) return FolderGroupMode::Size;
+    if (keel::ascii_equals_ignore_case(key, "None")) return FolderGroupMode::None;
+    return fallback;
+}
+
 [[nodiscard]] keel::StringRef copyFormatKey(MatrixCopyFormat fmt) noexcept {
     switch (fmt) {
         case MatrixCopyFormat::Csv:  return "Csv";
@@ -206,6 +240,7 @@ keel::String serializeIdeSessionJson(const IdeSessionState& state) {
     w.begin_object();
     w.field("inspectMode", surfaceModeKey(state.inspect_mode));
     w.field("figureMode", surfaceModeKey(state.figure_mode));
+    w.field("filesMode", surfaceModeKey(state.files_mode));
     w.field("autoOpenFigures", state.auto_open_figures);
     w.field("autoOpenPausedFile", state.auto_open_paused_file);
     w.field("stopOnError", state.stop_on_error);
@@ -257,6 +292,17 @@ keel::String serializeIdeSessionJson(const IdeSessionState& state) {
 
     writeVarTableColArray(w, "workspaceColumns", state.workspace_columns_mask & kAllVarTableColMask);
     writeVarTableColArray(w, "inspectorListColumns", state.inspector_list_columns_mask & kAllVarTableColMask);
+
+    w.key("filesBrowser");
+    w.begin_object();
+    w.field("showDateModified", state.files_browser.show_date_modified);
+    w.field("showType", state.files_browser.show_type);
+    w.field("showSize", state.files_browser.show_size);
+    w.field("showHiddenFiles", state.files_browser.show_hidden_files);
+    w.field("sortKey", folderSortKeyName(state.files_browser.sort_key));
+    w.field("sortAscending", state.files_browser.sort_ascending);
+    w.field("groupMode", folderGroupModeName(state.files_browser.group_mode));
+    w.end_object();
 
     w.field("workingDirectory", state.working_directory.as_ref());
     if (!state.recent_working_dirs.empty()) {
@@ -354,6 +400,9 @@ bool parseIdeSessionJson(keel::StringRef json_text, IdeSessionState& out_state) 
         if (const auto fm = view["figureMode"].as_str(); fm.has_value()) {
             st.figure_mode = parseSurfaceModeKey(*fm, st.figure_mode);
         }
+        if (const auto flm = view["filesMode"].as_str(); flm.has_value()) {
+            st.files_mode = parseSurfaceModeKey(*flm, st.files_mode);
+        }
         st.auto_open_figures = view["autoOpenFigures"].bool_or(st.auto_open_figures);
         st.auto_open_paused_file = view["autoOpenPausedFile"].bool_or(st.auto_open_paused_file);
         st.stop_on_error = view["stopOnError"].bool_or(st.stop_on_error);
@@ -426,6 +475,20 @@ bool parseIdeSessionJson(keel::StringRef json_text, IdeSessionState& out_state) 
     }
     parseVarTableColArray(root["workspaceColumns"], st.workspace_columns_mask);
     parseVarTableColArray(root["inspectorListColumns"], st.inspector_list_columns_mask);
+
+    if (const keel::json::ValueView fb = root["filesBrowser"]; fb.is_object()) {
+        st.files_browser.show_date_modified = fb["showDateModified"].bool_or(st.files_browser.show_date_modified);
+        st.files_browser.show_type = fb["showType"].bool_or(st.files_browser.show_type);
+        st.files_browser.show_size = fb["showSize"].bool_or(st.files_browser.show_size);
+        st.files_browser.show_hidden_files = fb["showHiddenFiles"].bool_or(st.files_browser.show_hidden_files);
+        if (const auto sk = fb["sortKey"].as_str(); sk.has_value()) {
+            st.files_browser.sort_key = parseFolderSortKeyName(*sk, st.files_browser.sort_key);
+        }
+        st.files_browser.sort_ascending = fb["sortAscending"].bool_or(st.files_browser.sort_ascending);
+        if (const auto gm = fb["groupMode"].as_str(); gm.has_value()) {
+            st.files_browser.group_mode = parseFolderGroupModeName(*gm, st.files_browser.group_mode);
+        }
+    }
 
     if (const auto wd = root["workingDirectory"].as_str(); wd.has_value() && !wd->empty()) {
         st.working_directory = keel::path_normalize(*wd);
