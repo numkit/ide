@@ -249,6 +249,7 @@ private:
     keel::Array<keel::ChildProcess> m_filesChildren{};
     guikit::MainWindow* m_activeWindow = nullptr;
     keel::u64 m_lastBroadcastRecentDirsRev = 0u;
+    keel::u64 m_lastBroadcastSearchPathsRev = 0u;
     bool m_hasPendingFilesNav = false;
     keel::String m_pendingFilesRevealPath{};
     keel::String m_pendingFilesRevealDir{};

@@ -29,6 +29,7 @@ enum class IdeCompanionMsg : keel::u16 {
     FsMutated = 4u,
     CwdVisited = 5u,
     RequestRestartEngine = 6u,
+    MutateSearchPath = 7u,
 
     // Host (`IdeApp`) -> Client
     SyncState = 101u,
@@ -40,6 +41,7 @@ enum class IdeCompanionMsg : keel::u16 {
     NavigateFigure = 107u,
     NavigateInspector = 108u,
     RecentDirsChanged = 109u,
+    UserSearchPathsChanged = 110u,
 };
 
 /// Snapshot pushed by `IdeApp` to newly connected or resynchronized companion windows.
@@ -48,6 +50,7 @@ struct IdeCompanionSyncSnapshot {
     guikit::ThemePreset theme_preset = guikit::ThemePreset::Dark;
     keel::String cwd{};
     keel::Array<keel::String> recent_dirs{};
+    keel::Array<keel::String> user_search_paths{};
 };
 
 /// Host-side callbacks dispatched on `IdeApp`'s UI thread during `IdeCompanionServer::poll()`.
@@ -58,6 +61,7 @@ struct IdeCompanionHostCallbacks {
     keel::Function<void(keel::StringRef dir)> on_fs_mutated{};
     keel::Function<void(keel::StringRef dir)> on_cwd_visited{};
     keel::Function<void()> on_request_restart_engine{};
+    keel::Function<void(keel::StringRef dir, bool is_add, bool include_subfolders)> on_mutate_search_path{};
 };
 
 /// Non-blocking multi-client IPC server hosted inside `IdeApp` to coordinate standalone
@@ -103,7 +107,8 @@ public:
         keel::StringRef engine_endpoint,
         guikit::ThemePreset theme_preset,
         keel::StringRef cwd,
-        keel::ArrayRef<keel::String> recent_dirs
+        keel::ArrayRef<keel::String> recent_dirs,
+        keel::ArrayRef<keel::String> user_search_paths = {}
     );
 
     /// Broadcasts a live UI theme change to all open companion windows.
@@ -117,6 +122,9 @@ public:
 
     /// Broadcasts the updated MRU working-directory history list to open companion windows.
     void broadcastRecentDirs(keel::ArrayRef<keel::String> recent_dirs, keel::u64 exclude_client_id = 0u);
+
+    /// Broadcasts the persisted user search-path list to open companion windows.
+    void broadcastUserSearchPaths(keel::ArrayRef<keel::String> paths, keel::u64 exclude_client_id = 0u);
 
     /// Reuses an existing connected `numkit_files` companion window: brings it to the foreground and optionally
     /// switches directory / reveals `reveal_file`. Returns `false` if no `Files` companion is connected.
@@ -161,6 +169,7 @@ struct IdeCompanionClientCallbacks {
     keel::Function<void(keel::i32 fig_id, keel::i32 axes_id, bool overview)> on_navigate_figure{};
     keel::Function<void(keel::StringRef var_name, keel::StringRef encoded_path)> on_navigate_inspector{};
     keel::Function<void(keel::ArrayRef<keel::String> recent_dirs)> on_recent_dirs_changed{};
+    keel::Function<void(keel::ArrayRef<keel::String> paths)> on_user_search_paths_changed{};
 };
 
 /// Non-blocking IPC client embedded inside `numkit_files`, `numkit_inspector`, and `numkit_figure`
@@ -189,6 +198,7 @@ public:
     bool sendFsMutated(keel::StringRef dir = {});
     bool sendCwdVisited(keel::StringRef dir);
     bool sendRequestRestartEngine();
+    bool sendMutateSearchPath(keel::StringRef dir, bool is_add, bool include_subfolders);
 
 private:
     static void onIpcWake(void* user_data) noexcept;

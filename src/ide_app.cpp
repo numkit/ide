@@ -323,10 +323,16 @@ keel::u64 IdeApp::computeSessionDirtyHash() const noexcept {
         m_showFigures,
         m_showCommand,
         m_session.cwd(),
+        m_session.configuredSearchPaths().size(),
+        m_session.searchPathRevision(),
         m_toolbar.workingDirBar().historyRevision(),
         m_layout.PersistentRevision(),
         m_editor.activeIndex()
     );
+    const auto cfg_paths = m_session.configuredSearchPaths();
+    for (keel::usize i = 0u; i < cfg_paths.size(); ++i) {
+        keel::hash_append(h, cfg_paths[i].as_ref());
+    }
     const auto docs = m_editor.documents();
     for (keel::usize i = 0u; i < docs.size(); ++i) {
         const ScriptDocument& d = *docs[i];
@@ -401,6 +407,12 @@ IdeSessionState IdeApp::captureSessionState(const guikit::MainWindow* window) co
         st.working_directory = keel::path_normalize(m_folder.displayedPath());
     } else if (auto cur = keel::fs_current_dir(); cur.is_ok()) {
         st.working_directory = keel::path_normalize(cur.value().as_ref());
+    }
+
+    const auto cfg_paths = m_session.configuredSearchPaths();
+    st.search_paths.reserve(cfg_paths.size());
+    for (keel::usize i = 0u; i < cfg_paths.size(); ++i) {
+        st.search_paths.push_back(cfg_paths[i].clone());
     }
 
     const auto recent_dirs = m_toolbar.workingDirBar().recentDirectories();
@@ -486,6 +498,8 @@ void IdeApp::applySessionState(const IdeSessionState& state) {
         }
         m_folder.refresh();
     }
+
+    m_session.setConfiguredSearchPaths(state.search_paths.as_ref());
 
     keel::discard(m_editor.restoreSavedFiles(state.open_files.as_ref(), state.active_file.as_ref()));
 
@@ -690,6 +704,11 @@ IdeCompanionSyncSnapshot IdeApp::buildCompanionSnapshot(keel::StringRef engine_e
     for (keel::usize i = 0u; i < rec.size(); ++i) {
         snap.recent_dirs.push_back(rec[i].clone());
     }
+    const auto cfg_paths = m_session.configuredSearchPaths();
+    snap.user_search_paths.reserve(cfg_paths.size());
+    for (keel::usize i = 0u; i < cfg_paths.size(); ++i) {
+        snap.user_search_paths.push_back(cfg_paths[i].clone());
+    }
     return snap;
 }
 
@@ -776,6 +795,14 @@ void IdeApp::pollCompanionServer(guikit::Context& ui, guikit::MainWindow* window
         .on_request_restart_engine = [this, &ui]() {
             keel::discard(startEngine());
             ui.RequestRepaint(2);
+        },
+        .on_mutate_search_path = [this, &ui](keel::StringRef dir, bool is_add, bool include_subfolders) {
+            if (is_add) {
+                keel::discard(m_session.addSearchPath(dir, include_subfolders));
+            } else {
+                keel::discard(m_session.removeSearchPath(dir, include_subfolders));
+            }
+            ui.RequestRepaint(2);
         }
     });
 
@@ -783,6 +810,11 @@ void IdeApp::pollCompanionServer(guikit::Context& ui, guikit::MainWindow* window
     if (cur_recent_rev != m_lastBroadcastRecentDirsRev) {
         m_lastBroadcastRecentDirsRev = cur_recent_rev;
         m_companion.broadcastRecentDirs(m_toolbar.workingDirBar().recentDirectories());
+    }
+    const keel::u64 cur_sp_rev = m_session.configuredSearchPathRevision();
+    if (cur_sp_rev != m_lastBroadcastSearchPathsRev) {
+        m_lastBroadcastSearchPathsRev = cur_sp_rev;
+        m_companion.broadcastUserSearchPaths(m_session.configuredSearchPaths());
     }
 }
 

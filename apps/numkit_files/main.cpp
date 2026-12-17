@@ -143,6 +143,13 @@ int main(int argc, char* argv[]) {
         if (!saved_session.recent_working_dirs.empty()) {
             files_view.ownedWorkingDirBar().setRecentDirectories(saved_session.recent_working_dirs.as_ref());
         }
+        if (!saved_session.search_paths.empty()) {
+            if (had_session_binding) {
+                session.syncConfiguredSearchPathsLocal(saved_session.search_paths.as_ref());
+            } else {
+                session.setConfiguredSearchPaths(saved_session.search_paths.as_ref());
+            }
+        }
     }
     if (!initial_reveal.empty()) {
         const keel::String norm_rev = keel::path_normalize(initial_reveal.as_ref());
@@ -150,6 +157,9 @@ int main(int argc, char* argv[]) {
     }
 
     numkit::ide::IdeCompanionClient companion;
+    session.setSearchPathMutateDelegate([&](keel::StringRef dir, bool is_add, bool include_subfolders) {
+        return companion.sendMutateSearchPath(dir, is_add, include_subfolders);
+    });
     if (!ide_endpoint.empty()) {
         keel::discard(companion.connect(
             ide_endpoint.as_ref(),
@@ -180,6 +190,7 @@ int main(int argc, char* argv[]) {
                 if (!snap.recent_dirs.empty()) {
                     files_view.ownedWorkingDirBar().setRecentDirectories(snap.recent_dirs.as_ref());
                 }
+                session.syncConfiguredSearchPathsLocal(snap.user_search_paths.as_ref());
                 if (!snap.engine_endpoint.empty() &&
                     (snap.engine_endpoint != active_engine_ep || !session.isConnected())) {
                     active_engine_ep = snap.engine_endpoint.clone();
@@ -222,6 +233,9 @@ int main(int argc, char* argv[]) {
                 if (!dirs.empty()) {
                     files_view.ownedWorkingDirBar().setRecentDirectories(dirs);
                 }
+            },
+            .on_user_search_paths_changed = [&](keel::ArrayRef<keel::String> paths) {
+                session.syncConfiguredSearchPathsLocal(paths);
             }
         });
 
@@ -311,6 +325,12 @@ int main(int argc, char* argv[]) {
             for (keel::usize i = 0u; i < rec.size(); ++i) {
                 latest.recent_working_dirs.push_back(rec[i].clone());
             }
+        }
+        const auto cfg_paths = session.configuredSearchPaths();
+        latest.search_paths.clear();
+        latest.search_paths.reserve(cfg_paths.size());
+        for (keel::usize i = 0u; i < cfg_paths.size(); ++i) {
+            latest.search_paths.push_back(cfg_paths[i].clone());
         }
         keel::discard(numkit::ide::saveIdeSessionToFile(session_path.as_ref(), latest));
     }

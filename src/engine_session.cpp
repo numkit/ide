@@ -1,5 +1,6 @@
 #include <numkit/ide/engine_session.hpp>
 
+#include <keel/algo.h>
 #include <keel/env.h>
 #include <keel/format.h>
 #include <keel/fs.h>
@@ -405,6 +406,19 @@ keel::Result<void> EngineSession::start(keel::StringRef numkit_exe_path, WakeFn 
     } else {
         keel::discard(requestCwd());
     }
+    if (!m_userSearchPaths.empty()) {
+        ModifySearchPathRequest sp_req;
+        sp_req.op = SearchPathOp::ReplaceAll;
+        sp_req.paths.reserve(m_userSearchPaths.size());
+        for (keel::usize i = 0u; i < m_userSearchPaths.size(); ++i) {
+            sp_req.paths.push_back(m_userSearchPaths[i].clone());
+        }
+        if (auto f = encode_modify_search_path_req(nextReqId(), sp_req); f.is_ok()) {
+            keel::discard(m_channel.send(f.value()));
+        }
+    } else {
+        keel::discard(requestSearchPaths());
+    }
     keel::discard(refreshWorkspace());
     keel::discard(requestFigureList());
     return {};
@@ -436,6 +450,7 @@ keel::Result<void> EngineSession::connect(keel::StringRef endpoint, WakeFn ui_wa
     } else {
         keel::discard(requestCwd());
     }
+    keel::discard(requestSearchPaths());
     keel::discard(refreshWorkspace());
     keel::discard(requestFigureList());
     return {};
@@ -825,6 +840,312 @@ void EngineSession::setInitialCwd(keel::StringRef path) {
     }
 }
 
+namespace {
+
+[[nodiscard]] bool sessionPathEq(keel::StringRef a, keel::StringRef b) noexcept {
+    if (a == b) {
+        return true;
+    }
+    if constexpr (keel::fs_native_sep() == '\\') {
+        return keel::ascii_equals_ignore_case(a, b);
+    } else {
+        return false;
+    }
+}
+
+[[nodiscard]] keel::String stripTrailingSlashesKeepRoot(keel::StringRef norm) {
+    keel::String out = keel::String::from(norm);
+    while (out.size() > 1u && out.back() == '/') {
+        if (out.size() == 3u && out[1u] == ':') {
+            break;
+        }
+        out.pop_back();
+    }
+    return out;
+}
+
+[[nodiscard]] bool sameNormDir(keel::StringRef a, keel::StringRef b) {
+    if (a.empty() || b.empty()) {
+        return false;
+    }
+    const keel::String na = stripTrailingSlashesKeepRoot(keel::path_normalize(a).as_ref());
+    const keel::String nb = stripTrailingSlashesKeepRoot(keel::path_normalize(b).as_ref());
+    return sessionPathEq(na.as_ref(), nb.as_ref());
+}
+
+[[nodiscard]] bool isSubpathOrSameDir(keel::StringRef parent_dir, keel::StringRef candidate_dir) {
+    if (parent_dir.empty() || candidate_dir.empty()) {
+        return false;
+    }
+    const keel::String np = stripTrailingSlashesKeepRoot(keel::path_normalize(parent_dir).as_ref());
+    const keel::String nc = stripTrailingSlashesKeepRoot(keel::path_normalize(candidate_dir).as_ref());
+    if (sessionPathEq(np.as_ref(), nc.as_ref())) {
+        return true;
+    }
+    if (nc.size() <= np.size()) {
+        return false;
+    }
+    if (!sessionPathEq(nc.as_ref().substr(0u, np.size()), np.as_ref())) {
+        return false;
+    }
+    return (!np.empty() && np.back() == '/') || nc[np.size()] == '/';
+}
+
+[[nodiscard]] bool shouldSkipPathSubdir(keel::StringRef name) noexcept {
+    if (name.empty()) {
+        return true;
+    }
+    if (name[0u] == '.' || name[0u] == '+' || name[0u] == '@') {
+        return true;
+    }
+    return sessionPathEq(name, "private") ||
+           sessionPathEq(name, "node_modules") ||
+           sessionPathEq(name, "__pycache__") ||
+           sessionPathEq(name, "build") ||
+           sessionPathEq(name, "out");
+}
+
+void collectGenpathSubdirs(
+    keel::StringRef root_dir,
+    keel::Array<keel::String>& out_dirs,
+    keel::u32 max_depth = 6u,
+    keel::usize max_dirs = 256u
+) {
+    if (root_dir.empty() || out_dirs.size() >= max_dirs) {
+        return;
+    }
+    const keel::String norm = keel::path_normalize(root_dir);
+    if (!keel::fs_is_dir(norm.as_ref())) {
+        return;
+    }
+    auto walk = [&](auto& self, keel::StringRef dir, keel::u32 depth) -> void {
+        if (out_dirs.size() >= max_dirs) {
+            return;
+        }
+        bool dup = false;
+        for (keel::usize i = 0u; i < out_dirs.size(); ++i) {
+            if (sameNormDir(out_dirs[i].as_ref(), dir)) {
+                dup = true;
+                break;
+            }
+        }
+        if (!dup) {
+            out_dirs.push_back(keel::String::from(dir));
+        }
+        if (depth >= max_depth || out_dirs.size() >= max_dirs) {
+            return;
+        }
+        keel::Array<keel::String> children;
+        keel::discard(keel::fs_read_dir(dir, [&](const keel::DirEntry& e) {
+            if (!e.is_dir || shouldSkipPathSubdir(e.name)) {
+                return true;
+            }
+            children.push_back(keel::path_normalize(e.full_path));
+            return children.size() < max_dirs;
+        }));
+        if (!children.empty()) {
+            keel::sort(children.begin(), children.end(), [](const keel::String& a, const keel::String& b) {
+                return a.as_ref() < b.as_ref();
+            });
+            for (keel::usize i = 0u; i < children.size() && out_dirs.size() < max_dirs; ++i) {
+                self(self, children[i].as_ref(), depth + 1u);
+            }
+        }
+    };
+    walk(walk, norm.as_ref(), 0u);
+}
+
+void appendUniqueSessionPath(keel::Array<keel::String>& list, keel::StringRef dir) {
+    if (dir.empty()) {
+        return;
+    }
+    const keel::String norm = keel::path_normalize(dir);
+    for (keel::usize i = 0u; i < list.size(); ++i) {
+        if (sameNormDir(list[i].as_ref(), norm.as_ref())) {
+            return;
+        }
+    }
+    list.push_back(norm.clone());
+}
+
+} // namespace
+
+void EngineSession::setConfiguredSearchPaths(keel::ArrayRef<keel::String> paths) {
+    m_userSearchPaths.clear();
+    for (keel::usize i = 0u; i < paths.size(); ++i) {
+        if (!paths[i].empty() && keel::fs_is_dir(paths[i].as_ref())) {
+            appendUniqueSessionPath(m_userSearchPaths, paths[i].as_ref());
+        }
+    }
+    ++m_userSearchPathRev;
+    if (m_connected) {
+        ModifySearchPathRequest req;
+        req.op = SearchPathOp::ReplaceAll;
+        req.paths.reserve(m_userSearchPaths.size());
+        for (keel::usize i = 0u; i < m_userSearchPaths.size(); ++i) {
+            req.paths.push_back(m_userSearchPaths[i].clone());
+        }
+        if (auto f = encode_modify_search_path_req(nextReqId(), req); f.is_ok()) {
+            if (!m_channel.send(f.value()).is_ok()) {
+                handleDisconnect("Lost IPC connection");
+            }
+        }
+    } else {
+        m_searchPaths.clear();
+        m_searchPaths.reserve(m_userSearchPaths.size());
+        for (keel::usize i = 0u; i < m_userSearchPaths.size(); ++i) {
+            m_searchPaths.push_back(m_userSearchPaths[i].clone());
+        }
+        ++m_searchPathRev;
+    }
+}
+
+void EngineSession::syncConfiguredSearchPathsLocal(keel::ArrayRef<keel::String> paths) {
+    m_userSearchPaths.clear();
+    for (keel::usize i = 0u; i < paths.size(); ++i) {
+        if (!paths[i].empty() && keel::fs_is_dir(paths[i].as_ref())) {
+            appendUniqueSessionPath(m_userSearchPaths, paths[i].as_ref());
+        }
+    }
+    ++m_userSearchPathRev;
+    if (!m_connected) {
+        m_searchPaths.clear();
+        m_searchPaths.reserve(m_userSearchPaths.size());
+        for (keel::usize i = 0u; i < m_userSearchPaths.size(); ++i) {
+            m_searchPaths.push_back(m_userSearchPaths[i].clone());
+        }
+        ++m_searchPathRev;
+    }
+}
+
+bool EngineSession::isDirOnSearchPath(keel::StringRef dir) const {
+    if (dir.empty()) {
+        return false;
+    }
+    const keel::ArrayRef<keel::String> list = m_connected ? m_searchPaths.as_ref() : m_userSearchPaths.as_ref();
+    for (keel::usize i = 0u; i < list.size(); ++i) {
+        if (sameNormDir(list[i].as_ref(), dir)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool EngineSession::hasSubtreeOnSearchPath(keel::StringRef dir) const {
+    if (dir.empty()) {
+        return false;
+    }
+    const keel::ArrayRef<keel::String> list = m_connected ? m_searchPaths.as_ref() : m_userSearchPaths.as_ref();
+    for (keel::usize i = 0u; i < list.size(); ++i) {
+        if (isSubpathOrSameDir(dir, list[i].as_ref())) {
+            return true;
+        }
+    }
+    return false;
+}
+
+keel::u32 EngineSession::requestSearchPaths() {
+    if (!m_connected) return 0u;
+    const keel::u32 id = nextReqId();
+    if (!m_channel.send(keel::to_underlying(IdeMsgType::GetSearchPathReq), id).is_ok()) {
+        handleDisconnect("Lost IPC connection");
+        return 0u;
+    }
+    return id;
+}
+
+keel::u32 EngineSession::addSearchPath(keel::StringRef dir, bool include_subfolders) {
+    if (dir.empty() || !keel::fs_is_dir(dir)) {
+        return 0u;
+    }
+    const keel::String norm = keel::path_normalize(dir);
+    if (include_subfolders) {
+        keel::Array<keel::String> tree;
+        collectGenpathSubdirs(norm.as_ref(), tree);
+        for (keel::usize i = 0u; i < tree.size(); ++i) {
+            appendUniqueSessionPath(m_userSearchPaths, tree[i].as_ref());
+        }
+    } else {
+        appendUniqueSessionPath(m_userSearchPaths, norm.as_ref());
+    }
+    ++m_userSearchPathRev;
+
+    if (!m_connected) {
+        m_searchPaths.clear();
+        m_searchPaths.reserve(m_userSearchPaths.size());
+        for (keel::usize i = 0u; i < m_userSearchPaths.size(); ++i) {
+            m_searchPaths.push_back(m_userSearchPaths[i].clone());
+        }
+        ++m_searchPathRev;
+    }
+
+    if (m_searchPathMutateDelegate && m_searchPathMutateDelegate(norm.as_ref(), true, include_subfolders)) {
+        return 0u;
+    }
+    if (!m_connected) {
+        return 0u;
+    }
+
+    ModifySearchPathRequest req;
+    req.op = include_subfolders ? SearchPathOp::AddWithSubfolders : SearchPathOp::AddDir;
+    req.paths.push_back(norm.clone());
+    const keel::u32 id = nextReqId();
+    auto frame = encode_modify_search_path_req(id, req);
+    if (!frame.is_ok()) return 0u;
+    if (!m_channel.send(frame.value()).is_ok()) {
+        handleDisconnect("Lost IPC connection");
+        return 0u;
+    }
+    return id;
+}
+
+keel::u32 EngineSession::removeSearchPath(keel::StringRef dir, bool include_subfolders) {
+    if (dir.empty()) {
+        return 0u;
+    }
+    const keel::String norm = keel::path_normalize(dir);
+    keel::Array<keel::String> kept;
+    kept.reserve(m_userSearchPaths.size());
+    for (keel::usize i = 0u; i < m_userSearchPaths.size(); ++i) {
+        const bool hit = include_subfolders
+            ? isSubpathOrSameDir(norm.as_ref(), m_userSearchPaths[i].as_ref())
+            : sameNormDir(norm.as_ref(), m_userSearchPaths[i].as_ref());
+        if (!hit) {
+            kept.push_back(keel::move(m_userSearchPaths[i]));
+        }
+    }
+    m_userSearchPaths = keel::move(kept);
+    ++m_userSearchPathRev;
+
+    if (!m_connected) {
+        m_searchPaths.clear();
+        m_searchPaths.reserve(m_userSearchPaths.size());
+        for (keel::usize i = 0u; i < m_userSearchPaths.size(); ++i) {
+            m_searchPaths.push_back(m_userSearchPaths[i].clone());
+        }
+        ++m_searchPathRev;
+    }
+
+    if (m_searchPathMutateDelegate && m_searchPathMutateDelegate(norm.as_ref(), false, include_subfolders)) {
+        return 0u;
+    }
+    if (!m_connected) {
+        return 0u;
+    }
+
+    ModifySearchPathRequest req;
+    req.op = include_subfolders ? SearchPathOp::RemoveWithSubfolders : SearchPathOp::RemoveDir;
+    req.paths.push_back(norm.clone());
+    const keel::u32 id = nextReqId();
+    auto frame = encode_modify_search_path_req(id, req);
+    if (!frame.is_ok()) return 0u;
+    if (!m_channel.send(frame.value()).is_ok()) {
+        handleDisconnect("Lost IPC connection");
+        return 0u;
+    }
+    return id;
+}
+
 keel::u32 EngineSession::checkSyntax(keel::StringRef code, SyntaxCallback on_done) {
     if (!m_connected) return 0u;
     const keel::u32 id = nextReqId();
@@ -1159,6 +1480,20 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
             if (cr.is_ok() && cr.value().ok) {
                 m_cwd = keel::move(cr.value().path);
                 ++m_cwdRev;
+            }
+            break;
+        }
+        case IdeMsgType::SearchPathResp: {
+            auto sr = decode_search_path_resp(frame.bytes());
+            if (sr.is_ok() && sr.value().ok) {
+                m_searchPaths.clear();
+                m_searchPaths.reserve(sr.value().paths.size());
+                for (keel::usize i = 0u; i < sr.value().paths.size(); ++i) {
+                    if (!sr.value().paths[i].empty()) {
+                        appendUniqueSessionPath(m_searchPaths, sr.value().paths[i].as_ref());
+                    }
+                }
+                ++m_searchPathRev;
             }
             break;
         }

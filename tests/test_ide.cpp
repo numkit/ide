@@ -6217,8 +6217,242 @@ int main() {
         }
     }
 
+    // ── Scenario 30: Multi-Folder MATLAB Project Go-to-Def (Static addpath/genpath + Open Tabs) & Persisted Search Path ──
+    {
+        auto proj_root_res = keel::fs_create_temp_dir("nk_ide_proj_");
+        auto other_cwd_res = keel::fs_create_temp_dir("nk_ide_othercwd_");
+        CHECK(proj_root_res.is_ok() && other_cwd_res.is_ok());
+        if (proj_root_res.is_ok() && other_cwd_res.is_ok()) {
+            const keel::String proj_dir = keel::path_normalize(proj_root_res.value().as_ref());
+            const keel::String other_dir = keel::path_normalize(other_cwd_res.value().as_ref());
+            const keel::String proc_dir = keel::path_normalize(keel::path_join(proj_dir.as_ref(), "processing"));
+            const keel::String chan_dir = keel::path_normalize(keel::path_join(proj_dir.as_ref(), "channel"));
+            const keel::String util_dir = keel::path_normalize(keel::path_join(proj_dir.as_ref(), "utils"));
+            CHECK(keel::fs_create_dirs(proc_dir.as_ref()).is_ok());
+            CHECK(keel::fs_create_dirs(chan_dir.as_ref()).is_ok());
+            CHECK(keel::fs_create_dirs(util_dir.as_ref()).is_ok());
+
+            const keel::String sim_cfg_path = keel::path_normalize(keel::path_join(proj_dir.as_ref(), "sim_config.m"));
+            CHECK(keel::fs_write_text(sim_cfg_path.as_ref(),
+                "function cfg = sim_config()\n"
+                "    cfg.W = 8;\n"
+                "end\n"
+            ).is_ok());
+
+            const keel::String med_path = keel::path_normalize(keel::path_join(proc_dir.as_ref(), "median_compressor.m"));
+            CHECK(keel::fs_write_text(med_path.as_ref(),
+                "% Median compressor helper\n"
+                "function y = median_compressor(x)\n"
+                "    y = x + 1;\n"
+                "end\n"
+            ).is_ok());
+
+            const keel::String alpha_path = keel::path_normalize(keel::path_join(util_dir.as_ref(), "alpha_effective.m"));
+            CHECK(keel::fs_write_text(alpha_path.as_ref(),
+                "function a = alpha_effective(f)\n"
+                "    a = f * 0.5;\n"
+                "end\n"
+            ).is_ok());
+
+            const keel::String roc_path = keel::path_normalize(keel::path_join(proj_dir.as_ref(), "test_roc_quick.m"));
+            CHECK(keel::fs_write_text(roc_path.as_ref(),
+                "sim_root = fileparts(mfilename('fullpath'));\n"
+                "if isempty(sim_root), sim_root = pwd; end\n"
+                "addpath(genpath(sim_root));\n"
+                "y = median_compressor(10);\n"
+            ).is_ok());
+
+            const keel::String img_path = keel::path_normalize(keel::path_join(chan_dir.as_ref(), "image_source_method.m"));
+            CHECK(keel::fs_write_text(img_path.as_ref(),
+                "function TL = image_source_method(f)\n"
+                "    c = sim_config();\n"
+                "    TL = alpha_effective(f) * c.W;\n"
+                "end\n"
+            ).is_ok());
+
+            // 30a. IdeSessionState JSON round-trip for `searchPaths`
+            {
+                IdeSessionState st{};
+                st.search_paths.push_back(proj_dir.clone());
+                st.search_paths.push_back(proc_dir.clone());
+                const keel::String json_txt = serializeIdeSessionJson(st);
+                IdeSessionState parsed{};
+                CHECK(parseIdeSessionJson(json_txt.as_ref(), parsed));
+                CHECK(parsed.search_paths.size() == 2u);
+                if (parsed.search_paths.size() == 2u) {
+                    CHECK(keel::fs_same_file(parsed.search_paths[0u].as_ref(), proj_dir.as_ref()));
+                    CHECK(keel::fs_same_file(parsed.search_paths[1u].as_ref(), proc_dir.as_ref()));
+                }
+            }
+
+            IdeApp sp_app;
+            CHECK(sp_app.startEngine(numkit_exe.as_ref()));
+            guikit::TestDriver sp_drv({1360.0f, 840.0f});
+            sp_drv.Mount([&sp_app](guikit::Context& ui) {
+                sp_app.render(ui, nullptr, "TestDriver");
+            }, 2u);
+
+            // Set CWD to a completely unrelated directory so only static addpath + open tabs can resolve!
+            keel::discard(sp_app.session().setCwd(other_dir.as_ref()));
+            CHECK(pumpUntil(sp_drv, sp_app, [&]() {
+                return sp_app.session().isConnected() && keel::fs_same_file(sp_app.session().cwd(), other_dir.as_ref());
+            }));
+
+            // 30b. Open test_roc_quick.m (unexecuted!) -> F12 on `median_compressor` -> jumps to processing/median_compressor.m
+            CHECK(sp_app.editorPanel().openFile(roc_path.as_ref()));
+            sp_drv.Settle(3u);
+            ScriptDocument* roc_doc = sp_app.editorPanel().activeDocument();
+            CHECK(roc_doc != nullptr && roc_doc->title.as_ref() == "test_roc_quick.m");
+            if (roc_doc != nullptr) {
+                roc_doc->controller.RequestFocus();
+                roc_doc->controller.NavigateTo(4u, 8u);
+                sp_drv.Settle(2u);
+                sp_drv.PressKey(guikit::Key::F12);
+                CHECK(pumpUntil(sp_drv, sp_app, [&]() {
+                    const ScriptDocument* act = sp_app.editorPanel().activeDocument();
+                    return act != nullptr &&
+                           keel::fs_same_file(act->file_path.as_ref(), med_path.as_ref()) &&
+                           act->cursor_line == 2u;
+                }, 4000ULL));
+            }
+
+            // 30c. Open channel/image_source_method.m (no addpath of its own) while test_roc_quick.m stays open:
+            //      F12 on `alpha_effective` -> jumps across folders into utils/alpha_effective.m!
+            CHECK(sp_app.editorPanel().openFile(img_path.as_ref()));
+            sp_drv.Settle(3u);
+            ScriptDocument* img_doc = sp_app.editorPanel().activeDocument();
+            CHECK(img_doc != nullptr && img_doc->title.as_ref() == "image_source_method.m");
+            if (img_doc != nullptr) {
+                img_doc->controller.RequestFocus();
+                img_doc->controller.NavigateTo(3u, 12u);
+                sp_drv.Settle(2u);
+                sp_drv.PressKey(guikit::Key::F12);
+                CHECK(pumpUntil(sp_drv, sp_app, [&]() {
+                    const ScriptDocument* act = sp_app.editorPanel().activeDocument();
+                    return act != nullptr &&
+                           keel::fs_same_file(act->file_path.as_ref(), alpha_path.as_ref()) &&
+                           act->cursor_line == 1u;
+                }, 4000ULL));
+            }
+
+            // 30d. Add project subtree to persistent IDE Search Path -> survives Restart Engine -> Command Window eval succeeds!
+            keel::discard(sp_app.session().addSearchPath(proj_dir.as_ref(), /*include_subfolders=*/true));
+            CHECK(pumpUntil(sp_drv, sp_app, [&]() {
+                return sp_app.session().isDirOnSearchPath(proc_dir.as_ref());
+            }, 4000ULL));
+
+            CHECK(sp_app.startEngine(numkit_exe.as_ref()));
+            CHECK(pumpUntil(sp_drv, sp_app, [&]() {
+                return sp_app.session().isConnected() && sp_app.session().isDirOnSearchPath(proc_dir.as_ref());
+            }, 4000ULL));
+
+            keel::discard(sp_app.session().eval("med_y = median_compressor(41);", false));
+            CHECK(pumpUntil(sp_drv, sp_app, [&]() {
+                const auto ws = sp_app.session().workspace();
+                for (keel::usize wi = 0u; wi < ws.size(); ++wi) {
+                    if (ws[wi].name == "med_y") {
+                        return ws[wi].preview == "42";
+                    }
+                }
+                return false;
+            }, 4000ULL));
+
+            keel::discard(sp_app.session().removeSearchPath(proj_dir.as_ref(), /*include_subfolders=*/true));
+            CHECK(pumpUntil(sp_drv, sp_app, [&]() {
+                return !sp_app.session().hasSubtreeOnSearchPath(proj_dir.as_ref());
+            }, 4000ULL));
+
+            // 30e. Function-file entry point (`function run_proj(x)`) resolves `median_compressor` via F12 without running
+            {
+                const keel::String fn_entry = keel::path_normalize(keel::path_join(proj_dir.as_ref(), "run_proj.m"));
+                CHECK(keel::fs_write_text(fn_entry.as_ref(),
+                    "function y = run_proj(x)\n"
+                    "    r = fileparts(mfilename('fullpath'));\n"
+                    "    addpath(genpath(r));\n"
+                    "    y = median_compressor(x);\n"
+                    "end\n"
+                ).is_ok());
+
+                CHECK(sp_app.editorPanel().openFile(fn_entry.as_ref()));
+                sp_drv.Settle(3u);
+                ScriptDocument* fn_doc = sp_app.editorPanel().activeDocument();
+                CHECK(fn_doc != nullptr && fn_doc->title.as_ref() == "run_proj.m");
+                if (fn_doc != nullptr) {
+                    fn_doc->controller.RequestFocus();
+                    fn_doc->controller.NavigateTo(4u, 10u);
+                    sp_drv.Settle(2u);
+                    sp_drv.PressKey(guikit::Key::F12);
+                    CHECK(pumpUntil(sp_drv, sp_app, [&]() {
+                        const ScriptDocument* act = sp_app.editorPanel().activeDocument();
+                        return act != nullptr &&
+                               keel::fs_same_file(act->file_path.as_ref(), med_path.as_ref()) &&
+                               act->cursor_line == 2u;
+                    }, 4000ULL));
+                }
+            }
+
+            // 30f. Companion `Files` window Search Path mutation syncs to IdeApp, engine, session JSON, and back
+            {
+                CHECK(sp_app.companionServer().isRunning());
+                IdeCompanionClient comp_files;
+                CHECK(comp_files.connect(sp_app.companionServer().endpoint(), IdeCompanionRole::Files));
+
+                bool got_init_sync = false;
+                bool got_bcast_paths = false;
+                keel::Array<keel::String> bcast_paths;
+                auto pollCompanion = [&]() {
+                    comp_files.poll(IdeCompanionClientCallbacks{
+                        .on_sync_state = [&](const IdeCompanionSyncSnapshot&) {
+                            got_init_sync = true;
+                        },
+                        .on_user_search_paths_changed = [&](keel::ArrayRef<keel::String> paths) {
+                            got_bcast_paths = true;
+                            bcast_paths.clear();
+                            for (keel::usize pi = 0u; pi < paths.size(); ++pi) {
+                                bcast_paths.push_back(paths[pi].clone());
+                            }
+                        }
+                    });
+                };
+
+                CHECK(pumpUntil(sp_drv, sp_app, [&]() {
+                    pollCompanion();
+                    return got_init_sync;
+                }, 4000ULL));
+
+                CHECK(comp_files.sendMutateSearchPath(proj_dir.as_ref(), /*is_add=*/true, /*include_subfolders=*/true));
+                CHECK(pumpUntil(sp_drv, sp_app, [&]() {
+                    pollCompanion();
+                    return sp_app.session().isDirOnSearchPath(proc_dir.as_ref()) && got_bcast_paths;
+                }, 4000ULL));
+
+                const IdeSessionState saved = sp_app.captureSessionState(nullptr);
+                bool persisted_proc = false;
+                for (keel::usize pi = 0u; pi < saved.search_paths.size(); ++pi) {
+                    if (keel::fs_same_file(proc_dir.as_ref(), saved.search_paths[pi].as_ref())) {
+                        persisted_proc = true;
+                    }
+                }
+                CHECK(persisted_proc);
+
+                bool client_saw_proc = false;
+                for (keel::usize pi = 0u; pi < bcast_paths.size(); ++pi) {
+                    if (keel::fs_same_file(proc_dir.as_ref(), bcast_paths[pi].as_ref())) {
+                        client_saw_proc = true;
+                    }
+                }
+                CHECK(client_saw_proc);
+                comp_files.disconnect();
+            }
+
+            sp_app.session().stop();
+            keel::discard(keel::fs_remove_all(proj_dir.as_ref()));
+            keel::discard(keel::fs_remove_all(other_dir.as_ref()));
+        }
+    }
+
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 29 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 30 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

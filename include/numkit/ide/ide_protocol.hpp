@@ -47,6 +47,8 @@ enum class IdeMsgType : keel::u16 {
     FigureInteractReq = 23u,
     FigureExportReq = 24u,
     ResolveDefinitionReq = 25u,
+    GetSearchPathReq = 26u,
+    ModifySearchPathReq = 27u,
 
     // Responses & Push Events (Engine -> Client)
     PongResp = 101u,
@@ -69,6 +71,7 @@ enum class IdeMsgType : keel::u16 {
     FigureInteractResp = 119u,
     FigureExportResp = 120u,
     ResolveDefinitionResp = 121u,
+    SearchPathResp = 122u,
     ErrorResp = 199u,
 };
 
@@ -584,9 +587,10 @@ struct WireOpenBuffer {
     keel::String file_path{};
     keel::String title{};
     keel::String code{};
+    bool is_dirty = true;
 
     [[nodiscard]] WireOpenBuffer clone(keel::Allocator* alloc = nullptr) const {
-        return WireOpenBuffer{file_path.clone(alloc), title.clone(alloc), code.clone(alloc)};
+        return WireOpenBuffer{file_path.clone(alloc), title.clone(alloc), code.clone(alloc), is_dirty};
     }
 };
 
@@ -606,6 +610,25 @@ struct ResolveDefinitionResponse {
     keel::u32 target_line = 1u;
     keel::u32 target_col = 1u;
     keel::String symbol_display{};
+};
+
+enum class SearchPathOp : keel::u8 {
+    ReplaceAll = 0u,
+    AddDir = 1u,
+    AddWithSubfolders = 2u,
+    RemoveDir = 3u,
+    RemoveWithSubfolders = 4u,
+};
+
+struct ModifySearchPathRequest {
+    SearchPathOp op = SearchPathOp::AddDir;
+    keel::Array<keel::String> paths{};
+};
+
+struct SearchPathResponse {
+    bool ok = true;
+    keel::Array<keel::String> paths{};
+    keel::String error_msg{};
 };
 
 enum class WireDebugAction : keel::u8 {
@@ -3401,6 +3424,7 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
         w.write_str(req.dirty_buffers[i].file_path.as_ref());
         w.write_str(req.dirty_buffers[i].title.as_ref());
         w.write_str(req.dirty_buffers[i].code.as_ref());
+        w.write_bool(req.dirty_buffers[i].is_dirty);
     }
     return w.finish_frame(keel::to_underlying(IdeMsgType::ResolveDefinitionReq), req_id);
 }
@@ -3432,6 +3456,7 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
         KEEL_TRY_ASSIGN(const keel::StringRef fp, r.read_str());
         KEEL_TRY_ASSIGN(const keel::StringRef tt, r.read_str());
         KEEL_TRY_ASSIGN(const keel::StringRef bc, r.read_str());
+        KEEL_TRY_ASSIGN(buf.is_dirty, r.read_bool());
         buf.file_path = keel::String::from(fp, alloc);
         buf.title = keel::String::from(tt, alloc);
         buf.code = keel::String::from(bc, alloc);
@@ -3471,6 +3496,83 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
     KEEL_TRY_ASSIGN(const keel::StringRef disp, r.read_str());
     resp.target_file = keel::String::from(tf, alloc);
     resp.symbol_display = keel::String::from(disp, alloc);
+    return resp;
+}
+
+// ── GetSearchPathReq / ModifySearchPathReq / SearchPathResp ──────────────────
+
+[[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_modify_search_path_req(
+    keel::u32 req_id,
+    const ModifySearchPathRequest& req,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireWriter w(alloc);
+    w.write_u8(keel::to_underlying(req.op));
+    w.write_u32(keel::as<keel::u32>(req.paths.size()));
+    for (keel::usize i = 0u; i < req.paths.size(); ++i) {
+        w.write_str(req.paths[i].as_ref());
+    }
+    return w.finish_frame(keel::to_underlying(IdeMsgType::ModifySearchPathReq), req_id);
+}
+
+[[nodiscard]] inline keel::Result<ModifySearchPathRequest> decode_modify_search_path_req(
+    keel::ByteRef payload,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireReader r(payload);
+    ModifySearchPathRequest req;
+    KEEL_TRY_ASSIGN(const keel::u8 op_raw, r.read_u8());
+    if (op_raw > keel::to_underlying(SearchPathOp::RemoveWithSubfolders)) {
+        return keel::Error{keel::ErrorCode::InvalidData, 0};
+    }
+    req.op = static_cast<SearchPathOp>(op_raw);
+    KEEL_TRY_ASSIGN(const keel::u32 count, r.read_u32());
+    if (count > 4096u) {
+        return keel::Error{keel::ErrorCode::InvalidData, 0};
+    }
+    req.paths = keel::Array<keel::String>(alloc);
+    req.paths.reserve(count);
+    for (keel::u32 i = 0u; i < count; ++i) {
+        KEEL_TRY_ASSIGN(const keel::StringRef p, r.read_str());
+        req.paths.push_back(keel::String::from(p, alloc));
+    }
+    return req;
+}
+
+[[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_search_path_resp(
+    keel::u32 req_id,
+    const SearchPathResponse& resp,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireWriter w(alloc);
+    w.write_bool(resp.ok);
+    w.write_str(resp.error_msg.as_ref());
+    w.write_u32(keel::as<keel::u32>(resp.paths.size()));
+    for (keel::usize i = 0u; i < resp.paths.size(); ++i) {
+        w.write_str(resp.paths[i].as_ref());
+    }
+    return w.finish_frame(keel::to_underlying(IdeMsgType::SearchPathResp), req_id);
+}
+
+[[nodiscard]] inline keel::Result<SearchPathResponse> decode_search_path_resp(
+    keel::ByteRef payload,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireReader r(payload);
+    SearchPathResponse resp;
+    KEEL_TRY_ASSIGN(resp.ok, r.read_bool());
+    KEEL_TRY_ASSIGN(const keel::StringRef err, r.read_str());
+    resp.error_msg = keel::String::from(err, alloc);
+    KEEL_TRY_ASSIGN(const keel::u32 count, r.read_u32());
+    if (count > 4096u) {
+        return keel::Error{keel::ErrorCode::InvalidData, 0};
+    }
+    resp.paths = keel::Array<keel::String>(alloc);
+    resp.paths.reserve(count);
+    for (keel::u32 i = 0u; i < count; ++i) {
+        KEEL_TRY_ASSIGN(const keel::StringRef p, r.read_str());
+        resp.paths.push_back(keel::String::from(p, alloc));
+    }
     return resp;
 }
 

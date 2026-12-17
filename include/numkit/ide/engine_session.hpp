@@ -29,6 +29,7 @@ public:
     using FigureHitTestCallback = keel::Function<void(keel::u32 req_id, bool ok, FigureHitTestResponse, keel::StringRef err)>;
     using FigureInteractCallback = keel::Function<void(keel::u32 req_id, FigureInteractResponse)>;
     using FigureExportCallback = keel::Function<void(keel::u32 req_id, FigureExportResponse)>;
+    using SearchPathMutateDelegate = keel::Function<bool(keel::StringRef dir, bool is_add, bool include_subfolders)>;
 
     EngineSession() = default;
     ~EngineSession();
@@ -88,6 +89,22 @@ public:
 
     /// Pre-seeds the initial working directory (applied immediately to `cwd()` and sent on `start()` if still valid).
     void setInitialCwd(keel::StringRef path);
+
+    /// Replaces the persisted user search-path list and applies it to the running engine when connected.
+    void setConfiguredSearchPaths(keel::ArrayRef<keel::String> paths);
+    /// Synchronizes only the mirrored persisted search-path list (without sending `ModifySearchPathReq`).
+    void syncConfiguredSearchPathsLocal(keel::ArrayRef<keel::String> paths);
+    /// Optional delegate intercepting `addSearchPath` / `removeSearchPath` (used by `numkit_files` companion).
+    void setSearchPathMutateDelegate(SearchPathMutateDelegate fn) { m_searchPathMutateDelegate = keel::move(fn); }
+    [[nodiscard]] keel::ArrayRef<keel::String> configuredSearchPaths() const noexcept { return m_userSearchPaths.as_ref(); }
+    [[nodiscard]] keel::u64 configuredSearchPathRevision() const noexcept { return m_userSearchPathRev; }
+    [[nodiscard]] keel::ArrayRef<keel::String> searchPaths() const noexcept { return m_searchPaths.as_ref(); }
+    [[nodiscard]] keel::u64 searchPathRevision() const noexcept { return m_searchPathRev; }
+    [[nodiscard]] bool isDirOnSearchPath(keel::StringRef dir) const;
+    [[nodiscard]] bool hasSubtreeOnSearchPath(keel::StringRef dir) const;
+    keel::u32 requestSearchPaths();
+    keel::u32 addSearchPath(keel::StringRef dir, bool include_subfolders = false);
+    keel::u32 removeSearchPath(keel::StringRef dir, bool include_subfolders = false);
     keel::u32 checkSyntax(keel::StringRef code, SyntaxCallback on_done);
     keel::u32 resolveDefinition(const ResolveDefinitionRequest& req, DefinitionCallback on_done);
     keel::u32 debugStart(const DebugStartRequest& req);
@@ -202,6 +219,8 @@ private:
     keel::u64 m_workspaceGen = 0u;
     VarStatsScope m_workspaceStatsScope = VarStatsScope::BasicOnly;
     keel::u64 m_cwdRev = 0u;
+    keel::u64 m_userSearchPathRev = 0u;
+    keel::u64 m_searchPathRev = 0u;
     keel::u64 m_debugRev = 0u;
     keel::u64 m_evalErrorRev = 0u;
     keel::u64 m_scriptErrorSeq = 0u;
@@ -213,6 +232,9 @@ private:
     keel::String m_exePath{};
     keel::String m_clientEndpoint{};
     keel::String m_cwd{};
+    keel::Array<keel::String> m_userSearchPaths{};
+    keel::Array<keel::String> m_searchPaths{};
+    SearchPathMutateDelegate m_searchPathMutateDelegate{};
     keel::String m_lastError{};
     keel::String m_pendingEvalScriptFile{};
     keel::String m_lastEvalScriptFile{};

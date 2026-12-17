@@ -323,6 +323,16 @@ keel::String serializeIdeSessionJson(const IdeSessionState& state) {
     w.end_object();
 
     w.field("workingDirectory", state.working_directory.as_ref());
+    if (!state.search_paths.empty()) {
+        w.key("searchPaths");
+        w.begin_array();
+        for (keel::usize i = 0u; i < state.search_paths.size(); ++i) {
+            if (!state.search_paths[i].empty()) {
+                w.value(state.search_paths[i].as_ref());
+            }
+        }
+        w.end_array();
+    }
     if (!state.recent_working_dirs.empty()) {
         w.key("recentWorkingDirectories");
         w.begin_array();
@@ -513,6 +523,26 @@ bool parseIdeSessionJson(keel::StringRef json_text, IdeSessionState& out_state) 
 
     if (const auto wd = root["workingDirectory"].as_str(); wd.has_value() && !wd->empty()) {
         st.working_directory = keel::path_normalize(*wd);
+    }
+    if (const keel::json::ValueView sps = root["searchPaths"]; sps.is_array()) {
+        const keel::usize n = keel::min<keel::usize>(sps.size(), 512u);
+        st.search_paths.reserve(n);
+        for (keel::usize i = 0u; i < n; ++i) {
+            if (const auto p = sps[i].as_str(); p.has_value() && !p->empty()) {
+                const keel::String norm = keel::path_normalize(*p);
+                bool dup = false;
+                for (keel::usize j = 0u; j < st.search_paths.size(); ++j) {
+                    if (st.search_paths[j] == norm ||
+                        keel::fs_same_file(st.search_paths[j].as_ref(), norm.as_ref())) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (!dup) {
+                    st.search_paths.push_back(norm.clone());
+                }
+            }
+        }
     }
     if (const keel::json::ValueView rwd = root["recentWorkingDirectories"]; rwd.is_array()) {
         const keel::usize n = keel::min<keel::usize>(rwd.size(), 20u);

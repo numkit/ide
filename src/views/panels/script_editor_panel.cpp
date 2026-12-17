@@ -500,13 +500,12 @@ void ScriptEditorPanel::requestGoToDefinition(
         if (other == nullptr || other == &doc) {
             continue;
         }
-        if (other->isDirty() || other->file_path.empty()) {
-            WireOpenBuffer buf;
-            buf.file_path = other->file_path.clone();
-            buf.title = other->title.clone();
-            buf.code = other->text_doc.ToString();
-            req.dirty_buffers.push_back(keel::move(buf));
-        }
+        WireOpenBuffer buf;
+        buf.file_path = other->file_path.clone();
+        buf.title = other->title.clone();
+        buf.code = other->text_doc.ToString();
+        buf.is_dirty = other->isDirty() || other->file_path.empty();
+        req.dirty_buffers.push_back(keel::move(buf));
     }
 
     keel::String fallback_sym = keel::String::from(symbol);

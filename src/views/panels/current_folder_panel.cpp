@@ -427,7 +427,11 @@ void CurrentFolderPanel::render(
             DeletePath,
             OpenExplorerDir,
             RevealExplorerItem,
-            CopyPath
+            CopyPath,
+            AddPathDir,
+            AddPathSubfolders,
+            RemovePathDir,
+            RemovePathSubfolders
         };
         Kind kind = Kind::None;
         keel::String path{};
@@ -839,7 +843,10 @@ void CurrentFolderPanel::render(
                 auto scope_id = ui.IdScope(node.full_path.as_ref());
 
                 if (node.is_dir) {
+                    const bool exact_on_path = session.isDirOnSearchPath(node.full_path.as_ref());
+                    const bool any_on_path = session.hasSubtreeOnSearchPath(node.full_path.as_ref());
                     guikit::TreeItemScope item = tree.Item(node.expanded, node.name.as_ref(), {
+                        .badge = exact_on_path ? keel::StringRef("PATH") : keel::StringRef{},
                         .icon = guikit::Icon::Folder(),
                         .forceBranch = true
                     });
@@ -862,6 +869,26 @@ void CurrentFolderPanel::render(
                         if (menu.Item("Open Folder as CWD", {.icon = guikit::Icon::Folder()})) {
                             action.kind = PendingAction::Kind::SetCwd;
                             action.path = node.full_path.clone();
+                        }
+                        if (auto add_sub = menu.SubMenu("Add to Path", {.icon = guikit::Icon::Plus()})) {
+                            if (add_sub.Item("Selected Folder", {.checked = exact_on_path, .hasCheck = true})) {
+                                action.kind = PendingAction::Kind::AddPathDir;
+                                action.path = node.full_path.clone();
+                            }
+                            if (add_sub.Item("Selected Folder and Subfolders")) {
+                                action.kind = PendingAction::Kind::AddPathSubfolders;
+                                action.path = node.full_path.clone();
+                            }
+                        }
+                        if (auto rm_sub = menu.SubMenu("Remove from Path", {.disabled = !any_on_path})) {
+                            if (rm_sub.Item("Selected Folder", {.disabled = !exact_on_path})) {
+                                action.kind = PendingAction::Kind::RemovePathDir;
+                                action.path = node.full_path.clone();
+                            }
+                            if (rm_sub.Item("Selected Folder and Subfolders", {.disabled = !any_on_path})) {
+                                action.kind = PendingAction::Kind::RemovePathSubfolders;
+                                action.path = node.full_path.clone();
+                            }
                         }
                         if (menu.Item("Open in Explorer", {
                             .icon = guikit::Icon::ExternalLink(),
@@ -1096,6 +1123,34 @@ void CurrentFolderPanel::render(
                 }
                 bg_menu.Separator();
             }
+            const bool root_exact_on_path = !m_rootPath.empty() && session.isDirOnSearchPath(m_rootPath.as_ref());
+            const bool root_any_on_path = !m_rootPath.empty() && session.hasSubtreeOnSearchPath(m_rootPath.as_ref());
+            if (auto add_root_sub = bg_menu.SubMenu("Add Current Folder to Path", {
+                .icon = guikit::Icon::Plus(),
+                .disabled = m_rootPath.empty()
+            })) {
+                if (add_root_sub.Item("Current Folder", {.checked = root_exact_on_path, .hasCheck = true})) {
+                    action.kind = PendingAction::Kind::AddPathDir;
+                    action.path = m_rootPath.clone();
+                }
+                if (add_root_sub.Item("Current Folder and Subfolders")) {
+                    action.kind = PendingAction::Kind::AddPathSubfolders;
+                    action.path = m_rootPath.clone();
+                }
+            }
+            if (auto rm_root_sub = bg_menu.SubMenu("Remove Current Folder from Path", {
+                .disabled = m_rootPath.empty() || !root_any_on_path
+            })) {
+                if (rm_root_sub.Item("Current Folder", {.disabled = !root_exact_on_path})) {
+                    action.kind = PendingAction::Kind::RemovePathDir;
+                    action.path = m_rootPath.clone();
+                }
+                if (rm_root_sub.Item("Current Folder and Subfolders", {.disabled = !root_any_on_path})) {
+                    action.kind = PendingAction::Kind::RemovePathSubfolders;
+                    action.path = m_rootPath.clone();
+                }
+            }
+            bg_menu.Separator();
             if (bg_menu.Item("Open Current Folder in Explorer", {
                 .icon = guikit::Icon::ExternalLink(),
                 .disabled = m_rootPath.empty() || !guikit::SupportsFileManagerReveal(ui)
@@ -1285,11 +1340,38 @@ void CurrentFolderPanel::render(
                     }
                     if (commit && !m_renameNewName.empty()) {
                         const keel::StringRef dir = keel::path_dirname(m_renameOldPath.as_ref());
-                        const keel::String dst = keel::path_join(dir, m_renameNewName.as_ref());
+                        const keel::String dst = keel::path_normalize(keel::path_join(dir, m_renameNewName.as_ref()).as_ref());
+                        const bool rename_is_dir = keel::fs_is_dir(m_renameOldPath.as_ref());
+                        bool was_exact_path = false;
+                        bool had_subfolders_path = false;
+                        if (rename_is_dir && session.hasSubtreeOnSearchPath(m_renameOldPath.as_ref())) {
+                            was_exact_path = session.isDirOnSearchPath(m_renameOldPath.as_ref());
+                            const auto active_list = session.isConnected()
+                                ? session.searchPaths()
+                                : session.configuredSearchPaths();
+                            const keel::String old_norm = keel::path_normalize(m_renameOldPath.as_ref());
+                            keel::usize subtree_hits = 0u;
+                            for (keel::usize pi = 0u; pi < active_list.size(); ++pi) {
+                                const keel::String cand_norm = keel::path_normalize(active_list[pi].as_ref());
+                                const bool match = (cand_norm == old_norm) ||
+                                    keel::fs_is_strict_subpath(old_norm.as_ref(), cand_norm.as_ref()) ||
+                                    keel::fs_same_file(old_norm.as_ref(), cand_norm.as_ref());
+                                if (match) {
+                                    ++subtree_hits;
+                                }
+                            }
+                            had_subfolders_path = (!was_exact_path) || (subtree_hits > 1u);
+                        }
                         const keel::Error err = keel::fs_rename(m_renameOldPath.as_ref(), dst.as_ref());
                         if (!err.is_ok()) {
                             m_errorMsg = keel::String::from("Rename failed");
                         } else {
+                            if (was_exact_path || had_subfolders_path) {
+                                keel::discard(session.removeSearchPath(m_renameOldPath.as_ref(), true));
+                                if (keel::fs_is_dir(dst.as_ref())) {
+                                    keel::discard(session.addSearchPath(dst.as_ref(), had_subfolders_path));
+                                }
+                            }
                             m_errorMsg.clear();
                             m_needsReload = true;
                             if (on_fs_mutated) {
@@ -1419,6 +1501,9 @@ void CurrentFolderPanel::render(
             if (!err.is_ok()) {
                 m_errorMsg = keel::String::from("Delete failed");
             } else {
+                if (action.is_dir && session.hasSubtreeOnSearchPath(action.path.as_ref())) {
+                    keel::discard(session.removeSearchPath(action.path.as_ref(), true));
+                }
                 m_errorMsg.clear();
                 m_needsReload = true;
                 if (on_fs_mutated) {
@@ -1435,6 +1520,18 @@ void CurrentFolderPanel::render(
             break;
         case PendingAction::Kind::CopyPath:
             ui.SetClipboardText(action.path.as_ref());
+            break;
+        case PendingAction::Kind::AddPathDir:
+            keel::discard(session.addSearchPath(action.path.as_ref(), false));
+            break;
+        case PendingAction::Kind::AddPathSubfolders:
+            keel::discard(session.addSearchPath(action.path.as_ref(), true));
+            break;
+        case PendingAction::Kind::RemovePathDir:
+            keel::discard(session.removeSearchPath(action.path.as_ref(), false));
+            break;
+        case PendingAction::Kind::RemovePathSubfolders:
+            keel::discard(session.removeSearchPath(action.path.as_ref(), true));
             break;
         case PendingAction::Kind::None:
         default:

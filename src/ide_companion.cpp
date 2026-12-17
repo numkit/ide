@@ -15,6 +15,13 @@ namespace {
     for (keel::usize i = 0u; i < snap.recent_dirs.size(); ++i) {
         w.write_str(snap.recent_dirs[i].as_ref());
     }
+    const keel::u32 sp_cnt = keel::as<keel::u32>(
+        (snap.user_search_paths.size() > 512u) ? 512u : snap.user_search_paths.size()
+    );
+    w.write_u32(sp_cnt);
+    for (keel::u32 i = 0u; i < sp_cnt; ++i) {
+        w.write_str(snap.user_search_paths[i].as_ref());
+    }
     return w.finish_frame(keel::to_underlying(IdeCompanionMsg::SyncState));
 }
 
@@ -41,6 +48,18 @@ namespace {
             return false;
         }
         out.recent_dirs.push_back(keel::String::from(*d));
+    }
+    out.user_search_paths.clear();
+    if (const auto sp_cnt = r.read_u32(); sp_cnt.is_ok()) {
+        const keel::u32 m = (*sp_cnt > 512u) ? 512u : *sp_cnt;
+        out.user_search_paths.reserve(m);
+        for (keel::u32 i = 0u; i < m; ++i) {
+            const auto p = r.read_str();
+            if (!p.is_ok()) {
+                return false;
+            }
+            out.user_search_paths.push_back(keel::String::from(*p));
+        }
     }
     return true;
 }
@@ -226,6 +245,15 @@ void IdeCompanionServer::poll(const IdeCompanionHostCallbacks& cb) {
                     }
                     break;
                 }
+                case IdeCompanionMsg::MutateSearchPath: {
+                    const auto dir = r.read_str();
+                    const auto is_add = r.read_u8();
+                    const auto inc_sub = r.read_u8();
+                    if (dir.is_ok() && is_add.is_ok() && inc_sub.is_ok() && cb.on_mutate_search_path) {
+                        cb.on_mutate_search_path(*dir, *is_add != 0u, *inc_sub != 0u);
+                    }
+                    break;
+                }
                 default:
                     break;
             }
@@ -276,7 +304,8 @@ void IdeCompanionServer::broadcastEngineEndpoint(
     keel::StringRef engine_endpoint,
     guikit::ThemePreset theme_preset,
     keel::StringRef cwd,
-    keel::ArrayRef<keel::String> recent_dirs
+    keel::ArrayRef<keel::String> recent_dirs,
+    keel::ArrayRef<keel::String> user_search_paths
 ) {
     if (m_clients.empty()) {
         return;
@@ -288,6 +317,10 @@ void IdeCompanionServer::broadcastEngineEndpoint(
     snap.recent_dirs.reserve(recent_dirs.size());
     for (keel::usize i = 0u; i < recent_dirs.size(); ++i) {
         snap.recent_dirs.push_back(recent_dirs[i].clone());
+    }
+    snap.user_search_paths.reserve(user_search_paths.size());
+    for (keel::usize i = 0u; i < user_search_paths.size(); ++i) {
+        snap.user_search_paths.push_back(user_search_paths[i].clone());
     }
     sendSyncState(0u, snap);
 }
@@ -336,6 +369,21 @@ void IdeCompanionServer::broadcastRecentDirs(keel::ArrayRef<keel::String> recent
         w.write_str(recent_dirs[i].as_ref());
     }
     if (const auto fr = w.finish_frame(keel::to_underlying(IdeCompanionMsg::RecentDirsChanged)); fr.is_ok()) {
+        sendFrameToAll(fr.value(), exclude_client_id);
+    }
+}
+
+void IdeCompanionServer::broadcastUserSearchPaths(keel::ArrayRef<keel::String> paths, keel::u64 exclude_client_id) {
+    if (m_clients.empty()) {
+        return;
+    }
+    keel::ipc::WireWriter w;
+    const keel::u32 cnt = keel::as<keel::u32>((paths.size() > 512u) ? 512u : paths.size());
+    w.write_u32(cnt);
+    for (keel::u32 i = 0u; i < cnt; ++i) {
+        w.write_str(paths[i].as_ref());
+    }
+    if (const auto fr = w.finish_frame(keel::to_underlying(IdeCompanionMsg::UserSearchPathsChanged)); fr.is_ok()) {
         sendFrameToAll(fr.value(), exclude_client_id);
     }
 }
@@ -580,6 +628,26 @@ void IdeCompanionClient::poll(const IdeCompanionClientCallbacks& cb) {
                 }
                 break;
             }
+            case IdeCompanionMsg::UserSearchPathsChanged: {
+                if (const auto cnt = r.read_u32(); cnt.is_ok()) {
+                    const keel::u32 n = (*cnt > 512u) ? 512u : *cnt;
+                    keel::Array<keel::String> paths;
+                    paths.reserve(n);
+                    bool ok = true;
+                    for (keel::u32 i = 0u; i < n; ++i) {
+                        const auto p = r.read_str();
+                        if (!p.is_ok()) {
+                            ok = false;
+                            break;
+                        }
+                        paths.push_back(keel::String::from(*p));
+                    }
+                    if (ok && cb.on_user_search_paths_changed) {
+                        cb.on_user_search_paths_changed(paths.as_ref());
+                    }
+                }
+                break;
+            }
             default:
                 break;
         }
@@ -623,6 +691,16 @@ bool IdeCompanionClient::sendCwdVisited(keel::StringRef dir) {
 bool IdeCompanionClient::sendRequestRestartEngine() {
     if (!isConnected()) return false;
     return m_channel.send(keel::to_underlying(IdeCompanionMsg::RequestRestartEngine)).is_ok();
+}
+
+bool IdeCompanionClient::sendMutateSearchPath(keel::StringRef dir, bool is_add, bool include_subfolders) {
+    if (!isConnected() || dir.empty()) return false;
+    keel::ipc::WireWriter w;
+    w.write_str(dir);
+    w.write_u8(is_add ? 1u : 0u);
+    w.write_u8(include_subfolders ? 1u : 0u);
+    const auto fr = w.finish_frame(keel::to_underlying(IdeCompanionMsg::MutateSearchPath));
+    return fr.is_ok() && m_channel.send(fr.value()).is_ok();
 }
 
 } // namespace numkit::ide
