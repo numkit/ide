@@ -41,6 +41,12 @@ ScriptEditorPanel::ScriptEditorPanel() {
     );
 }
 
+ScriptEditorPanel::~ScriptEditorPanel() noexcept {
+    if (m_panelAlive) {
+        *m_panelAlive = false;
+    }
+}
+
 void ScriptEditorPanel::newUntitled(keel::StringRef initial_code) {
     keel::Arc<ScriptDocument> doc = keel::make_arc<ScriptDocument>();
     doc->dock_id = keel::format("doc_{}", m_nextDockId++);
@@ -187,6 +193,7 @@ bool ScriptEditorPanel::restoreSavedFiles(
         );
         const keel::usize clamped_col = keel::max<keel::usize>(1u, keel::as<keel::usize>(sf.cursor_col));
         doc->cursor_line = clamped_line;
+        doc->cursor_col = clamped_col;
         doc->controller.SetZoom(m_editorZoom);
         doc->controller.NavigateTo(clamped_line, clamped_col);
         if (sf.scroll_x > 0.0 || sf.scroll_y > 0.0) {
@@ -337,6 +344,223 @@ bool ScriptEditorPanel::consumeActivationRequest() noexcept {
     return pending;
 }
 
+void ScriptEditorPanel::pushNavLocation(keel::Array<EditorNavLocation>& stack, EditorNavLocation loc) {
+    if (loc.file_or_title.empty()) {
+        return;
+    }
+    if (!stack.empty()) {
+        const EditorNavLocation& top = stack.back();
+        if (sameScriptPath(top.file_or_title.as_ref(), loc.file_or_title.as_ref()) &&
+            top.line == loc.line &&
+            top.col == loc.col) {
+            return;
+        }
+    }
+    constexpr keel::usize kMaxNavHistory = 64u;
+    if (stack.size() >= kMaxNavHistory) {
+        stack.erase(0u);
+    }
+    stack.push_back(keel::move(loc));
+}
+
+void ScriptEditorPanel::remapNavHistoryTarget(keel::StringRef old_id, keel::StringRef new_id) {
+    if (old_id.empty() || new_id.empty() || sameScriptPath(old_id, new_id)) {
+        return;
+    }
+    auto remapStack = [&](keel::Array<EditorNavLocation>& stack) {
+        for (keel::usize i = 0u; i < stack.size(); ++i) {
+            if (sameScriptPath(stack[i].file_or_title.as_ref(), old_id)) {
+                stack[i].file_or_title = keel::String::from(new_id);
+            }
+        }
+    };
+    remapStack(m_navBack);
+    remapStack(m_navForward);
+}
+
+bool ScriptEditorPanel::hasEditorFocus(const guikit::Context& ui) const noexcept {
+    for (keel::usize i = 0u; i < m_docs.size(); ++i) {
+        const ScriptDocument* doc = m_docs[i].get();
+        if (doc != nullptr && doc->editor_id.IsValid() && ui.IsFocusWithin(doc->editor_id)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool ScriptEditorPanel::isEditorHovered(const guikit::Context& ui) const noexcept {
+    for (keel::usize i = 0u; i < m_docs.size(); ++i) {
+        const ScriptDocument* doc = m_docs[i].get();
+        if (doc == nullptr || !doc->editor_id.IsValid()) {
+            continue;
+        }
+        const guikit::Rect bounds = ui.GetPrevFrameBounds(doc->editor_id);
+        if (bounds.w > 0.0f && bounds.h > 0.0f && ui.IsRectHovered(doc->editor_id, bounds)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool ScriptEditorPanel::isAnyDocumentExpanded(const guikit::DockLayout& layout) const noexcept {
+    for (keel::usize i = 0u; i < m_docs.size(); ++i) {
+        const ScriptDocument* doc = m_docs[i].get();
+        if (doc != nullptr && layout.IsPanelExpanded(doc->dock_id.as_ref())) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool ScriptEditorPanel::navigateBack(const EngineSession* session) {
+    if (m_navBack.empty()) {
+        return false;
+    }
+    EditorNavLocation cur_loc;
+    if (const ScriptDocument* cur = activeDocument()) {
+        cur_loc.file_or_title = !cur->file_path.empty() ? cur->file_path.clone() : cur->title.clone();
+        cur_loc.line = cur->cursor_line;
+        cur_loc.col = cur->cursor_col;
+    }
+    while (!m_navBack.empty()) {
+        const EditorNavLocation target = keel::move(m_navBack.back());
+        m_navBack.pop_back();
+        if (openLocation(target.file_or_title.as_ref(), target.line, target.col, session, /*request_focus=*/true)) {
+            if (!cur_loc.file_or_title.empty()) {
+                pushNavLocation(m_navForward, keel::move(cur_loc));
+            }
+            return true;
+        }
+        // Clear transient I/O error when skipping over deleted/missing history entries.
+        m_ioError.clear();
+    }
+    return false;
+}
+
+bool ScriptEditorPanel::navigateForward(const EngineSession* session) {
+    if (m_navForward.empty()) {
+        return false;
+    }
+    EditorNavLocation cur_loc;
+    if (const ScriptDocument* cur = activeDocument()) {
+        cur_loc.file_or_title = !cur->file_path.empty() ? cur->file_path.clone() : cur->title.clone();
+        cur_loc.line = cur->cursor_line;
+        cur_loc.col = cur->cursor_col;
+    }
+    while (!m_navForward.empty()) {
+        const EditorNavLocation target = keel::move(m_navForward.back());
+        m_navForward.pop_back();
+        if (openLocation(target.file_or_title.as_ref(), target.line, target.col, session, /*request_focus=*/true)) {
+            if (!cur_loc.file_or_title.empty()) {
+                pushNavLocation(m_navBack, keel::move(cur_loc));
+            }
+            return true;
+        }
+        m_ioError.clear();
+    }
+    return false;
+}
+
+keel::String ScriptEditorPanel::consumePendingInfoToast() noexcept {
+    keel::String out = keel::move(m_pendingInfoToast);
+    m_pendingInfoToast.clear();
+    return out;
+}
+
+void ScriptEditorPanel::requestGoToDefinition(
+    ScriptDocument& doc,
+    keel::usize trigger_line,
+    keel::usize trigger_col,
+    keel::StringRef symbol,
+    EngineSession& session
+) {
+    if (!session.isConnected()) {
+        return;
+    }
+
+    EditorNavLocation origin;
+    origin.file_or_title = !doc.file_path.empty() ? doc.file_path.clone() : doc.title.clone();
+    origin.line = (trigger_line > 0u) ? trigger_line : doc.cursor_line;
+    origin.col = (trigger_col > 0u) ? trigger_col : doc.cursor_col;
+
+    ResolveDefinitionRequest req;
+    req.code = doc.text_doc.ToString();
+    req.script_file = origin.file_or_title.clone();
+    if (!doc.file_path.empty()) {
+        req.script_dir = keel::String::from(keel::path_dirname(doc.file_path.as_ref()));
+    } else if (!session.cwd().empty()) {
+        req.script_dir = keel::String::from(session.cwd());
+    }
+    req.symbol = keel::String::from(symbol);
+    req.line = keel::as<keel::u32>(origin.line);
+    req.col = keel::as<keel::u32>(origin.col);
+
+    for (keel::usize i = 0u; i < m_docs.size(); ++i) {
+        const ScriptDocument* other = m_docs[i].get();
+        if (other == nullptr || other == &doc) {
+            continue;
+        }
+        if (other->isDirty() || other->file_path.empty()) {
+            WireOpenBuffer buf;
+            buf.file_path = other->file_path.clone();
+            buf.title = other->title.clone();
+            buf.code = other->text_doc.ToString();
+            req.dirty_buffers.push_back(keel::move(buf));
+        }
+    }
+
+    keel::String fallback_sym = keel::String::from(symbol);
+    m_latestDefReqId = session.resolveDefinition(
+        req,
+        [this, panel_alive = m_panelAlive, origin = keel::move(origin), fallback_sym = keel::move(fallback_sym), &session](
+            keel::u32 req_id,
+            ResolveDefinitionResponse resp
+        ) mutable {
+            if (!*panel_alive || req_id != m_latestDefReqId) {
+                return;
+            }
+            if (resp.kind == DefinitionTargetKind::Location && resp.target_line > 0u) {
+                const keel::StringRef dest_id = !resp.target_file.empty()
+                    ? resp.target_file.as_ref()
+                    : origin.file_or_title.as_ref();
+                const keel::usize dest_line = keel::as<keel::usize>(resp.target_line);
+                const keel::usize dest_col = (resp.target_col > 0u) ? keel::as<keel::usize>(resp.target_col) : 1u;
+                const bool same_loc = sameScriptPath(dest_id, origin.file_or_title.as_ref()) &&
+                                      dest_line == origin.line &&
+                                      dest_col == origin.col;
+                if (!same_loc) {
+                    pushNavLocation(m_navBack, keel::move(origin));
+                    m_navForward.clear();
+                }
+                keel::discard(openLocation(dest_id, dest_line, dest_col, &session, /*request_focus=*/true));
+            } else {
+                const keel::StringRef sym_name = !resp.symbol_display.empty()
+                    ? resp.symbol_display.as_ref()
+                    : fallback_sym.as_ref();
+                if (resp.kind == DefinitionTargetKind::Builtin) {
+                    if (!sym_name.empty()) {
+                        m_pendingInfoToast = keel::format("'{}' is a built-in function", sym_name);
+                    }
+                } else if (!sym_name.empty()) {
+                    bool is_workspace_var = false;
+                    const auto ws = session.workspace();
+                    for (keel::usize i = 0u; i < ws.size(); ++i) {
+                        if (ws[i].name.as_ref() == sym_name) {
+                            is_workspace_var = true;
+                            break;
+                        }
+                    }
+                    if (is_workspace_var) {
+                        m_pendingInfoToast = keel::format("'{}' is a workspace variable", sym_name);
+                    } else {
+                        m_pendingInfoToast = keel::format("No definition found for '{}'", sym_name);
+                    }
+                }
+            }
+        }
+    );
+}
+
 void ScriptEditorPanel::closeDocument(keel::usize idx) noexcept {
     if (idx >= m_docs.size()) return;
     m_docs.erase(idx);
@@ -381,8 +605,10 @@ bool ScriptEditorPanel::saveDocumentImpl(
         if (!res.accepted || res.paths.empty()) {
             return false;
         }
+        const keel::String old_id = !doc.file_path.empty() ? doc.file_path.clone() : doc.title.clone();
         doc.file_path = keel::path_normalize(res.paths[0u].as_ref());
         doc.title = keel::String::from(keel::path_basename(doc.file_path.as_ref()));
+        remapNavHistoryTarget(old_id.as_ref(), doc.file_path.as_ref());
     }
 
     const keel::String content = doc.text_doc.ToString();
@@ -854,6 +1080,7 @@ void ScriptEditorPanel::renderDocument(
         ed_opts.showIndentGuides = true;
         ed_opts.codeFolding = true;
         ed_opts.enableSearch = true;
+        ed_opts.enableGoToDefinition = true;
         ed_opts.highlightOccurrences = true;
         ed_opts.matchBrackets = true;
         ed_opts.enableBreakpoints = true;
@@ -870,7 +1097,18 @@ void ScriptEditorPanel::renderDocument(
         ed_opts.height = guikit::SizeMode::Stretch;
 
         const guikit::CodeEditorResponse ed_res = guikit::CodeEditor(ui, doc.text_doc, ed_opts);
+        doc.editor_id = ed_res.id;
         doc.cursor_line = ed_res.cursorLine;
+        doc.cursor_col = ed_res.cursorColumn;
+        if (ed_res.definitionRequested && session.isConnected()) {
+            requestGoToDefinition(
+                doc,
+                ed_res.definitionLine,
+                ed_res.definitionColumn,
+                ed_res.definitionSymbol,
+                session
+            );
+        }
         if (keel::abs(ed_res.zoom - m_editorZoom) > 0.0005f) {
             syncEditorZoom(ed_res.zoom, &doc);
             ui.RequestRepaint(2);

@@ -6012,8 +6012,213 @@ int main() {
         null_canvas.End();
     }
 
+    // ── Scenario 29: Go to Definition (F12, Context Menu, Ctrl+Click), Back/Forward, Built-in Toast ──
+    {
+        auto def_dir_res = keel::fs_create_temp_dir("nk_ide_gotodef_");
+        CHECK(def_dir_res.is_ok());
+        if (def_dir_res.is_ok()) {
+            const keel::String def_dir = keel::path_normalize(def_dir_res.value().as_ref());
+            const keel::String ext_path = keel::path_normalize(keel::path_join(def_dir.as_ref(), "ext_scale.m"));
+            const keel::String main_path = keel::path_normalize(keel::path_join(def_dir.as_ref(), "main_nav.m"));
+            CHECK(keel::fs_write_text(
+                ext_path.as_ref(),
+                "% Scale helper documentation line 1\n"
+                "% Scale helper documentation line 2\n"
+                "function out = ext_scale(v)\n"
+                "    out = v * 3;\n"
+                "end\n"
+            ).is_ok());
+            CHECK(keel::fs_write_text(
+                main_path.as_ref(),
+                "function res = main_nav(inp)\n"
+                "    base_gain = 4;\n"
+                "    cfg.factor = 7;\n"
+                "    part_sum = local_add(base_gain, inp) + cfg.factor;\n"
+                "    scaled_v = ext_scale(part_sum);\n"
+                "    res = det([scaled_v 0; 0 1]) + ws_live_var;\n"
+                "end\n"
+                "\n"
+                "function s = local_add(a, b)\n"
+                "    s = a + b;\n"
+                "end\n"
+            ).is_ok());
+
+            IdeApp def_app;
+            CHECK(def_app.startEngine(numkit_exe.as_ref()));
+            guikit::TestDriver def_drv({1360.0f, 840.0f});
+            def_drv.Mount([&def_app](guikit::Context& ui) {
+                def_app.render(ui, nullptr, "TestDriver");
+            }, 2u);
+
+            keel::discard(def_app.session().setCwd(def_dir.as_ref()));
+            keel::discard(def_app.session().eval("ws_live_var = 123;", true));
+            CHECK(pumpUntil(def_drv, def_app, [&]() {
+                if (!def_app.session().isConnected() || !keel::fs_same_file(def_app.session().cwd(), def_dir.as_ref())) {
+                    return false;
+                }
+                const auto ws = def_app.session().workspace();
+                for (keel::usize wi = 0u; wi < ws.size(); ++wi) {
+                    if (ws[wi].name == "ws_live_var") {
+                        return true;
+                    }
+                }
+                return false;
+            }));
+
+            CHECK(def_app.editorPanel().openFile(main_path.as_ref()));
+            def_drv.Settle(3u);
+
+            ScriptDocument* main_doc = def_app.editorPanel().activeDocument();
+            CHECK(main_doc != nullptr && main_doc->title.as_ref() == "main_nav.m");
+            if (main_doc != nullptr) {
+                // 29a. F12 on local variable `base_gain` (line 4 -> line 2) and struct field `cfg.factor` (line 4 -> line 3)
+                main_doc->controller.RequestFocus();
+                main_doc->controller.NavigateTo(4u, 27u);
+                def_drv.Settle(2u);
+                CHECK(main_doc->cursor_line == 4u);
+                def_drv.PressKey(guikit::Key::F12);
+                CHECK(pumpUntil(def_drv, def_app, [&]() {
+                    return def_app.editorPanel().activeDocument() == main_doc && main_doc->cursor_line == 2u;
+                }, 4000ULL));
+
+                main_doc->controller.NavigateTo(4u, 52u);
+                def_drv.Settle(2u);
+                def_drv.PressKey(guikit::Key::F12);
+                CHECK(pumpUntil(def_drv, def_app, [&]() {
+                    return def_app.editorPanel().activeDocument() == main_doc && main_doc->cursor_line == 3u;
+                }, 4000ULL));
+
+                // 29b. Right-click context menu "Go to Definition" on local subfunction `local_add` (line 4 -> line 9)
+                const auto add_box = def_drv.FindContainingText("local_add");
+                CHECK(add_box.has_value());
+                if (add_box.has_value()) {
+                    def_drv.RightClick(add_box->Center());
+                    def_drv.Settle(2u);
+                    CHECK(def_drv.Exists("Go to Definition"));
+                    CHECK(def_drv.Click("Go to Definition"));
+                    CHECK(pumpUntil(def_drv, def_app, [&]() {
+                        return def_app.editorPanel().activeDocument() == main_doc && main_doc->cursor_line == 9u;
+                    }, 4000ULL));
+                }
+
+                // 29c. Primary+Hover/Click on external `.m` function `ext_scale` (line 5 -> opens ext_scale.m at line 3)
+                const auto ext_box = def_drv.FindByText("ext_scale");
+                CHECK(ext_box.has_value());
+                if (ext_box.has_value()) {
+                    const guikit::KeyModifiers prim = guikit::KeyChord::Primary(guikit::Key::A).mods;
+                    def_drv.Ui().SetKeyModifiers(prim);
+                    def_drv.MoveTo(ext_box->Center());
+                    def_drv.StepFrame();
+                    CHECK(def_drv.Ui().GetCursor() == guikit::CursorType::Pointer);
+                    def_drv.Ui().OnMouseDown(guikit::MouseButton::Left);
+                    def_drv.StepFrame();
+                    def_drv.Ui().OnMouseUp(guikit::MouseButton::Left);
+                    def_drv.StepFrame();
+                    def_drv.Ui().SetKeyModifiers({});
+                    def_drv.StepFrame();
+
+                    CHECK(pumpUntil(def_drv, def_app, [&]() {
+                        const ScriptDocument* act = def_app.editorPanel().activeDocument();
+                        return act != nullptr &&
+                               act->title.as_ref() == "ext_scale.m" &&
+                               act->cursor_line == 3u;
+                    }, 4000ULL));
+                }
+
+                // 29d. Alt+Left -> main_nav.m line 5; Alt+Right -> ext_scale.m line 3;
+                //      then MouseButton::Back / MouseButton::Forward while hovering editor!
+                def_drv.PressKey(guikit::Key::Left, {.alt = true});
+                def_drv.Settle(2u);
+                CHECK(def_app.editorPanel().activeDocument() == main_doc);
+                CHECK(main_doc->cursor_line == 5u);
+
+                def_drv.PressKey(guikit::Key::Right, {.alt = true});
+                def_drv.Settle(2u);
+                {
+                    const ScriptDocument* act = def_app.editorPanel().activeDocument();
+                    CHECK(act != nullptr && act->title.as_ref() == "ext_scale.m");
+                    if (act != nullptr) {
+                        CHECK(act->cursor_line == 3u);
+                    }
+                }
+
+                const auto out_box = def_drv.FindContainingText("out");
+                if (out_box.has_value()) {
+                    def_drv.MoveTo(out_box->Center());
+                    def_drv.StepFrame();
+                    def_drv.Ui().OnMouseDown(guikit::MouseButton::Back);
+                    def_drv.StepFrame();
+                    def_drv.Ui().OnMouseUp(guikit::MouseButton::Back);
+                    def_drv.Settle(2u);
+                    CHECK(def_app.editorPanel().activeDocument() == main_doc);
+                    CHECK(main_doc->cursor_line == 5u);
+
+                    const auto res_box = def_drv.FindContainingText("base_gain");
+                    if (res_box.has_value()) {
+                        def_drv.MoveTo(res_box->Center());
+                        def_drv.StepFrame();
+                    }
+                    def_drv.Ui().OnMouseDown(guikit::MouseButton::Forward);
+                    def_drv.StepFrame();
+                    def_drv.Ui().OnMouseUp(guikit::MouseButton::Forward);
+                    def_drv.Settle(2u);
+                    {
+                        const ScriptDocument* act = def_app.editorPanel().activeDocument();
+                        CHECK(act != nullptr && act->title.as_ref() == "ext_scale.m");
+                    }
+                }
+
+                // 29e. Focus isolation: while Command Window has focus, Alt+Left must NOT navigate editor history!
+                const auto cmd_prompt_box = def_drv.FindContainingText(">>");
+                CHECK(cmd_prompt_box.has_value());
+                if (cmd_prompt_box.has_value()) {
+                    def_drv.Click(cmd_prompt_box->Center());
+                    def_drv.Settle(2u);
+                    CHECK(!def_app.editorPanel().hasEditorFocus(def_drv.GetContext()));
+                    def_drv.PressKey(guikit::Key::Left, {.alt = true});
+                    def_drv.Settle(2u);
+                    const ScriptDocument* act = def_app.editorPanel().activeDocument();
+                    CHECK(act != nullptr && act->title.as_ref() == "ext_scale.m");
+                }
+
+                // 29f. Built-in `det` & Workspace variable `ws_live_var`: Alt+Left back to main_nav.m -> Info Toasts
+                if (ScriptDocument* cur_act = def_app.editorPanel().activeDocument()) {
+                    cur_act->controller.RequestFocus();
+                }
+                def_drv.Settle(2u);
+                def_drv.PressKey(guikit::Key::Left, {.alt = true});
+                def_drv.Settle(2u);
+                CHECK(def_app.editorPanel().activeDocument() == main_doc);
+
+                guikit::ClearToasts(def_drv.GetContext());
+                main_doc->controller.RequestFocus();
+                main_doc->controller.NavigateTo(6u, 12u);
+                def_drv.Settle(2u);
+                def_drv.PressKey(guikit::Key::F12);
+                CHECK(pumpUntil(def_drv, def_app, [&]() {
+                    return guikit::GetActiveToastCount(def_drv.GetContext()) > 0u &&
+                           def_drv.ContainsText("built-in function");
+                }, 4000ULL));
+                CHECK(def_app.editorPanel().activeDocument() == main_doc);
+
+                guikit::ClearToasts(def_drv.GetContext());
+                main_doc->controller.NavigateTo(6u, 40u);
+                def_drv.Settle(2u);
+                def_drv.PressKey(guikit::Key::F12);
+                CHECK(pumpUntil(def_drv, def_app, [&]() {
+                    return guikit::GetActiveToastCount(def_drv.GetContext()) > 0u &&
+                           def_drv.ContainsText("workspace variable");
+                }, 4000ULL));
+                CHECK(def_app.editorPanel().activeDocument() == main_doc);
+            }
+
+            def_app.session().stop();
+            keel::discard(keel::fs_remove_all(def_dir.as_ref()));
+        }
+    }
+
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 28 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 29 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

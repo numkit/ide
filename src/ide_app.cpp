@@ -1306,6 +1306,9 @@ void IdeApp::syncDocumentTabsToLayout() {
     }
     if (m_editor.consumeActivationRequest()) {
         if (const ScriptDocument* active = m_editor.activeDocument()) {
+            if (m_layout.HasExpandedPanel() && !m_layout.IsPanelExpanded(active->dock_id.as_ref())) {
+                keel::discard(m_layout.RestoreExpanded());
+            }
             keel::discard(m_layout.SetActivePanel(active->dock_id.as_ref()));
         }
     }
@@ -1727,6 +1730,15 @@ void IdeApp::render(
     }
     syncWorkspaceStatsScope();
     m_session.poll();
+    if (const keel::String info_toast = m_editor.consumePendingInfoToast(); !info_toast.empty()) {
+        keel::discard(guikit::ShowToast(ui, {
+            .message = ui.AllocString(info_toast.as_ref()),
+            .variant = guikit::UiVariant::Info,
+            .duration = 2.4f,
+            .showProgress = false,
+            .closable = false
+        }));
+    }
     pollCompanionServer(ui, window);
     reapFinishedInspectors();
     autoOpenPausedDebugFile();
@@ -1737,15 +1749,34 @@ void IdeApp::render(
         !m_figure.isOpen() &&
         !m_filesModal.isOpen() &&
         !m_folderPicker.isOpen() &&
-        !m_layout.HasExpandedPanel() &&
+        (!m_layout.HasExpandedPanel() || m_editor.isAnyDocumentExpanded(m_layout)) &&
         !ui.GetOpenPopupId().IsValid()) {
+        const bool ed_focused = m_editor.hasEditorFocus(ui);
+        const bool ed_hovered = m_editor.isEditorHovered(ui);
         if (ui.ConsumeShortcut(guikit::KeyChord::Primary(guikit::Key::W)) ||
             ui.ConsumeShortcut(guikit::KeyChord(guikit::Key::F4, true))) {
             if (const ScriptDocument* act_d = m_editor.activeDocument()) {
+                if (m_layout.IsPanelExpanded(act_d->dock_id.as_ref())) {
+                    keel::discard(m_layout.RestoreExpanded());
+                }
                 m_pendingTabAction = PendingTabAction::CloseSingle;
                 m_pendingTabActionDockId = act_d->dock_id.clone();
                 applyPendingTabAction();
             }
+        } else if (m_editor.canNavigateBack() &&
+                   ((ed_focused && ui.ConsumeAction(guikit::KeyAction::NavigateBack)) ||
+                    (ed_hovered && ui.IsMouseClicked(guikit::MouseButton::Back)))) {
+            if (ed_hovered && ui.IsMouseClicked(guikit::MouseButton::Back)) {
+                ui.ConsumeMouseClick();
+            }
+            keel::discard(m_editor.navigateBack(&m_session));
+        } else if (m_editor.canNavigateForward() &&
+                   ((ed_focused && ui.ConsumeAction(guikit::KeyAction::NavigateForward)) ||
+                    (ed_hovered && ui.IsMouseClicked(guikit::MouseButton::Forward)))) {
+            if (ed_hovered && ui.IsMouseClicked(guikit::MouseButton::Forward)) {
+                ui.ConsumeMouseClick();
+            }
+            keel::discard(m_editor.navigateForward(&m_session));
         }
     }
     syncDocumentTabsToLayout();

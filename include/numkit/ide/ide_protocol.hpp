@@ -46,6 +46,7 @@ enum class IdeMsgType : keel::u16 {
     FigureHitTestReq = 22u,
     FigureInteractReq = 23u,
     FigureExportReq = 24u,
+    ResolveDefinitionReq = 25u,
 
     // Responses & Push Events (Engine -> Client)
     PongResp = 101u,
@@ -67,6 +68,7 @@ enum class IdeMsgType : keel::u16 {
     FigureHitTestResp = 118u,
     FigureInteractResp = 119u,
     FigureExportResp = 120u,
+    ResolveDefinitionResp = 121u,
     ErrorResp = 199u,
 };
 
@@ -570,6 +572,40 @@ struct CheckSyntaxRequest {
 
 struct CheckSyntaxResponse {
     keel::Array<WireDiagnostic> diagnostics{};
+};
+
+enum class DefinitionTargetKind : keel::u8 {
+    NotFound = 0u,
+    Location = 1u,
+    Builtin = 2u,
+};
+
+struct WireOpenBuffer {
+    keel::String file_path{};
+    keel::String title{};
+    keel::String code{};
+
+    [[nodiscard]] WireOpenBuffer clone(keel::Allocator* alloc = nullptr) const {
+        return WireOpenBuffer{file_path.clone(alloc), title.clone(alloc), code.clone(alloc)};
+    }
+};
+
+struct ResolveDefinitionRequest {
+    keel::String code{};
+    keel::String script_file{};
+    keel::String script_dir{};
+    keel::String symbol{};
+    keel::u32 line = 1u;
+    keel::u32 col = 1u;
+    keel::Array<WireOpenBuffer> dirty_buffers{};
+};
+
+struct ResolveDefinitionResponse {
+    DefinitionTargetKind kind = DefinitionTargetKind::NotFound;
+    keel::String target_file{};
+    keel::u32 target_line = 1u;
+    keel::u32 target_col = 1u;
+    keel::String symbol_display{};
 };
 
 enum class WireDebugAction : keel::u8 {
@@ -3343,6 +3379,98 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
     if (!b.empty()) {
         resp.bytes.append(b);
     }
+    return resp;
+}
+
+// ── ResolveDefinitionReq / ResolveDefinitionResp ─────────────────────────────
+
+[[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_resolve_definition_req(
+    keel::u32 req_id,
+    const ResolveDefinitionRequest& req,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireWriter w(alloc);
+    w.write_str(req.code.as_ref());
+    w.write_str(req.script_file.as_ref());
+    w.write_str(req.script_dir.as_ref());
+    w.write_str(req.symbol.as_ref());
+    w.write_u32(req.line);
+    w.write_u32(req.col);
+    w.write_u32(keel::as<keel::u32>(req.dirty_buffers.size()));
+    for (keel::usize i = 0u; i < req.dirty_buffers.size(); ++i) {
+        w.write_str(req.dirty_buffers[i].file_path.as_ref());
+        w.write_str(req.dirty_buffers[i].title.as_ref());
+        w.write_str(req.dirty_buffers[i].code.as_ref());
+    }
+    return w.finish_frame(keel::to_underlying(IdeMsgType::ResolveDefinitionReq), req_id);
+}
+
+[[nodiscard]] inline keel::Result<ResolveDefinitionRequest> decode_resolve_definition_req(
+    keel::ByteRef payload,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireReader r(payload);
+    ResolveDefinitionRequest req;
+    KEEL_TRY_ASSIGN(const keel::StringRef code, r.read_str());
+    KEEL_TRY_ASSIGN(const keel::StringRef sf, r.read_str());
+    KEEL_TRY_ASSIGN(const keel::StringRef sd, r.read_str());
+    KEEL_TRY_ASSIGN(const keel::StringRef sym, r.read_str());
+    KEEL_TRY_ASSIGN(req.line, r.read_u32());
+    KEEL_TRY_ASSIGN(req.col, r.read_u32());
+    KEEL_TRY_ASSIGN(const keel::u32 dirty_cnt, r.read_u32());
+    if (dirty_cnt > 256u) {
+        return keel::Error{keel::ErrorCode::InvalidData, 0};
+    }
+    req.code = keel::String::from(code, alloc);
+    req.script_file = keel::String::from(sf, alloc);
+    req.script_dir = keel::String::from(sd, alloc);
+    req.symbol = keel::String::from(sym, alloc);
+    req.dirty_buffers = keel::Array<WireOpenBuffer>(alloc);
+    req.dirty_buffers.reserve(dirty_cnt);
+    for (keel::u32 i = 0u; i < dirty_cnt; ++i) {
+        WireOpenBuffer buf;
+        KEEL_TRY_ASSIGN(const keel::StringRef fp, r.read_str());
+        KEEL_TRY_ASSIGN(const keel::StringRef tt, r.read_str());
+        KEEL_TRY_ASSIGN(const keel::StringRef bc, r.read_str());
+        buf.file_path = keel::String::from(fp, alloc);
+        buf.title = keel::String::from(tt, alloc);
+        buf.code = keel::String::from(bc, alloc);
+        req.dirty_buffers.push_back(keel::move(buf));
+    }
+    return req;
+}
+
+[[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_resolve_definition_resp(
+    keel::u32 req_id,
+    const ResolveDefinitionResponse& resp,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireWriter w(alloc);
+    w.write_u8(keel::to_underlying(resp.kind));
+    w.write_str(resp.target_file.as_ref());
+    w.write_u32(resp.target_line);
+    w.write_u32(resp.target_col);
+    w.write_str(resp.symbol_display.as_ref());
+    return w.finish_frame(keel::to_underlying(IdeMsgType::ResolveDefinitionResp), req_id);
+}
+
+[[nodiscard]] inline keel::Result<ResolveDefinitionResponse> decode_resolve_definition_resp(
+    keel::ByteRef payload,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireReader r(payload);
+    ResolveDefinitionResponse resp;
+    KEEL_TRY_ASSIGN(const keel::u8 kind_raw, r.read_u8());
+    if (kind_raw > keel::to_underlying(DefinitionTargetKind::Builtin)) {
+        return keel::Error{keel::ErrorCode::InvalidData, 0};
+    }
+    resp.kind = static_cast<DefinitionTargetKind>(kind_raw);
+    KEEL_TRY_ASSIGN(const keel::StringRef tf, r.read_str());
+    KEEL_TRY_ASSIGN(resp.target_line, r.read_u32());
+    KEEL_TRY_ASSIGN(resp.target_col, r.read_u32());
+    KEEL_TRY_ASSIGN(const keel::StringRef disp, r.read_str());
+    resp.target_file = keel::String::from(tf, alloc);
+    resp.symbol_display = keel::String::from(disp, alloc);
     return resp;
 }
 

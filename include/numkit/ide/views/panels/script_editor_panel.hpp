@@ -2,6 +2,7 @@
 
 #include <guikit/context.hpp>
 #include <guikit/app/main_window.hpp>
+#include <guikit/surfaces/dock_area.hpp>
 #include <guikit/text/text_document.hpp>
 #include <guikit/fields/text_area.hpp>
 #include <keel/array.h>
@@ -42,6 +43,8 @@ struct ScriptDocument {
     bool syntax_check_pending = false;
     keel::f64 last_edit_sec = 0.0;
     keel::usize cursor_line = 1u;
+    keel::usize cursor_col = 1u;
+    guikit::Id editor_id{};
 
     keel::Array<keel::usize> breakpoints{};
     keel::Array<WireDiagnostic> diagnostics{};
@@ -57,6 +60,7 @@ public:
     using SavedCallback = keel::Function<void()>;
 
     ScriptEditorPanel();
+    ~ScriptEditorPanel() noexcept;
 
     /// Creates a new untitled script tab (optionally seeded with `initial_code`).
     void newUntitled(keel::StringRef initial_code = {});
@@ -102,6 +106,24 @@ public:
     /// Dispatches a debugger step/continue/stop action with active document breakpoints.
     void dispatchDebugAction(EngineSession& session, WireDebugAction action);
 
+    /// Resolves symbol at `(trigger_line, trigger_col)` asynchronously via the engine worker AST resolver and jumps to definition (or queues built-in toast).
+    void requestGoToDefinition(
+        ScriptDocument& doc,
+        keel::usize trigger_line,
+        keel::usize trigger_col,
+        keel::StringRef symbol,
+        EngineSession& session
+    );
+
+    [[nodiscard]] bool canNavigateBack() const noexcept { return !m_navBack.empty(); }
+    [[nodiscard]] bool canNavigateForward() const noexcept { return !m_navForward.empty(); }
+    [[nodiscard]] bool hasEditorFocus(const guikit::Context& ui) const noexcept;
+    [[nodiscard]] bool isEditorHovered(const guikit::Context& ui) const noexcept;
+    [[nodiscard]] bool isAnyDocumentExpanded(const guikit::DockLayout& layout) const noexcept;
+    bool navigateBack(const EngineSession* session = nullptr);
+    bool navigateForward(const EngineSession* session = nullptr);
+    [[nodiscard]] keel::String consumePendingInfoToast() noexcept;
+
     /// Renders a single script document body (diagnostics banner and CodeEditor) inside its DockArea tab.
     void renderDocument(
         guikit::Context& ui,
@@ -129,6 +151,14 @@ public:
     [[nodiscard]] keel::StringRef lastError() const noexcept { return m_ioError.as_ref(); }
 
 private:
+    struct EditorNavLocation {
+        keel::String file_or_title{};
+        keel::usize line = 1u;
+        keel::usize col = 1u;
+    };
+
+    void pushNavLocation(keel::Array<EditorNavLocation>& stack, EditorNavLocation loc);
+    void remapNavHistoryTarget(keel::StringRef old_id, keel::StringRef new_id);
     void syncEditorZoom(keel::f32 zoom_factor, const ScriptDocument* source_doc) noexcept;
     bool saveDocumentImpl(keel::usize idx, bool force_prompt, guikit::MainWindow* window, SavedCallback on_saved);
     void dispatchDebugActionForDoc(EngineSession& session, ScriptDocument& doc, WireDebugAction action);
@@ -150,6 +180,12 @@ private:
     keel::Array<keel::String> m_dbgVarNameOwners{};
     keel::Array<keel::String> m_dbgVarValOwners{};
     keel::Array<keel::String> m_dbgVarTypeOwners{};
+
+    keel::Arc<bool> m_panelAlive{keel::make_arc<bool>(true)};
+    keel::Array<EditorNavLocation> m_navBack{};
+    keel::Array<EditorNavLocation> m_navForward{};
+    keel::u32 m_latestDefReqId = 0u;
+    keel::String m_pendingInfoToast{};
 };
 
 } // namespace numkit::ide

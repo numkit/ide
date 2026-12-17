@@ -508,6 +508,7 @@ void EngineSession::stop() noexcept {
     m_pendingMutates.clear();
     m_pendingCompletes.clear();
     m_pendingSyntax.clear();
+    m_pendingDefinitions.clear();
     m_pendingEndpoints.clear();
     m_pendingFigureViews.clear();
     m_pendingFigureHitTests.clear();
@@ -524,6 +525,7 @@ void EngineSession::failAllPendingRequests(keel::StringRef reason) {
     keel::Array<PendingMutate> mutates = keel::move(m_pendingMutates);
     keel::Array<PendingComplete> completes = keel::move(m_pendingCompletes);
     keel::Array<PendingSyntax> syntax = keel::move(m_pendingSyntax);
+    keel::Array<PendingDefinition> defs = keel::move(m_pendingDefinitions);
     keel::Array<PendingEndpoint> endpoints = keel::move(m_pendingEndpoints);
     keel::Array<PendingFigureView> fig_views = keel::move(m_pendingFigureViews);
     keel::Array<PendingFigureHitTest> fig_hits = keel::move(m_pendingFigureHitTests);
@@ -552,6 +554,9 @@ void EngineSession::failAllPendingRequests(keel::StringRef reason) {
     }
     for (keel::usize i = 0u; i < syntax.size(); ++i) {
         if (syntax[i].cb) syntax[i].cb(syntax[i].req_id, CheckSyntaxResponse{});
+    }
+    for (keel::usize i = 0u; i < defs.size(); ++i) {
+        if (defs[i].cb) defs[i].cb(defs[i].req_id, ResolveDefinitionResponse{});
     }
     for (keel::usize i = 0u; i < endpoints.size(); ++i) {
         if (endpoints[i].cb) endpoints[i].cb(endpoints[i].req_id, false, {}, reason);
@@ -831,6 +836,21 @@ keel::u32 EngineSession::checkSyntax(keel::StringRef code, SyntaxCallback on_don
     }
     if (on_done) {
         m_pendingSyntax.push_back(PendingSyntax{id, keel::move(on_done)});
+    }
+    return id;
+}
+
+keel::u32 EngineSession::resolveDefinition(const ResolveDefinitionRequest& req, DefinitionCallback on_done) {
+    if (!m_connected) return 0u;
+    const keel::u32 id = nextReqId();
+    auto frame = encode_resolve_definition_req(id, req);
+    if (!frame.is_ok()) return 0u;
+    if (!m_channel.send(frame.value()).is_ok()) {
+        handleDisconnect("Lost IPC connection");
+        return 0u;
+    }
+    if (on_done) {
+        m_pendingDefinitions.push_back(PendingDefinition{id, keel::move(on_done)});
     }
     return id;
 }
@@ -1241,6 +1261,22 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
             }
             break;
         }
+        case IdeMsgType::ResolveDefinitionResp: {
+            for (keel::usize i = 0u; i < m_pendingDefinitions.size(); ++i) {
+                if (m_pendingDefinitions[i].req_id == frame.request_id) {
+                    DefinitionCallback cb = keel::move(m_pendingDefinitions[i].cb);
+                    m_pendingDefinitions.swap_remove(i);
+                    auto dr = decode_resolve_definition_resp(frame.bytes());
+                    if (dr.is_ok()) {
+                        cb(frame.request_id, keel::move(dr.value()));
+                    } else {
+                        cb(frame.request_id, ResolveDefinitionResponse{});
+                    }
+                    break;
+                }
+            }
+            break;
+        }
         case IdeMsgType::DebugStateResp: {
             if (frame.request_id == m_activeEvalReqId) {
                 m_busy = false;
@@ -1412,6 +1448,14 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
                     EndpointCallback cb = keel::move(m_pendingEndpoints[i].cb);
                     m_pendingEndpoints.swap_remove(i);
                     cb(frame.request_id, false, {}, msg);
+                    return;
+                }
+            }
+            for (keel::usize i = 0u; i < m_pendingDefinitions.size(); ++i) {
+                if (m_pendingDefinitions[i].req_id == frame.request_id) {
+                    DefinitionCallback cb = keel::move(m_pendingDefinitions[i].cb);
+                    m_pendingDefinitions.swap_remove(i);
+                    cb(frame.request_id, ResolveDefinitionResponse{});
                     return;
                 }
             }

@@ -23,6 +23,7 @@ public:
     using MutateCallback = keel::Function<void(keel::u32 req_id, MutateVarResponse)>;
     using CompleteCallback = keel::Function<void(keel::u32 req_id, CompleteResponse)>;
     using SyntaxCallback = keel::Function<void(keel::u32 req_id, CheckSyntaxResponse)>;
+    using DefinitionCallback = keel::Function<void(keel::u32 req_id, ResolveDefinitionResponse)>;
     using EndpointCallback = keel::Function<void(keel::u32 req_id, bool ok, keel::StringRef endpoint, keel::StringRef err)>;
     using FigureViewCallback = keel::Function<void(keel::u32 req_id, bool ok, FigureViewResponse, keel::StringRef err)>;
     using FigureHitTestCallback = keel::Function<void(keel::u32 req_id, bool ok, FigureHitTestResponse, keel::StringRef err)>;
@@ -88,6 +89,7 @@ public:
     /// Pre-seeds the initial working directory (applied immediately to `cwd()` and sent on `start()` if still valid).
     void setInitialCwd(keel::StringRef path);
     keel::u32 checkSyntax(keel::StringRef code, SyntaxCallback on_done);
+    keel::u32 resolveDefinition(const ResolveDefinitionRequest& req, DefinitionCallback on_done);
     keel::u32 debugStart(const DebugStartRequest& req);
     keel::u32 debugStep(const DebugStepRequest& req);
     keel::u32 debugSelectFrame(keel::u32 depth);
@@ -163,6 +165,10 @@ private:
         keel::u32 req_id = 0u;
         SyntaxCallback cb{};
     };
+    struct PendingDefinition {
+        keel::u32 req_id = 0u;
+        DefinitionCallback cb{};
+    };
     struct PendingEndpoint {
         keel::u32 req_id = 0u;
         EndpointCallback cb{};
@@ -223,6 +229,7 @@ private:
     keel::Array<PendingMutate> m_pendingMutates{};
     keel::Array<PendingComplete> m_pendingCompletes{};
     keel::Array<PendingSyntax> m_pendingSyntax{};
+    keel::Array<PendingDefinition> m_pendingDefinitions{};
     keel::Array<PendingEndpoint> m_pendingEndpoints{};
     keel::Array<PendingFigureView> m_pendingFigureViews{};
     keel::Array<PendingFigureHitTest> m_pendingFigureHitTests{};
