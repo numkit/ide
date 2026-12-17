@@ -1521,7 +1521,15 @@ int main() {
         const guikit::Rect run_rect = drv.GetBounds(rc.runButtonId());
         const guikit::Rect run_sec_rect = drv.GetBounds(rc.runSectionButtonId());
         const guikit::Rect stop_rect = drv.GetBounds(rc.stopButtonId());
-        const guikit::Rect browse_rect = drv.GetBounds(app.toolbar().workingDirBar().browseButtonId());
+        const WorkingDirBar& wdb = app.toolbar().workingDirBar();
+        CHECK(wdb.backButtonId().IsValid());
+        CHECK(wdb.forwardButtonId().IsValid());
+        CHECK(wdb.upButtonId().IsValid());
+        CHECK(wdb.browseButtonId().IsValid());
+        const guikit::Rect back_rect = drv.GetBounds(wdb.backButtonId());
+        const guikit::Rect fwd_rect = drv.GetBounds(wdb.forwardButtonId());
+        const guikit::Rect up_rect = drv.GetBounds(wdb.upButtonId());
+        const guikit::Rect browse_rect = drv.GetBounds(wdb.browseButtonId());
         CHECK(title_rect.w > 1.0f && title_rect.y < 34.0f);
         CHECK(file_rect.w > 1.0f && file_rect.y >= 34.0f && file_rect.y < 74.0f);
         CHECK(view_rect.Right() < 260.0f); // Compact MenuBar must fit tightly, never consume half the toolbar
@@ -1531,13 +1539,24 @@ int main() {
         CHECK(run_rect.w > 1.0f && run_rect.y >= 34.0f && run_rect.y < 74.0f);
         CHECK(run_sec_rect.w > 1.0f && run_sec_rect.y >= 34.0f && run_sec_rect.y < 74.0f);
         CHECK(stop_rect.w > 1.0f && stop_rect.y >= 34.0f && stop_rect.y < 74.0f);
-        CHECK(browse_rect.w > 1.0f && browse_rect.y >= 34.0f && browse_rect.y < 74.0f);
+        CHECK(back_rect.w > 1.0f && fwd_rect.w > 1.0f && up_rect.w > 1.0f && browse_rect.w > 1.0f);
+        CHECK(keel::abs(back_rect.w - back_rect.h) < 2.0f);
+        CHECK(keel::abs(fwd_rect.w - fwd_rect.h) < 2.0f);
+        CHECK(keel::abs(up_rect.w - up_rect.h) < 2.0f);
+        CHECK(keel::abs(browse_rect.w - browse_rect.h) < 2.0f);
+        CHECK(keel::abs(back_rect.Center().y - new_rect.Center().y) < 1.5f);
+        CHECK(keel::abs(browse_rect.Center().y - new_rect.Center().y) < 1.5f);
+        CHECK(keel::abs((fwd_rect.x - back_rect.Right()) - (save_rect.x - new_rect.Right())) < 1.0f);
         CHECK(new_rect.x > view_rect.Right());
         CHECK(save_rect.x > new_rect.Right());
         CHECK(save_as_rect.x > save_rect.Right());
         CHECK(run_rect.x > save_as_rect.Right());
         CHECK(run_sec_rect.x > run_rect.Right());
         CHECK(stop_rect.x > run_sec_rect.Right());
+        CHECK(back_rect.x > stop_rect.Right());
+        CHECK(fwd_rect.x > back_rect.Right());
+        CHECK(up_rect.x > fwd_rect.Right());
+        CHECK(browse_rect.x > up_rect.Right());
         CHECK(browse_rect.x > stop_rect.Right());
         CHECK(drv.GetContext().ResolveWindowHitRegion(file_rect.Center()) == guikit::WindowHitRegion::Client);
         CHECK(drv.GetContext().ResolveWindowHitRegion(run_rect.Center()) == guikit::WindowHitRegion::Client);
@@ -2943,39 +2962,19 @@ int main() {
                 const auto recent_dirs = app.toolbar().workingDirBar().recentDirectories();
                 CHECK(recent_dirs.size() >= 2u);
 
-                // Locate AddressBar left edge from its leftmost visible breadcrumb text (same row as `dir_beta`)
-                const guikit::Rect beta_r = drv.GetBounds("dir_beta");
-                keel::f32 leftmost_crumb_x = beta_r.x;
-                const auto texts = drv.RenderedTexts();
-                for (keel::usize ti = 0u; ti < texts.size(); ++ti) {
-                    const guikit::Rect tr = texts[ti].bounds;
-                    if (keel::abs(tr.Center().y - beta_r.Center().y) < 10.0f &&
-                        tr.x < leftmost_crumb_x &&
-                        tr.x > 260.0f) {
-                        // Exclude toolbar left buttons (`File`, `Engine`, `View`, `Run`, `Section`, `Stop`)
-                        if (texts[ti].text != "File" && texts[ti].text != "Engine" &&
-                            texts[ti].text != "View" && texts[ti].text != "Run" &&
-                            texts[ti].text != "Section" && texts[ti].text != "Stop" &&
-                            texts[ti].text != "Browse") {
-                            leftmost_crumb_x = tr.x;
-                        }
-                    }
-                }
-                const keel::f32 btn_h = drv.GetContext().GetTheme().GetMetrics(guikit::UiSize::Sm).defaultHeight;
-                const keel::f32 bar_left = leftmost_crumb_x - 33.0f;
-                const keel::f32 up_cx = bar_left - 4.0f - btn_h * 0.5f;
-                const keel::f32 fwd_cx = up_cx - 4.0f - btn_h;
-                const keel::f32 back_cx = fwd_cx - 4.0f - btn_h;
-
                 // Click Back button in WorkingDirBar -> returns to `dir_alpha`
-                drv.Click({back_cx, beta_r.Center().y});
+                const guikit::Rect back_btn_r = drv.GetBounds(app.toolbar().workingDirBar().backButtonId());
+                const guikit::Rect fwd_btn_r = drv.GetBounds(app.toolbar().workingDirBar().forwardButtonId());
+                CHECK(back_btn_r.w > 1.0f && fwd_btn_r.w > 1.0f);
+
+                drv.Click(back_btn_r.Center());
                 CHECK(pumpUntil(drv, app, [&]() {
                     return keel::fs_same_file(app.session().cwd(), sub_a.as_ref());
                 }));
                 CHECK(app.toolbar().workingDirBar().canGoForward());
 
                 // Click Forward button -> returns to `dir_beta`
-                drv.Click({fwd_cx, beta_r.Center().y});
+                drv.Click(fwd_btn_r.Center());
                 CHECK(pumpUntil(drv, app, [&]() {
                     return keel::fs_same_file(app.session().cwd(), sub_b.as_ref());
                 }));

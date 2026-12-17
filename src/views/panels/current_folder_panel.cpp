@@ -540,7 +540,7 @@ void CurrentFolderPanel::render(
                     .trailingIcon = guikit::Icon::ChevronDown(),
                     .tooltip = "Show or hide file metadata columns",
                     .size = guikit::UiSize::Sm,
-                    .style = guikit::ButtonStyle::Outline
+                    .style = guikit::ButtonStyle::Ghost
                 })) {
                     keel::discard(col_menu.Checkbox("Date Modified", m_showDateModified, {.keepOpen = true}));
                     keel::discard(col_menu.Checkbox("Type", m_showType, {.keepOpen = true}));
@@ -554,7 +554,7 @@ void CurrentFolderPanel::render(
                     .trailingIcon = guikit::Icon::ChevronDown(),
                     .tooltip = "Sort files and folders",
                     .size = guikit::UiSize::Sm,
-                    .style = guikit::ButtonStyle::Outline
+                    .style = guikit::ButtonStyle::Ghost
                 })) {
                     keel::discard(sort_menu.Radio("Name", m_sortKey, FolderSortKey::Name));
                     keel::discard(sort_menu.Radio("Date Modified", m_sortKey, FolderSortKey::DateModified));
@@ -570,7 +570,7 @@ void CurrentFolderPanel::render(
                     .trailingIcon = guikit::Icon::ChevronDown(),
                     .tooltip = "Group files by category or size",
                     .size = guikit::UiSize::Sm,
-                    .style = guikit::ButtonStyle::Outline
+                    .style = guikit::ButtonStyle::Ghost
                 })) {
                     keel::discard(grp_menu.Radio("None", m_groupMode, FolderGroupMode::None));
                     grp_menu.Separator();

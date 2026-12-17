@@ -3,7 +3,6 @@
 #include <guikit/actions/button.hpp>
 #include <guikit/backend/system_dialogs.hpp>
 #include <guikit/fields/address_bar.hpp>
-#include <guikit/layout/row.hpp>
 #include <keel/algo.h>
 #include <keel/fs.h>
 #include <keel/utf8.h>
@@ -349,186 +348,186 @@ void WorkingDirBar::render(
     keel::String pending_cwd{};
     bool from_history_step = false;
 
-    if (auto nav_row = guikit::Row(ui, {
-        .gap = 4.0f,
-        .align = guikit::Alignment::Center,
-        .width = guikit::SizeMode::Stretch
-    })) {
-        if (guikit::Button(ui, {
-            .icon = guikit::Icon::ArrowLeft(),
-            .square = true,
-            .tooltip = "Back",
-            .disabled = !m_history.canGoBack(),
-            .size = guikit::UiSize::Sm,
-            .style = guikit::ButtonStyle::Outline
-        })) {
-            const keel::StringRef back = m_history.goBack();
-            if (!back.empty()) {
-                pending_cwd = keel::String::from(back);
-                from_history_step = true;
-            }
+    const guikit::Response back_res = guikit::Button(ui, {
+        .icon = guikit::Icon::ArrowLeft(),
+        .square = true,
+        .tooltip = "Back",
+        .disabled = !m_history.canGoBack(),
+        .size = guikit::UiSize::Sm,
+        .style = guikit::ButtonStyle::Ghost
+    });
+    m_backBtnId = back_res.id;
+    if (back_res) {
+        const keel::StringRef back = m_history.goBack();
+        if (!back.empty()) {
+            pending_cwd = keel::String::from(back);
+            from_history_step = true;
         }
+    }
 
-        if (guikit::Button(ui, {
-            .icon = guikit::Icon::ArrowRight(),
-            .square = true,
-            .tooltip = "Forward",
-            .disabled = !m_history.canGoForward(),
-            .size = guikit::UiSize::Sm,
-            .style = guikit::ButtonStyle::Outline
-        })) {
-            const keel::StringRef fwd = m_history.goForward();
-            if (!fwd.empty()) {
-                pending_cwd = keel::String::from(fwd);
-                from_history_step = true;
-            }
+    const guikit::Response fwd_res = guikit::Button(ui, {
+        .icon = guikit::Icon::ArrowRight(),
+        .square = true,
+        .tooltip = "Forward",
+        .disabled = !m_history.canGoForward(),
+        .size = guikit::UiSize::Sm,
+        .style = guikit::ButtonStyle::Ghost
+    });
+    m_forwardBtnId = fwd_res.id;
+    if (fwd_res) {
+        const keel::StringRef fwd = m_history.goForward();
+        if (!fwd.empty()) {
+            pending_cwd = keel::String::from(fwd);
+            from_history_step = true;
         }
+    }
 
-        if (guikit::Button(ui, {
-            .icon = guikit::Icon::ArrowUp(),
-            .square = true,
-            .tooltip = "Parent folder",
-            .disabled = !can_go_up,
-            .size = guikit::UiSize::Sm,
-            .style = guikit::ButtonStyle::Outline
-        })) {
-            pending_cwd = keel::String::from(parent_dir);
-        }
+    const guikit::Response up_res = guikit::Button(ui, {
+        .icon = guikit::Icon::ArrowUp(),
+        .square = true,
+        .tooltip = "Parent folder",
+        .disabled = !can_go_up,
+        .size = guikit::UiSize::Sm,
+        .style = guikit::ButtonStyle::Ghost
+    });
+    m_upBtnId = up_res.id;
+    if (up_res) {
+        pending_cwd = keel::String::from(parent_dir);
+    }
 
-        // Build transient view slices for guikit::AddressBar
-        keel::Array<guikit::AddressBarSegment> seg_views;
-        seg_views.reserve(m_segmentLabels.size());
-        for (keel::usize i = 0u; i < m_segmentLabels.size(); ++i) {
-            seg_views.push_back(guikit::AddressBarSegment{
-                .text = m_segmentLabels[i].as_ref()
-            });
-        }
+    // Build transient view slices for guikit::AddressBar
+    keel::Array<guikit::AddressBarSegment> seg_views;
+    seg_views.reserve(m_segmentLabels.size());
+    for (keel::usize i = 0u; i < m_segmentLabels.size(); ++i) {
+        seg_views.push_back(guikit::AddressBarSegment{
+            .text = m_segmentLabels[i].as_ref()
+        });
+    }
 
-        const keel::ArrayRef<keel::String> recent_norm = m_history.recent();
-        keel::Array<keel::String> hist_display;
-        keel::Array<guikit::AddressBarHistoryItem> hist_views;
-        hist_display.reserve(recent_norm.size());
-        hist_views.reserve(recent_norm.size());
-        for (keel::usize i = 0u; i < recent_norm.size(); ++i) {
-            hist_display.push_back(formatNativePath(recent_norm[i].as_ref()));
-        }
-        for (keel::usize i = 0u; i < hist_display.size(); ++i) {
-            hist_views.push_back(guikit::AddressBarHistoryItem{
-                .text = hist_display[i].as_ref(),
-                .icon = guikit::Icon::Folder()
-            });
-        }
+    const keel::ArrayRef<keel::String> recent_norm = m_history.recent();
+    keel::Array<keel::String> hist_display;
+    keel::Array<guikit::AddressBarHistoryItem> hist_views;
+    hist_display.reserve(recent_norm.size());
+    hist_views.reserve(recent_norm.size());
+    for (keel::usize i = 0u; i < recent_norm.size(); ++i) {
+        hist_display.push_back(formatNativePath(recent_norm[i].as_ref()));
+    }
+    for (keel::usize i = 0u; i < hist_display.size(); ++i) {
+        hist_views.push_back(guikit::AddressBarHistoryItem{
+            .text = hist_display[i].as_ref(),
+            .icon = guikit::Icon::Folder()
+        });
+    }
 
-        const guikit::AddressBarResult bar = guikit::AddressBar(
-            ui,
-            m_pathInput,
-            seg_views.as_ref(),
-            hist_views.as_ref(),
-            guikit::AddressBarCallbacks{
-                .onChildren = [this](keel::usize seg_idx, keel::Array<guikit::AddressBarEntry>& out) {
-                    if (seg_idx >= m_segmentPaths.size()) {
-                        return;
+    const guikit::AddressBarResult bar = guikit::AddressBar(
+        ui,
+        m_pathInput,
+        seg_views.as_ref(),
+        hist_views.as_ref(),
+        guikit::AddressBarCallbacks{
+            .onChildren = [this](keel::usize seg_idx, keel::Array<guikit::AddressBarEntry>& out) {
+                if (seg_idx >= m_segmentPaths.size()) {
+                    return;
+                }
+                const keel::StringRef dir_path = m_segmentPaths[seg_idx].as_ref();
+                const keel::StringRef active_child = (seg_idx + 1u < m_segmentLabels.size())
+                    ? m_segmentLabels[seg_idx + 1u].as_ref()
+                    : keel::StringRef{};
+
+                keel::Array<guikit::AddressBarEntry> dirs;
+                keel::discard(keel::fs_read_dir(dir_path, [&](const keel::DirEntry& e) {
+                    if (!e.is_dir) {
+                        return true;
                     }
-                    const keel::StringRef dir_path = m_segmentPaths[seg_idx].as_ref();
-                    const keel::StringRef active_child = (seg_idx + 1u < m_segmentLabels.size())
-                        ? m_segmentLabels[seg_idx + 1u].as_ref()
-                        : keel::StringRef{};
-
-                    keel::Array<guikit::AddressBarEntry> dirs;
-                    keel::discard(keel::fs_read_dir(dir_path, [&](const keel::DirEntry& e) {
-                        if (!e.is_dir) {
-                            return true;
-                        }
-                        dirs.push_back(guikit::AddressBarEntry{
-                            .text = keel::String::from(e.name),
-                            .value = keel::path_normalize(e.full_path),
-                            .icon = guikit::Icon::Folder(),
-                            .active = !active_child.empty() && keel::ascii_equals_ignore_case(e.name, active_child)
-                        });
-                        return dirs.size() < 512u;
-                    }));
-
-                    keel::sort(dirs.begin(), dirs.end(), [](const guikit::AddressBarEntry& a, const guikit::AddressBarEntry& b) {
-                        return asciiLessIgnoreCase(a.text.as_ref(), b.text.as_ref());
+                    dirs.push_back(guikit::AddressBarEntry{
+                        .text = keel::String::from(e.name),
+                        .value = keel::path_normalize(e.full_path),
+                        .icon = guikit::Icon::Folder(),
+                        .active = !active_child.empty() && keel::ascii_equals_ignore_case(e.name, active_child)
                     });
+                    return dirs.size() < 512u;
+                }));
 
-                    out.reserve(dirs.size());
-                    for (keel::usize i = 0u; i < dirs.size(); ++i) {
-                        out.push_back(keel::move(dirs[i]));
-                    }
-                },
-                .onComplete = [this](keel::StringRef query, keel::Array<guikit::AddressBarEntry>& out) {
-                    populateCompletions(query, out);
+                keel::sort(dirs.begin(), dirs.end(), [](const guikit::AddressBarEntry& a, const guikit::AddressBarEntry& b) {
+                    return asciiLessIgnoreCase(a.text.as_ref(), b.text.as_ref());
+                });
+
+                out.reserve(dirs.size());
+                for (keel::usize i = 0u; i < dirs.size(); ++i) {
+                    out.push_back(keel::move(dirs[i]));
                 }
             },
-            {
-                .leadingIcon = guikit::Icon::Folder(),
-                .placeholder = "Working directory...",
-                .editable = true,
-                .showTrailingSeparator = m_hasChildDirs,
-                .size = guikit::UiSize::Sm,
-                .width = guikit::SizeMode::Stretch
+            .onComplete = [this](keel::StringRef query, keel::Array<guikit::AddressBarEntry>& out) {
+                populateCompletions(query, out);
             }
-        );
-
-        if (!bar.isEditing && !m_completeCacheDir.empty()) {
-            m_completeCacheDir.clear();
-            m_completeCacheEntries.clear();
+        },
+        {
+            .leadingIcon = guikit::Icon::Folder(),
+            .placeholder = "Working directory...",
+            .editable = true,
+            .showTrailingSeparator = m_hasChildDirs,
+            .size = guikit::UiSize::Sm,
+            .width = guikit::SizeMode::Stretch
         }
+    );
 
-        if (bar.clickedSegment.has_value() && *bar.clickedSegment < m_segmentPaths.size()) {
-            pending_cwd = m_segmentPaths[*bar.clickedSegment].clone();
-        } else if (bar.childSegment.has_value() && !bar.selectedChildValue.empty()) {
-            pending_cwd = keel::path_normalize(bar.selectedChildValue);
-        } else if (bar.selectedHistory.has_value() && *bar.selectedHistory < recent_norm.size()) {
-            pending_cwd = recent_norm[*bar.selectedHistory].clone();
-        } else if (bar.submittedText) {
-            const keel::StringRef trimmed = trimAsciiWhitespace(m_pathInput.as_ref());
-            if (!trimmed.empty()) {
-                keel::String candidate = keel::path_is_absolute(trimmed)
+    if (!bar.isEditing && !m_completeCacheDir.empty()) {
+        m_completeCacheDir.clear();
+        m_completeCacheEntries.clear();
+    }
+
+    if (bar.clickedSegment.has_value() && *bar.clickedSegment < m_segmentPaths.size()) {
+        pending_cwd = m_segmentPaths[*bar.clickedSegment].clone();
+    } else if (bar.childSegment.has_value() && !bar.selectedChildValue.empty()) {
+        pending_cwd = keel::path_normalize(bar.selectedChildValue);
+    } else if (bar.selectedHistory.has_value() && *bar.selectedHistory < recent_norm.size()) {
+        pending_cwd = recent_norm[*bar.selectedHistory].clone();
+    } else if (bar.submittedText) {
+        const keel::StringRef trimmed = trimAsciiWhitespace(m_pathInput.as_ref());
+        if (!trimmed.empty()) {
+            keel::String candidate = keel::path_is_absolute(trimmed)
+                ? keel::path_normalize(trimmed)
+                : (m_rootPath.empty()
                     ? keel::path_normalize(trimmed)
-                    : (m_rootPath.empty()
-                        ? keel::path_normalize(trimmed)
-                        : keel::path_normalize(keel::path_join(m_rootPath.as_ref(), trimmed).as_ref()));
-                if (keel::fs_is_dir(candidate.as_ref())) {
-                    pending_cwd = keel::move(candidate);
-                } else {
-                    m_pathInput = formatNativePath(m_rootPath.as_ref());
-                }
+                    : keel::path_normalize(keel::path_join(m_rootPath.as_ref(), trimmed).as_ref()));
+            if (keel::fs_is_dir(candidate.as_ref())) {
+                pending_cwd = keel::move(candidate);
             } else {
                 m_pathInput = formatNativePath(m_rootPath.as_ref());
             }
+        } else {
+            m_pathInput = formatNativePath(m_rootPath.as_ref());
         }
+    }
 
-        const guikit::Response browse_res = guikit::Button(ui, {
-            .icon = guikit::Icon::Folder(),
-            .square = true,
-            .tooltip = supports_native_dialogs
-                ? "Choose working directory..."
-                : "Choose working directory (virtual filesystem)...",
-            .size = guikit::UiSize::Sm,
-            .style = guikit::ButtonStyle::Outline
-        });
-        m_browseBtnId = browse_res.id;
-        if (browse_res) {
-            if (supports_native_dialogs) {
-                guikit::FileDialogOptions fopts;
-                fopts.kind = guikit::FileDialogKind::SelectFolder;
-                fopts.title = "Choose Working Directory";
-                fopts.defaultPath = m_rootPath.as_ref();
-                const guikit::FileDialogResult res = host.showFileDialog
-                    ? guikit::ShowSelectFolderDialog(ui, fopts)
-                    : (window != nullptr ? window->ShowFileDialog(fopts) : guikit::FileDialogResult{});
-                if (res.supported) {
-                    if (res.accepted && !res.paths.empty()) {
-                        pending_cwd = keel::path_normalize(res.paths[0u].as_ref());
-                    }
-                } else if (on_open_virtual_picker) {
-                    on_open_virtual_picker(m_rootPath.as_ref());
+    const guikit::Response browse_res = guikit::Button(ui, {
+        .icon = guikit::Icon::Folder(),
+        .square = true,
+        .tooltip = supports_native_dialogs
+            ? "Choose working directory..."
+            : "Choose working directory (virtual filesystem)...",
+        .size = guikit::UiSize::Sm,
+        .style = guikit::ButtonStyle::Ghost
+    });
+    m_browseBtnId = browse_res.id;
+    if (browse_res) {
+        if (supports_native_dialogs) {
+            guikit::FileDialogOptions fopts;
+            fopts.kind = guikit::FileDialogKind::SelectFolder;
+            fopts.title = "Choose Working Directory";
+            fopts.defaultPath = m_rootPath.as_ref();
+            const guikit::FileDialogResult res = host.showFileDialog
+                ? guikit::ShowSelectFolderDialog(ui, fopts)
+                : (window != nullptr ? window->ShowFileDialog(fopts) : guikit::FileDialogResult{});
+            if (res.supported) {
+                if (res.accepted && !res.paths.empty()) {
+                    pending_cwd = keel::path_normalize(res.paths[0u].as_ref());
                 }
             } else if (on_open_virtual_picker) {
                 on_open_virtual_picker(m_rootPath.as_ref());
             }
+        } else if (on_open_virtual_picker) {
+            on_open_virtual_picker(m_rootPath.as_ref());
         }
     }
 

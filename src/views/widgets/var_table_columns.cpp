@@ -401,7 +401,7 @@ bool renderVarTableToolbarControls(
         .trailingIcon = guikit::Icon::ChevronDown(),
         .tooltip = "Show or hide table columns",
         .size = guikit::UiSize::Sm,
-        .style = guikit::ButtonStyle::Outline
+        .style = guikit::ButtonStyle::Ghost
     })) {
         emitVarTableCoreColumnsMenuItems(cmenu, col_mask);
         cmenu.Separator();
@@ -431,7 +431,7 @@ bool renderVarTableToolbarControls(
             ? "Hide statistics columns (arrow to choose metrics)"
             : "Show statistics columns (arrow to choose metrics)",
         .size = guikit::UiSize::Sm,
-        .style = stats_on ? guikit::ButtonStyle::Soft : guikit::ButtonStyle::Outline,
+        .style = stats_on ? guikit::ButtonStyle::Soft : guikit::ButtonStyle::Ghost,
         .variant = stats_on ? guikit::UiVariant::Primary : guikit::UiVariant::Default
     })) {
         emitVarTableStatsMenuItems(smenu, col_mask);
@@ -460,7 +460,7 @@ bool renderVarTableToolbarControls(
         .trailingIcon = guikit::Icon::ChevronDown(),
         .tooltip = "Choose sort column and direction",
         .size = guikit::UiSize::Sm,
-        .style = guikit::ButtonStyle::Outline
+        .style = guikit::ButtonStyle::Ghost
     })) {
         const VarTableSortKey prev_sort = sort_key;
         emitVarTableSortMenuItems(sort_menu, primary_sort_label, sort_key, sort_asc);

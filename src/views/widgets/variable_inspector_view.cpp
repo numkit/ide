@@ -1048,7 +1048,7 @@ void VariableInspectorView::render(
                 .tooltip = "Back",
                 .disabled = !m_navHistory.canGoBack(),
                 .size = guikit::UiSize::Sm,
-                .style = guikit::ButtonStyle::Outline
+                .style = guikit::ButtonStyle::Ghost
             })) {
                 const keel::StringRef back_expr = m_navHistory.goBack();
                 if (back_expr == kWorkspaceHistoryToken) {
@@ -1068,7 +1068,7 @@ void VariableInspectorView::render(
                 .tooltip = "Forward",
                 .disabled = !m_navHistory.canGoForward(),
                 .size = guikit::UiSize::Sm,
-                .style = guikit::ButtonStyle::Outline
+                .style = guikit::ButtonStyle::Ghost
             })) {
                 const keel::StringRef fwd_expr = m_navHistory.goForward();
                 if (fwd_expr == kWorkspaceHistoryToken) {
@@ -1090,7 +1090,7 @@ void VariableInspectorView::render(
                 .tooltip = "Parent level",
                 .disabled = !can_step_up,
                 .size = guikit::UiSize::Sm,
-                .style = guikit::ButtonStyle::Outline
+                .style = guikit::ButtonStyle::Ghost
             })) {
                 if (m_doc != nullptr && !m_doc->path.empty()) {
                     const keel::usize parent_len = m_doc->path.size() - 1u;

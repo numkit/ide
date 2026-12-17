@@ -81,7 +81,7 @@ void FolderPickerDialog::render(guikit::Context& ui, SelectCallback on_selected)
                     .tooltip = "Parent folder",
                     .disabled = !has_parent,
                     .size = guikit::UiSize::Sm,
-                    .style = guikit::ButtonStyle::Outline
+                    .style = guikit::ButtonStyle::Ghost
                 })) {
                     pending_nav = keel::String::from(parent);
                 }
@@ -101,7 +101,7 @@ void FolderPickerDialog::render(guikit::Context& ui, SelectCallback on_selected)
                     .tooltip = "New folder",
                     .disabled = m_dir.empty(),
                     .size = guikit::UiSize::Sm,
-                    .style = m_newDirMode ? guikit::ButtonStyle::Soft : guikit::ButtonStyle::Outline,
+                    .style = m_newDirMode ? guikit::ButtonStyle::Soft : guikit::ButtonStyle::Ghost,
                     .variant = m_newDirMode ? guikit::UiVariant::Primary : guikit::UiVariant::Default
                 })) {
                     m_newDirMode = !m_newDirMode;

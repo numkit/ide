@@ -1468,7 +1468,7 @@ void FigureView::render(
         // ── 2. Hierarchical AddressBar Navigation Row (`[←] [→] [↑] + Figures > Figure N > Subplot K`) ──
         if (auto nav_row = guikit::Box(ui, {
             .direction = guikit::FlexDirection::Row,
-            .gap = 6.0f,
+            .gap = 4.0f,
             .padding = guikit::Padding::Symmetric(10.0f, 4.0f),
             .align = guikit::Alignment::Center,
             .width = guikit::SizeMode::Stretch,
@@ -1481,7 +1481,7 @@ void FigureView::render(
                 .tooltip = "Back (Alt+Left)",
                 .disabled = !canGoBack(),
                 .size = guikit::UiSize::Sm,
-                .style = guikit::ButtonStyle::Outline
+                .style = guikit::ButtonStyle::Ghost
             })) {
                 goBack();
             }
@@ -1492,7 +1492,7 @@ void FigureView::render(
                 .tooltip = "Forward (Alt+Right)",
                 .disabled = !canGoForward(),
                 .size = guikit::UiSize::Sm,
-                .style = guikit::ButtonStyle::Outline
+                .style = guikit::ButtonStyle::Ghost
             })) {
                 goForward();
             }
@@ -1503,7 +1503,7 @@ void FigureView::render(
                 .tooltip = cur_subplot_focused ? "Show all subplots (Alt+Up)" : "Open Figures overview (Alt+Up)",
                 .disabled = m_overviewActive,
                 .size = guikit::UiSize::Sm,
-                .style = guikit::ButtonStyle::Outline
+                .style = guikit::ButtonStyle::Ghost
             })) {
                 if (cur_subplot_focused) {
                     clearFocusedSubplot();

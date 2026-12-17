@@ -494,7 +494,7 @@ InspectorColWidthToolbarResult renderInspectorColWidthControls(
         .tooltip = fit_tooltip,
         .disabled = fit_disabled,
         .size = guikit::UiSize::Sm,
-        .style = guikit::ButtonStyle::Outline
+        .style = guikit::ButtonStyle::Ghost
     })) {
         res.fit_clicked = true;
     }
@@ -771,7 +771,7 @@ void MatrixGridView::renderToolbarControls(
                     : "Show statistics bar (arrow to choose metrics)"),
             .disabled = stats_disabled,
             .size = guikit::UiSize::Sm,
-            .style = stats_on ? guikit::ButtonStyle::Soft : guikit::ButtonStyle::Outline,
+            .style = stats_on ? guikit::ButtonStyle::Soft : guikit::ButtonStyle::Ghost,
             .variant = stats_on ? guikit::UiVariant::Primary : guikit::UiVariant::Default
         })) {
             if (smenu.Item("Select all", {.keepOpen = true})) {
@@ -817,7 +817,7 @@ void MatrixGridView::renderToolbarControls(
             .tooltip = is_complex ? "Heatmap is disabled for complex numbers" : "Toggle value heatmap",
             .disabled = is_complex,
             .size = guikit::UiSize::Sm,
-            .style = st.heatmap ? guikit::ButtonStyle::Soft : guikit::ButtonStyle::Outline,
+            .style = st.heatmap ? guikit::ButtonStyle::Soft : guikit::ButtonStyle::Ghost,
             .variant = st.heatmap ? guikit::UiVariant::Primary : guikit::UiVariant::Default
         })) {
             st.heatmap = !st.heatmap;
@@ -830,7 +830,7 @@ void MatrixGridView::renderToolbarControls(
             .tooltip = is_complex ? "Inline plot is disabled for complex numbers" : "Toggle inline plot",
             .disabled = is_complex,
             .size = guikit::UiSize::Sm,
-            .style = st.show_plot ? guikit::ButtonStyle::Soft : guikit::ButtonStyle::Outline,
+            .style = st.show_plot ? guikit::ButtonStyle::Soft : guikit::ButtonStyle::Ghost,
             .variant = st.show_plot ? guikit::UiVariant::Primary : guikit::UiVariant::Default
         })) {
             st.show_plot = !st.show_plot;
@@ -858,7 +858,7 @@ void MatrixGridView::renderToolbarControls(
         .tooltip = copy_tooltip,
         .disabled = (total_rows == 0u || total_cols == 0u),
         .size = guikit::UiSize::Sm,
-        .style = guikit::ButtonStyle::Outline
+        .style = guikit::ButtonStyle::Ghost
     })) {
         cmenu.Section("Format");
         keel::discard(cmenu.Radio("CSV", st.copy_settings.format, MatrixCopyFormat::Csv, {
@@ -930,7 +930,7 @@ void MatrixGridView::renderToolbarControls(
         .tooltip = export_disabled ? "Export disabled for empty or huge matrices" : "Export variable data",
         .disabled = export_disabled,
         .size = guikit::UiSize::Sm,
-        .style = guikit::ButtonStyle::Outline
+        .style = guikit::ButtonStyle::Ghost
     })) {
         if (emenu.Item("CSV", {.shortcut = "comma-separated"})) {
             triggerSaveAsDialogAndExport(ui, session, *this, root_name, path, meta, MatrixExportFormat::Csv);

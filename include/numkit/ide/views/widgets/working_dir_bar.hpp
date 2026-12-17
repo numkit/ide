@@ -49,6 +49,9 @@ public:
         return m_history.recentRevision();
     }
 
+    [[nodiscard]] guikit::Id backButtonId() const noexcept { return m_backBtnId; }
+    [[nodiscard]] guikit::Id forwardButtonId() const noexcept { return m_forwardBtnId; }
+    [[nodiscard]] guikit::Id upButtonId() const noexcept { return m_upBtnId; }
     [[nodiscard]] guikit::Id browseButtonId() const noexcept { return m_browseBtnId; }
 
 private:
@@ -69,6 +72,9 @@ private:
     keel::Array<CachedDirEntry> m_completeCacheEntries{};
     NavigationHistory m_history{};
     keel::u64 m_syncedCwdRev = 0u;
+    guikit::Id m_backBtnId{};
+    guikit::Id m_forwardBtnId{};
+    guikit::Id m_upBtnId{};
     guikit::Id m_browseBtnId{};
     bool m_hasChildDirs = false;
 };

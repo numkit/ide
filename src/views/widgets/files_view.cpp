@@ -133,7 +133,7 @@ void FilesView::render(
         // ── 2. Unified Working Directory AddressBar (`[←] [→] [↑] + AddressBar + [Browse]`) ──
         if (auto nav_bar = guikit::Box(ui, {
             .direction = guikit::FlexDirection::Row,
-            .gap = 6.0f,
+            .gap = 4.0f,
             .padding = guikit::Padding::Symmetric(10.0f, 4.0f),
             .align = guikit::Alignment::Center,
             .width = guikit::SizeMode::Stretch,

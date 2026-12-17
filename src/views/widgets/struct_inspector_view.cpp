@@ -250,7 +250,7 @@ void StructInspectorView::renderToolbarControls(
                     .tooltip = "Show or hide struct fields",
                     .disabled = (n_fields == 0u),
                     .size = guikit::UiSize::Sm,
-                    .style = guikit::ButtonStyle::Outline
+                    .style = guikit::ButtonStyle::Ghost
                 })) {
                     emitStructArrayColumnsMenuItems(ui, cmenu, inspect);
                 }
