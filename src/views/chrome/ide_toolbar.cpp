@@ -341,6 +341,24 @@ void IdeToolbar::render(
                         }
                         ui.PopId();
                     }
+                    etm.Separator();
+                    guikit::EditorScrollbarMode sb_mode = view_toggles.editor_scrollbar_mode;
+                    bool sb_changed = false;
+                    sb_changed = etm.Radio(
+                        "Standard Scrollbar",
+                        sb_mode,
+                        guikit::EditorScrollbarMode::Standard,
+                        {.keepOpen = true}
+                    ).changed || sb_changed;
+                    sb_changed = etm.Radio(
+                        "Code Minimap",
+                        sb_mode,
+                        guikit::EditorScrollbarMode::Minimap,
+                        {.keepOpen = true}
+                    ).changed || sb_changed;
+                    if (sb_changed && cb.on_select_editor_scrollbar_mode) {
+                        cb.on_select_editor_scrollbar_mode(sb_mode);
+                    }
                 }
             }
         }

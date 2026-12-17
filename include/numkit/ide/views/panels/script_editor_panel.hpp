@@ -124,6 +124,8 @@ public:
     void setStopOnError(bool enabled) noexcept { m_stopOnError = enabled; }
     [[nodiscard]] keel::f32 editorZoom() const noexcept { return m_editorZoom; }
     void setEditorZoom(keel::f32 zoom_factor) noexcept;
+    [[nodiscard]] guikit::EditorScrollbarMode scrollbarMode() const noexcept { return m_scrollbarMode; }
+    void setScrollbarMode(guikit::EditorScrollbarMode mode) noexcept { m_scrollbarMode = mode; }
     [[nodiscard]] keel::StringRef lastError() const noexcept { return m_ioError.as_ref(); }
 
 private:
@@ -140,6 +142,7 @@ private:
 
     bool m_stopOnError = false;
     keel::f32 m_editorZoom = 1.0f;
+    guikit::EditorScrollbarMode m_scrollbarMode = guikit::EditorScrollbarMode::Standard;
     keel::String m_ioError{};
 
     keel::Array<keel::String> m_diagCodeOwners{};

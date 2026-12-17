@@ -848,7 +848,8 @@ void ScriptEditorPanel::renderDocument(
         ed_opts.showLineNumbers = true;
         ed_opts.wordWrap = false;
         ed_opts.syntax = guikit::SyntaxConfig::Matlab();
-        ed_opts.showMinimap = false;
+        ed_opts.showMinimap = (m_scrollbarMode == guikit::EditorScrollbarMode::Minimap);
+        ed_opts.scrollbarMode = m_scrollbarMode;
         ed_opts.showStatusBar = true;
         ed_opts.showIndentGuides = true;
         ed_opts.codeFolding = true;

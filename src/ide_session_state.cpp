@@ -137,6 +137,23 @@ namespace {
     return fallback;
 }
 
+[[nodiscard]] keel::StringRef editorScrollbarModeKey(guikit::EditorScrollbarMode mode) noexcept {
+    switch (mode) {
+        case guikit::EditorScrollbarMode::Standard: return "Standard";
+        case guikit::EditorScrollbarMode::Minimap:  return "Minimap";
+    }
+    return "Standard";
+}
+
+[[nodiscard]] guikit::EditorScrollbarMode parseEditorScrollbarModeKey(
+    keel::StringRef key,
+    guikit::EditorScrollbarMode fallback
+) noexcept {
+    if (keel::ascii_equals_ignore_case(key, "Standard")) return guikit::EditorScrollbarMode::Standard;
+    if (keel::ascii_equals_ignore_case(key, "Minimap"))  return guikit::EditorScrollbarMode::Minimap;
+    return fallback;
+}
+
 [[nodiscard]] keel::StringRef copyPrecisionModeKey(MatrixCopyPrecisionMode mode) noexcept {
     switch (mode) {
         case MatrixCopyPrecisionMode::Full:    return "Full";
@@ -233,6 +250,7 @@ keel::String serializeIdeSessionJson(const IdeSessionState& state) {
 
     w.field("themePreset", themePresetKey(state.theme_preset));
     w.field("syntaxPreset", syntaxPresetKey(state.syntax_preset));
+    w.field("editorScrollbarMode", editorScrollbarModeKey(state.editor_scrollbar_mode));
     w.field("editorZoom", keel::clamp(state.editor_zoom, 0.5f, 3.0f));
     w.field("consoleZoom", keel::clamp(state.console_zoom, 0.5f, 3.0f));
 
@@ -377,6 +395,9 @@ bool parseIdeSessionJson(keel::StringRef json_text, IdeSessionState& out_state) 
     }
     if (const auto sp = root["syntaxPreset"].as_str(); sp.has_value()) {
         keel::discard(parseSyntaxPresetKey(*sp, st.syntax_preset));
+    }
+    if (const auto sb = root["editorScrollbarMode"].as_str(); sb.has_value()) {
+        st.editor_scrollbar_mode = parseEditorScrollbarModeKey(*sb, st.editor_scrollbar_mode);
     }
 
     const bool has_explicit_editor_zoom = root["editorZoom"].is_number();

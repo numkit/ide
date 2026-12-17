@@ -2,6 +2,7 @@
 
 #include <guikit/context.hpp>
 #include <guikit/app/main_window.hpp>
+#include <guikit/fields/text_area.hpp>
 #include <guikit/style/palette.hpp>
 #include <keel/core.h>
 #include <keel/function.h>
@@ -30,6 +31,7 @@ struct IdeViewToggles {
     IdeSurfaceMode* files_mode = nullptr;
     guikit::ThemePreset theme_preset = guikit::ThemePreset::Dark;
     guikit::SyntaxPreset syntax_preset = guikit::SyntaxPreset::Auto;
+    guikit::EditorScrollbarMode editor_scrollbar_mode = guikit::EditorScrollbarMode::Standard;
     bool left_sidebar_open = true;
     bool bottom_panel_open = true;
     bool right_sidebar_open = true;
@@ -68,6 +70,7 @@ struct IdeToolbarCallbacks {
     keel::Function<void(IdeSurfaceMode mode)> on_select_files_mode{};
     keel::Function<void(guikit::ThemePreset preset)> on_select_theme{};
     keel::Function<void(guikit::SyntaxPreset preset)> on_select_syntax_theme{};
+    keel::Function<void(guikit::EditorScrollbarMode mode)> on_select_editor_scrollbar_mode{};
     keel::Function<void()> on_toggle_left_sidebar{};
     keel::Function<void()> on_toggle_bottom_panel{};
     keel::Function<void()> on_toggle_right_sidebar{};

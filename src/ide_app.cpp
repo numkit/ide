@@ -365,6 +365,7 @@ IdeSessionState IdeApp::captureSessionState(const guikit::MainWindow* window) co
 
     st.theme_preset = m_themePreset;
     st.syntax_preset = m_syntaxPreset;
+    st.editor_scrollbar_mode = m_editor.scrollbarMode();
     st.editor_zoom = m_editor.editorZoom();
     st.console_zoom = m_command.consoleZoom();
     st.inspector_copy = m_inspector.view().copySettings();
@@ -446,6 +447,7 @@ void IdeApp::applySessionState(const IdeSessionState& state) {
 
     setThemePreset(state.theme_preset);
     setSyntaxPreset(state.syntax_preset);
+    m_editor.setScrollbarMode(state.editor_scrollbar_mode);
     m_editor.setEditorZoom(state.editor_zoom);
     m_session.consoleBuffer().SetZoom(state.console_zoom);
     m_command.setConsoleZoom(state.console_zoom);
@@ -1788,6 +1790,7 @@ void IdeApp::render(
                 .files_mode = &m_filesMode,
                 .theme_preset = m_themePreset,
                 .syntax_preset = m_syntaxPreset,
+                .editor_scrollbar_mode = m_editor.scrollbarMode(),
                 .left_sidebar_open = isLeftSidebarOpen(),
                 .bottom_panel_open = isBottomPanelOpen(),
                 .right_sidebar_open = isRightSidebarOpen()
@@ -1893,6 +1896,9 @@ void IdeApp::render(
                 .on_select_syntax_theme = [this, &ui, window](guikit::SyntaxPreset preset) {
                     setSyntaxPreset(preset);
                     applyPendingTheme(ui, window);
+                },
+                .on_select_editor_scrollbar_mode = [this](guikit::EditorScrollbarMode mode) {
+                    setEditorScrollbarMode(mode);
                 },
                 .on_toggle_left_sidebar = [this]() {
                     toggleLeftSidebar();

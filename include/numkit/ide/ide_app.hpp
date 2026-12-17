@@ -122,6 +122,9 @@ public:
     [[nodiscard]] guikit::SyntaxPreset syntaxPreset() const noexcept { return m_syntaxPreset; }
     void setSyntaxPreset(guikit::SyntaxPreset preset) noexcept;
 
+    [[nodiscard]] guikit::EditorScrollbarMode editorScrollbarMode() const noexcept { return m_editor.scrollbarMode(); }
+    void setEditorScrollbarMode(guikit::EditorScrollbarMode mode) noexcept { m_editor.setScrollbarMode(mode); }
+
     /// Captures a complete snapshot of themes, view toggles, working directory, open files, dock layout, and window geometry.
     [[nodiscard]] IdeSessionState captureSessionState(const guikit::MainWindow* window = nullptr) const;
 
