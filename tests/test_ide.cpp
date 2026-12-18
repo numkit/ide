@@ -7105,8 +7105,370 @@ int main() {
         }
     }
 
+    // ── Test 33: Reactive Companion IPC Wakeup & Optimistic Terminal Echo Reconciliation ──
+    {
+        auto countSubstr = [](keel::StringRef hay, keel::StringRef needle) -> keel::usize {
+            if (needle.empty()) return 0u;
+            keel::usize count = 0u;
+            keel::usize pos = 0u;
+            while (pos + needle.size() <= hay.size()) {
+                const keel::usize hit = hay.substr(pos).find(needle);
+                if (hit == keel::kInvalidIndex) break;
+                ++count;
+                pos += hit + needle.size();
+            }
+            return count;
+        };
+
+        IdeApp eco_app;
+        CHECK(eco_app.startEngine(numkit_exe.as_ref()));
+        keel::Atomic<keel::u32> server_wakes{0u};
+        eco_app.companionServer().setWakeCallback([&server_wakes]() {
+            server_wakes.fetch_add(1u, keel::MemoryOrder::AcqRel);
+        });
+
+        guikit::TestDriver eco_drv({1360.0f, 840.0f});
+        eco_drv.Mount([&eco_app](guikit::Context& ui) {
+            eco_app.render(ui, nullptr);
+        }, 2u);
+
+        CHECK(pumpUntil(eco_drv, eco_app, [&]() {
+            return eco_app.session().isConnected() && eco_app.companionServer().isRunning();
+        }, 5000ULL));
+
+        bool ep_done = false;
+        bool ep_ok = false;
+        keel::String client_ep;
+        keel::discard(eco_app.session().requestClientEndpoint(
+            [&](keel::u32, bool ok, keel::StringRef ep, keel::StringRef) {
+                ep_done = true;
+                ep_ok = ok;
+                client_ep = keel::String::from(ep);
+            }
+        ));
+        CHECK(pumpUntil(eco_drv, eco_app, [&]() { return ep_done; }, 5000ULL));
+        CHECK(ep_ok);
+
+        EngineSession aux_sess;
+        CHECK(aux_sess.connect(client_ep.as_ref()).is_ok());
+
+        IdeCompanionClient term_comp;
+        IdeCompanionTerminalEchoTracker echo_tracker;
+        keel::Atomic<keel::u32> client_wakes{0u};
+        bool got_reset = false;
+
+        aux_sess.setTerminalReplDelegates(
+            [&](keel::StringRef code, keel::usize echoed_lines) {
+                if (!term_comp.isConnected()) {
+                    echo_tracker.reset();
+                    return false;
+                }
+                const bool was_awaiting_resync = echo_tracker.isAwaitingResync();
+                if (!was_awaiting_resync) {
+                    echo_tracker.recordLocalSubmit(aux_sess.consoleBuffer(), code, echoed_lines);
+                }
+                if (!term_comp.sendTerminalEval(code)) {
+                    echo_tracker.reset();
+                    return false;
+                }
+                if (was_awaiting_resync) {
+                    const keel::u32 seq = echo_tracker.issueResyncSeq();
+                    keel::discard(term_comp.sendTerminalRequestResync(seq));
+                } else if (echo_tracker.hasPendingEval()) {
+                    aux_sess.setExternalExecState(/*busy=*/true, aux_sess.isDebugPaused());
+                }
+                return true;
+            },
+            [&term_comp]() {
+                return term_comp.sendTerminalInterrupt();
+            },
+            [&]() {
+                echo_tracker.reset();
+                return term_comp.sendTerminalClear();
+            }
+        );
+
+        CHECK(term_comp.connect(
+            eco_app.companionServer().endpoint(),
+            IdeCompanionRole::Terminal,
+            [&client_wakes]() {
+                client_wakes.fetch_add(1u, keel::MemoryOrder::AcqRel);
+            }
+        ));
+
+        auto pollTermComp = [&]() {
+            aux_sess.poll();
+            term_comp.poll(IdeCompanionClientCallbacks{
+                .on_terminal_sync = [&](const IdeCompanionTerminalSync& sync) {
+                    const bool need_resync = applyTerminalSyncToBuffer(
+                        aux_sess.consoleBuffer(),
+                        sync,
+                        &echo_tracker
+                    );
+                    if (need_resync) {
+                        keel::discard(term_comp.sendTerminalRequestResync(echo_tracker.targetResyncSeq()));
+                    }
+                    if (sync.full_reset) {
+                        got_reset = true;
+                    }
+                    const bool eff_busy = sync.busy ||
+                                          echo_tracker.hasPendingEval() ||
+                                          echo_tracker.isAwaitingResync();
+                    aux_sess.setExternalExecState(eff_busy, sync.debug_paused);
+                }
+            });
+        };
+
+        CHECK(pumpUntil(eco_drv, eco_app, [&]() {
+            pollTermComp();
+            return got_reset &&
+                   aux_sess.isConnected() &&
+                   eco_app.companionServer().hasConnectedRole(IdeCompanionRole::Terminal);
+        }, 4000ULL));
+
+        CHECK(server_wakes.load(keel::MemoryOrder::Acquire) >= 1u);
+        CHECK(client_wakes.load(keel::MemoryOrder::Acquire) >= 1u);
+
+        TerminalView comp_tv;
+        aux_sess.consoleBuffer().RequestFocus();
+        guikit::TestDriver comp_drv({960.0f, 420.0f});
+        comp_drv.Mount([&](guikit::Context& ui) {
+            TerminalViewOptions vopts;
+            vopts.show_title_bar = false;
+            vopts.show_working_dir_bar = false;
+            comp_tv.render(ui, aux_sess, vopts);
+        }, 2u);
+
+        // 33a. Single-line optimistic echo appears immediately on submit frame BEFORE IdeApp polls IPC
+        {
+            const keel::StringRef cmd = "disp('opt_echo_ok')";
+            aux_sess.consoleBuffer().RequestFocus();
+            aux_sess.consoleBuffer().SetInput(cmd, cmd.size());
+            comp_drv.StepFrame();
+            comp_drv.PressKey(guikit::Key::Enter);
+            comp_drv.StepFrame();
+
+            // Zero-frame latency: command is ALREADY echoed and busy BEFORE IdeApp polls!
+            CHECK(aux_sess.consoleBuffer().ExportPlainText().contains(">> disp('opt_echo_ok')"));
+            CHECK(aux_sess.isBusy());
+            CHECK(echo_tracker.hasPendingEcho());
+            CHECK(echo_tracker.hasPendingEval());
+
+            CHECK(pumpUntil(eco_drv, eco_app, [&]() {
+                pollTermComp();
+                const keel::String txt = aux_sess.consoleBuffer().ExportPlainText();
+                return !aux_sess.isBusy() &&
+                       !echo_tracker.hasPendingEcho() &&
+                       txt.contains("opt_echo_ok");
+            }, 5000ULL));
+
+            const keel::String final_txt = aux_sess.consoleBuffer().ExportPlainText();
+            CHECK(countSubstr(final_txt.as_ref(), ">> disp('opt_echo_ok')") == 1u);
+            CHECK(final_txt == eco_app.session().consoleBuffer().ExportPlainText());
+
+            keel::usize hist_hits = 0u;
+            const auto hist = aux_sess.consoleBuffer().History();
+            for (keel::usize hi = 0u; hi < hist.size(); ++hi) {
+                if (hist[hi] == cmd) ++hist_hits;
+            }
+            CHECK(hist_hits == 1u);
+        }
+
+        // 33b. Multi-line optimistic command reconciles cleanly with zero duplicates
+        {
+            const keel::StringRef ml_cmd = "a_ml = 10;\nb_ml = a_ml + 5;\ndisp(b_ml)";
+            aux_sess.consoleBuffer().RequestFocus();
+            aux_sess.consoleBuffer().SetInput(ml_cmd, ml_cmd.size());
+            comp_drv.StepFrame();
+            comp_drv.PressKey(guikit::Key::Enter);
+            comp_drv.StepFrame();
+            CHECK(aux_sess.consoleBuffer().ExportPlainText().contains("a_ml = 10;"));
+            CHECK(aux_sess.consoleBuffer().ExportPlainText().contains("b_ml = a_ml + 5;"));
+            CHECK(aux_sess.isBusy());
+
+            CHECK(pumpUntil(eco_drv, eco_app, [&]() {
+                pollTermComp();
+                return !aux_sess.isBusy() &&
+                       !echo_tracker.hasPendingEcho() &&
+                       aux_sess.consoleBuffer().ExportPlainText().contains("15");
+            }, 5000ULL));
+
+            const keel::String final_txt = aux_sess.consoleBuffer().ExportPlainText();
+            CHECK(countSubstr(final_txt.as_ref(), "a_ml = 10;") == 1u);
+            CHECK(countSubstr(final_txt.as_ref(), "b_ml = a_ml + 5;") == 1u);
+            CHECK(countSubstr(final_txt.as_ref(), "disp(b_ml)") == 1u);
+            CHECK(final_txt == eco_app.session().consoleBuffer().ExportPlainText());
+        }
+
+        // 33c. Blank-line submit echoes `>> ` once in both buffers without adding blank history entries
+        {
+            const keel::usize lines_before = aux_sess.consoleBuffer().LineCount();
+            const keel::usize hist_before = aux_sess.consoleBuffer().History().size();
+            aux_sess.consoleBuffer().RequestFocus();
+            aux_sess.consoleBuffer().SetInput("", 0u);
+            comp_drv.StepFrame();
+            comp_drv.PressKey(guikit::Key::Enter);
+            comp_drv.StepFrame();
+            CHECK(aux_sess.consoleBuffer().LineCount() == lines_before + 1u);
+            CHECK(!aux_sess.isBusy());
+
+            CHECK(pumpUntil(eco_drv, eco_app, [&]() {
+                pollTermComp();
+                return !echo_tracker.hasPendingEcho() &&
+                       eco_app.session().consoleBuffer().LineCount() == lines_before + 1u;
+            }, 3000ULL));
+
+            CHECK(aux_sess.consoleBuffer().LineCount() == lines_before + 1u);
+            CHECK(aux_sess.consoleBuffer().History().size() == hist_before);
+            CHECK(aux_sess.consoleBuffer().ExportPlainText() ==
+                  eco_app.session().consoleBuffer().ExportPlainText());
+        }
+
+        // 33d. Interleaved race recovery: IdeApp appends unsynced output before companion's TerminalEval arrives
+        {
+            eco_app.session().consoleBuffer().AppendOutput("before_race");
+            const keel::StringRef race_cmd = "disp('after_race')";
+            aux_sess.consoleBuffer().RequestFocus();
+            aux_sess.consoleBuffer().SetInput(race_cmd, race_cmd.size());
+            comp_drv.StepFrame();
+            comp_drv.PressKey(guikit::Key::Enter);
+            comp_drv.StepFrame();
+            CHECK(aux_sess.consoleBuffer().ExportPlainText().contains(">> disp('after_race')"));
+
+            CHECK(pumpUntil(eco_drv, eco_app, [&]() {
+                pollTermComp();
+                return !aux_sess.isBusy() &&
+                       !echo_tracker.hasPendingEcho() &&
+                       !echo_tracker.isAwaitingResync() &&
+                       aux_sess.consoleBuffer().ExportPlainText().contains("after_race");
+            }, 5000ULL));
+
+            const keel::String comp_txt = aux_sess.consoleBuffer().ExportPlainText();
+            const keel::String ide_txt = eco_app.session().consoleBuffer().ExportPlainText();
+            CHECK(comp_txt == ide_txt);
+            CHECK(countSubstr(comp_txt.as_ref(), "before_race") == 1u);
+            CHECK(countSubstr(comp_txt.as_ref(), ">> disp('after_race')") == 1u);
+            const keel::usize pos_before = comp_txt.find("before_race");
+            const keel::usize pos_cmd = comp_txt.find(">> disp('after_race')");
+            const keel::usize pos_after = comp_txt.find("after_race", pos_cmd + 21u);
+            CHECK(pos_before != keel::kInvalidIndex && pos_cmd != keel::kInvalidIndex && pos_after != keel::kInvalidIndex);
+            CHECK(pos_before < pos_cmd && pos_cmd < pos_after);
+        }
+
+        // 33e. Multi-command burst during an active resync window waits for final acked_resync_seq
+        {
+            eco_app.session().consoleBuffer().AppendOutput("before_burst");
+            const keel::StringRef b1 = "burst_a = 41;";
+            aux_sess.consoleBuffer().RequestFocus();
+            aux_sess.consoleBuffer().SetInput(b1, b1.size());
+            comp_drv.StepFrame();
+            comp_drv.PressKey(guikit::Key::Enter);
+            comp_drv.StepFrame();
+
+            // Wait until the mismatch triggers Resync #1 on the companion side, BEFORE IdeApp answers it
+            // (drive eco_app once to send the unsynced delta first, then poll only the companion).
+            eco_drv.StepFrame();
+            const keel::u64 resync_wait_end = keel::monotonic_ms() + 1000ULL;
+            while (!echo_tracker.isAwaitingResync() && keel::monotonic_ms() < resync_wait_end) {
+                pollTermComp();
+                if (!echo_tracker.isAwaitingResync()) {
+                    keel::sleep_ms(1ULL);
+                }
+            }
+            const keel::u32 first_seq = echo_tracker.targetResyncSeq();
+            CHECK(first_seq != 0u);
+            const keel::StringRef b2 = "burst_b = burst_a + 1; disp(burst_b)";
+            // Simulate a second command dispatched during the active resync window (e.g. multi-block paste queue)
+            // while the interactive prompt is already in Busy state.
+            aux_sess.submitTerminalCommand(b2, 0u);
+            CHECK(echo_tracker.isAwaitingResync());
+            CHECK(echo_tracker.targetResyncSeq() > first_seq);
+
+            CHECK(pumpUntil(eco_drv, eco_app, [&]() {
+                pollTermComp();
+                return !aux_sess.isBusy() &&
+                       !echo_tracker.hasPendingEcho() &&
+                       !echo_tracker.isAwaitingResync() &&
+                       aux_sess.consoleBuffer().ExportPlainText().contains("42");
+            }, 5000ULL));
+
+            const keel::String comp_txt = aux_sess.consoleBuffer().ExportPlainText();
+            const keel::String ide_txt = eco_app.session().consoleBuffer().ExportPlainText();
+            CHECK(comp_txt == ide_txt);
+            CHECK(countSubstr(comp_txt.as_ref(), ">> burst_a = 41;") == 1u);
+            CHECK(countSubstr(comp_txt.as_ref(), ">> burst_b = burst_a + 1; disp(burst_b)") == 1u);
+        }
+
+        // 33f. Farewell frame survives simultaneous write EOF; closing IDE falls back cleanly to autonomous engine
+        {
+            IdeCompanionClient z_comp;
+            bool z_got_reset = false;
+            CHECK(z_comp.connect(eco_app.companionServer().endpoint(), IdeCompanionRole::Terminal));
+            CHECK(pumpUntil(eco_drv, eco_app, [&]() {
+                z_comp.poll(IdeCompanionClientCallbacks{
+                    .on_terminal_sync = [&](const IdeCompanionTerminalSync& s) {
+                        if (s.full_reset) z_got_reset = true;
+                    }
+                });
+                return z_got_reset;
+            }, 3000ULL));
+
+            CHECK(z_comp.sendTerminalSetZoom(1.35f));
+            z_comp.disconnect();
+            keel::sleep_ms(15ULL);
+            // Force a write on the server side to the now-closed client pipe before polling RX
+            eco_app.companionServer().broadcastTheme(eco_app.themePreset());
+
+            CHECK(pumpUntil(eco_drv, eco_app, [&]() {
+                pollTermComp();
+                return keel::abs(eco_app.terminalPanel().terminalZoom() - 1.35f) < 0.01f;
+            }, 3000ULL));
+            eco_app.terminalPanel().setTerminalZoom(1.0f);
+            CHECK(pumpUntil(eco_drv, eco_app, [&]() {
+                pollTermComp();
+                return keel::abs(eco_app.session().consoleBuffer().Zoom() - 1.0f) < 0.01f;
+            }, 3000ULL));
+
+            // Stop companion server (simulating IDE closing while numkit_terminal stays connected to engine)
+            eco_app.companionServer().stop();
+            const keel::u64 disc_end = keel::monotonic_ms() + 2000ULL;
+            while (term_comp.isConnected() && keel::monotonic_ms() < disc_end) {
+                pollTermComp();
+                if (term_comp.isConnected()) keel::sleep_ms(2ULL);
+            }
+            CHECK(!term_comp.isConnected());
+            if (!term_comp.isConnected() && aux_sess.hasTerminalReplDelegate()) {
+                echo_tracker.reset();
+                aux_sess.clearExternalExecState();
+                aux_sess.setTerminalReplDelegates({}, {}, {});
+            }
+            CHECK(!aux_sess.hasTerminalReplDelegate());
+            CHECK(!aux_sess.isBusy());
+
+            const keel::StringRef auto_cmd = "disp('autonomous_after_ide_close')";
+            aux_sess.consoleBuffer().RequestFocus();
+            aux_sess.consoleBuffer().SetInput(auto_cmd, auto_cmd.size());
+            comp_drv.StepFrame();
+            comp_drv.PressKey(guikit::Key::Enter);
+            comp_drv.StepFrame();
+            CHECK(pumpUntil(eco_drv, eco_app, [&]() {
+                aux_sess.poll();
+                return !aux_sess.isBusy() &&
+                       aux_sess.consoleBuffer().ExportPlainText().contains("autonomous_after_ide_close");
+            }, 5000ULL));
+            CHECK(countSubstr(
+                aux_sess.consoleBuffer().ExportPlainText().as_ref(),
+                ">> disp('autonomous_after_ide_close')"
+            ) == 1u);
+        }
+
+        term_comp.disconnect();
+        aux_sess.stop();
+        eco_app.session().stop();
+    }
+
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 32 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 33 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

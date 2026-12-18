@@ -848,8 +848,30 @@ void IdeApp::pollCompanionServer(guikit::Context& ui, guikit::MainWindow* window
             ui.RequestRepaint(2);
         },
         .on_terminal_eval = [this, &ui](keel::StringRef code) {
-            m_session.consoleBuffer().PushHistory(code);
-            keel::discard(m_session.eval(code, false, {}, {}, /*echo_command=*/true));
+            if (!m_session.isConnected()) {
+                pushTerminalFullSnapshotToClient(0u);
+                ui.RequestRepaint(2);
+                return;
+            }
+            bool is_blank = true;
+            for (keel::usize ci = 0u; ci < code.size(); ++ci) {
+                const char ch = code[ci];
+                if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n') {
+                    is_blank = false;
+                    break;
+                }
+            }
+            if (is_blank) {
+                const bool paused = m_session.isDebugPaused();
+                m_session.consoleBuffer().AppendCommand(
+                    paused ? "K>> " : ">> ",
+                    code,
+                    paused ? guikit::UiVariant::Warning : guikit::UiVariant::Primary
+                );
+            } else {
+                m_session.consoleBuffer().PushHistory(code);
+                keel::discard(m_session.eval(code, false, {}, {}, /*echo_command=*/true));
+            }
             syncCompanionTerminals();
             ui.RequestRepaint(2);
         },
@@ -881,6 +903,9 @@ void IdeApp::pollCompanionServer(guikit::Context& ui, guikit::MainWindow* window
                 m_companion.broadcastTerminalZoom(clamped);
                 ui.RequestRepaint(2);
             }
+        },
+        .on_terminal_request_resync = [this](keel::u64 client_id, keel::u32 resync_seq) {
+            pushTerminalFullSnapshotToClient(client_id, resync_seq);
         }
     });
 
@@ -1377,14 +1402,14 @@ void IdeApp::setTerminalAutoExecuteOnPaste(bool enabled, keel::u64 exclude_clien
     m_companion.broadcastTerminalAutoPaste(enabled, exclude_client_id);
 }
 
-void IdeApp::pushTerminalFullSnapshotToClient(keel::u64 client_id) {
+void IdeApp::pushTerminalFullSnapshotToClient(keel::u64 client_id, keel::u32 acked_resync_seq) {
     if (client_id != 0u && m_termSyncInitialized) {
         syncCompanionTerminals();
     }
     const guikit::ConsoleBuffer& buf = m_session.consoleBuffer();
     const bool busy = m_session.isBusy();
     const bool paused = m_session.isDebugPaused();
-    const IdeCompanionTerminalSync sync = buildTerminalSyncSnapshot(
+    IdeCompanionTerminalSync sync = buildTerminalSyncSnapshot(
         buf,
         0u,
         /*full_reset=*/true,
@@ -1392,6 +1417,7 @@ void IdeApp::pushTerminalFullSnapshotToClient(keel::u64 client_id) {
         busy,
         paused
     );
+    sync.acked_resync_seq = acked_resync_seq;
     m_companion.sendTerminalSync(client_id, sync);
     const keel::usize cnt = buf.LineCount();
     m_termSyncInitialized = true;

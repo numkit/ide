@@ -127,7 +127,7 @@ namespace {
     for (keel::u32 h = 0u; h < hist_cnt; ++h) {
         w.write_str(sync.history[h].as_ref());
     }
-    return w.finish_frame(keel::to_underlying(IdeCompanionMsg::TerminalTranscriptSync));
+    return w.finish_frame(keel::to_underlying(IdeCompanionMsg::TerminalTranscriptSync), sync.acked_resync_seq);
 }
 
 [[nodiscard]] bool decodeTerminalSyncPayload(keel::ByteRef payload, IdeCompanionTerminalSync& out) {
@@ -290,16 +290,111 @@ IdeCompanionTerminalSync buildTerminalSyncSnapshot(
     return sync;
 }
 
-void applyTerminalSyncToBuffer(guikit::ConsoleBuffer& buf, const IdeCompanionTerminalSync& sync) {
+namespace {
+
+[[nodiscard]] bool isBlankCommandCode(keel::StringRef code) noexcept {
+    for (keel::usize i = 0u; i < code.size(); ++i) {
+        const char c = code[i];
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n') {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+void IdeCompanionTerminalEchoTracker::reset() noexcept {
+    m_pending.clear();
+    m_targetResyncSeq = 0u;
+}
+
+keel::u32 IdeCompanionTerminalEchoTracker::issueResyncSeq() noexcept {
+    keel::u32 seq = m_nextResyncSeq++;
+    if (seq == 0u) {
+        seq = m_nextResyncSeq++;
+    }
+    m_pending.clear();
+    m_targetResyncSeq = seq;
+    return seq;
+}
+
+void IdeCompanionTerminalEchoTracker::recordLocalSubmit(
+    const guikit::ConsoleBuffer& buf,
+    keel::StringRef submitted_code,
+    keel::usize echoed_line_count
+) {
+    if (isAwaitingResync() || echoed_line_count == 0u) {
+        return;
+    }
+    const keel::usize line_count = buf.LineCount();
+    const keel::usize take = keel::min(echoed_line_count, line_count);
+    if (take == 0u) {
+        return;
+    }
+    const bool non_blank = !isBlankCommandCode(submitted_code);
+    const keel::usize start = line_count - take;
+    for (keel::usize i = 0u; i < take; ++i) {
+        const guikit::ConsoleLine& ln = buf.Line(start + i);
+        PendingLine pl;
+        pl.prompt = ln.prompt.clone();
+        pl.text = ln.text.clone();
+        pl.prefix = ln.prefix.clone();
+        pl.prompt_variant = ln.promptVariant;
+        pl.triggers_eval = non_blank;
+        if (non_blank && (i + 1u == take)) {
+            pl.history_entry = keel::String::from(submitted_code);
+        }
+        m_pending.push_back(keel::move(pl));
+    }
+}
+
+bool IdeCompanionTerminalEchoTracker::hasPendingEval() const noexcept {
+    for (keel::usize i = 0u; i < m_pending.size(); ++i) {
+        if (m_pending[i].triggers_eval) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool applyTerminalSyncToBuffer(
+    guikit::ConsoleBuffer& buf,
+    const IdeCompanionTerminalSync& sync,
+    IdeCompanionTerminalEchoTracker* echo_tracker
+) {
     if (sync.full_reset) {
+        if (echo_tracker != nullptr) {
+            echo_tracker->m_pending.clear();
+            if (echo_tracker->m_targetResyncSeq != 0u &&
+                sync.acked_resync_seq == echo_tracker->m_targetResyncSeq) {
+                echo_tracker->m_targetResyncSeq = 0u;
+            }
+        }
         buf.Clear();
         buf.SetZoom(sync.zoom);
+    } else if (echo_tracker != nullptr && echo_tracker->isAwaitingResync()) {
+        return false;
     }
 
     const keel::usize n = sync.lines.size();
     keel::usize i = 0u;
     while (i < n) {
         const IdeCompanionTerminalLine& ln = sync.lines[i];
+        if (!sync.full_reset && echo_tracker != nullptr && !echo_tracker->m_pending.empty()) {
+            const IdeCompanionTerminalEchoTracker::PendingLine& exp = echo_tracker->m_pending.front();
+            if (ln.kind == guikit::ConsoleEntryKind::Command &&
+                ln.text == exp.text &&
+                ln.prompt == exp.prompt &&
+                ln.prefix == exp.prefix &&
+                ln.prompt_variant == exp.prompt_variant) {
+                echo_tracker->m_pending.pop_front();
+                ++i;
+                continue;
+            }
+            keel::discard(echo_tracker->issueResyncSeq());
+            return true;
+        }
         if (ln.kind == guikit::ConsoleEntryKind::Command) {
             buf.AppendCommand(ln.prompt.as_ref(), ln.text.as_ref(), ln.prompt_variant, ln.prefix.as_ref());
             ++i;
@@ -383,7 +478,15 @@ void applyTerminalSyncToBuffer(guikit::ConsoleBuffer& buf, const IdeCompanionTer
         for (keel::usize h = 0u; h < sync.history.size(); ++h) {
             buf.PushHistory(sync.history[h].as_ref());
         }
+        if (echo_tracker != nullptr) {
+            for (keel::usize p = 0u; p < echo_tracker->m_pending.size(); ++p) {
+                if (!echo_tracker->m_pending[p].history_entry.empty()) {
+                    buf.PushHistory(echo_tracker->m_pending[p].history_entry.as_ref());
+                }
+            }
+        }
     }
+    return false;
 }
 
 namespace {
@@ -398,15 +501,43 @@ IdeCompanionServer::~IdeCompanionServer() noexcept {
     stop();
 }
 
+void IdeCompanionServer::triggerWake() noexcept {
+    keel::LockGuard<keel::Mutex> wg(m_wakeMutex);
+    if (m_wake) {
+        m_wake();
+    }
+}
+
 void IdeCompanionServer::onIpcWake(void* user_data) noexcept {
     auto* self = static_cast<IdeCompanionServer*>(user_data);
-    if (self != nullptr && self->m_wake) {
-        self->m_wake();
+    if (self != nullptr) {
+        self->triggerWake();
+    }
+}
+
+void IdeCompanionServer::acceptLoop() {
+    while (m_acceptRunning.load(keel::MemoryOrder::Acquire)) {
+        auto acc = m_listener.accept();
+        if (!acc.is_ok()) {
+            break;
+        }
+        if (!m_acceptRunning.load(keel::MemoryOrder::Acquire)) {
+            acc.value().close();
+            break;
+        }
+        keel::ipc::IpcChannel ch = keel::move(acc.value());
+        ch.set_wake_callback(&IdeCompanionServer::onIpcWake, this);
+        {
+            keel::LockGuard<keel::Mutex> ag(m_pendingAcceptMutex);
+            m_pendingAccepted.push_back(keel::move(ch));
+        }
+        triggerWake();
     }
 }
 
 bool IdeCompanionServer::start(WakeFn ui_wake) {
     if (ui_wake) {
+        keel::LockGuard<keel::Mutex> wg(m_wakeMutex);
         m_wake = keel::move(ui_wake);
     }
     if (m_listener.is_open()) {
@@ -425,11 +556,19 @@ bool IdeCompanionServer::start(WakeFn ui_wake) {
     m_listener = keel::move(res.value());
     m_endpoint = ep.clone();
     m_lastAcceptPollNs = 0ULL;
+    m_acceptRunning.store(true, keel::MemoryOrder::Release);
+    auto thr = keel::Thread::spawn([this]() { acceptLoop(); }, "nk-ide-accept");
+    if (thr.is_ok()) {
+        m_acceptThread = keel::move(thr.value());
+    } else {
+        m_acceptRunning.store(false, keel::MemoryOrder::Release);
+    }
     notifyExpectingClient(500ULL);
     return true;
 }
 
 void IdeCompanionServer::setWakeCallback(WakeFn ui_wake) {
+    keel::LockGuard<keel::Mutex> wg(m_wakeMutex);
     m_wake = keel::move(ui_wake);
 }
 
@@ -442,19 +581,47 @@ void IdeCompanionServer::notifyExpectingClient(keel::u64 boost_duration_ms) noex
 }
 
 void IdeCompanionServer::stop() noexcept {
+    m_acceptRunning.store(false, keel::MemoryOrder::Release);
+    m_listener.close();
+    if (m_acceptThread.joinable()) {
+        m_acceptThread.join();
+    }
+    keel::Array<keel::ipc::IpcChannel> pending;
+    {
+        keel::LockGuard<keel::Mutex> ag(m_pendingAcceptMutex);
+        pending = keel::move(m_pendingAccepted);
+    }
+    for (keel::usize i = 0u; i < pending.size(); ++i) {
+        pending[i].set_wake_callback(nullptr, nullptr);
+        pending[i].close();
+    }
     for (keel::usize i = 0u; i < m_clients.size(); ++i) {
         m_clients[i].channel.set_wake_callback(nullptr, nullptr);
         m_clients[i].channel.close();
     }
     m_clients.clear();
-    m_listener.close();
     m_endpoint.clear();
     m_lastAcceptPollNs = 0ULL;
     m_fastAcceptUntilNs = 0ULL;
 }
 
 void IdeCompanionServer::acceptPendingClients(bool force) {
-    if (!m_listener.is_open()) {
+    keel::Array<keel::ipc::IpcChannel> accepted;
+    {
+        keel::LockGuard<keel::Mutex> ag(m_pendingAcceptMutex);
+        if (!m_pendingAccepted.empty()) {
+            accepted = keel::move(m_pendingAccepted);
+        }
+    }
+    for (keel::usize i = 0u; i < accepted.size(); ++i) {
+        ClientSlot slot{};
+        slot.id = m_nextClientId++;
+        slot.role = IdeCompanionRole::Unknown;
+        slot.channel = keel::move(accepted[i]);
+        m_clients.push_back(keel::move(slot));
+    }
+
+    if (m_acceptThread.joinable() || !m_listener.is_open()) {
         return;
     }
     const keel::u64 now_ns = keel::monotonic_ns();
@@ -496,11 +663,6 @@ void IdeCompanionServer::poll(const IdeCompanionHostCallbacks& cb) {
     keel::usize idx = 0u;
     while (idx < m_clients.size()) {
         ClientSlot& slot = m_clients[idx];
-        if (!slot.channel.is_open()) {
-            slot.channel.set_wake_callback(nullptr, nullptr);
-            m_clients.swap_remove(idx);
-            continue;
-        }
 
         bool disconnected = false;
         for (keel::u32 budget = 0u; budget < 64u; ++budget) {
@@ -605,6 +767,12 @@ void IdeCompanionServer::poll(const IdeCompanionHostCallbacks& cb) {
                 case IdeCompanionMsg::TerminalSetZoom: {
                     if (const auto zm = r.read_f32(); zm.is_ok() && cb.on_terminal_set_zoom) {
                         cb.on_terminal_set_zoom(*zm);
+                    }
+                    break;
+                }
+                case IdeCompanionMsg::TerminalRequestResync: {
+                    if (cb.on_terminal_request_resync) {
+                        cb.on_terminal_request_resync(cid, frame.request_id);
                     }
                     break;
                 }
@@ -924,10 +1092,17 @@ IdeCompanionClient::~IdeCompanionClient() noexcept {
     disconnect();
 }
 
+void IdeCompanionClient::triggerWake() noexcept {
+    keel::LockGuard<keel::Mutex> wg(m_wakeMutex);
+    if (m_wake) {
+        m_wake();
+    }
+}
+
 void IdeCompanionClient::onIpcWake(void* user_data) noexcept {
     auto* self = static_cast<IdeCompanionClient*>(user_data);
-    if (self != nullptr && self->m_wake) {
-        self->m_wake();
+    if (self != nullptr) {
+        self->triggerWake();
     }
 }
 
@@ -936,7 +1111,10 @@ bool IdeCompanionClient::connect(keel::StringRef endpoint, IdeCompanionRole role
     if (endpoint.empty()) {
         return false;
     }
-    m_wake = keel::move(ui_wake);
+    {
+        keel::LockGuard<keel::Mutex> wg(m_wakeMutex);
+        m_wake = keel::move(ui_wake);
+    }
 
     keel::ipc::ChannelOptions opts{};
     opts.magic = kIdeCompanionMagic;
@@ -963,16 +1141,13 @@ bool IdeCompanionClient::connect(keel::StringRef endpoint, IdeCompanionRole role
 }
 
 void IdeCompanionClient::disconnect() noexcept {
-    if (m_channel.is_open()) {
-        m_channel.set_wake_callback(nullptr, nullptr);
-        m_channel.close();
-    }
+    m_channel.set_wake_callback(nullptr, nullptr);
+    m_channel.close();
     m_connected = false;
 }
 
 void IdeCompanionClient::poll(const IdeCompanionClientCallbacks& cb) {
-    if (!m_connected || !m_channel.is_open()) {
-        m_connected = false;
+    if (!m_connected) {
         return;
     }
 
@@ -1025,6 +1200,7 @@ void IdeCompanionClient::poll(const IdeCompanionClientCallbacks& cb) {
             case IdeCompanionMsg::TerminalTranscriptSync: {
                 IdeCompanionTerminalSync sync;
                 if (decodeTerminalSyncPayload(frame.bytes(), sync) && cb.on_terminal_sync) {
+                    sync.acked_resync_seq = frame.request_id;
                     cb.on_terminal_sync(sync);
                 }
                 break;
@@ -1168,7 +1344,7 @@ bool IdeCompanionClient::sendMutateSearchPath(keel::StringRef dir, bool is_add, 
 }
 
 bool IdeCompanionClient::sendTerminalEval(keel::StringRef code) {
-    if (!isConnected() || code.empty()) return false;
+    if (!isConnected()) return false;
     keel::ipc::WireWriter w;
     w.write_str(code);
     const auto fr = w.finish_frame(keel::to_underlying(IdeCompanionMsg::TerminalEval));
@@ -1200,6 +1376,11 @@ bool IdeCompanionClient::sendTerminalSetZoom(keel::f32 zoom) {
     w.write_f32(clamped);
     const auto fr = w.finish_frame(keel::to_underlying(IdeCompanionMsg::TerminalSetZoom));
     return fr.is_ok() && m_channel.send(fr.value()).is_ok();
+}
+
+bool IdeCompanionClient::sendTerminalRequestResync(keel::u32 resync_seq) {
+    if (!isConnected()) return false;
+    return m_channel.send(keel::to_underlying(IdeCompanionMsg::TerminalRequestResync), resync_seq).is_ok();
 }
 
 } // namespace numkit::ide

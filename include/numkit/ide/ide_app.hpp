@@ -261,7 +261,7 @@ private:
     );
     void syncObservedCwdChanges();
     void syncCompanionTerminals();
-    void pushTerminalFullSnapshotToClient(keel::u64 client_id);
+    void pushTerminalFullSnapshotToClient(keel::u64 client_id, keel::u32 acked_resync_seq = 0u);
     void setTerminalAutoExecuteOnPaste(bool enabled, keel::u64 exclude_client_id = 0u);
     void reapFinishedCompanions() noexcept;
     void autoOpenNewFigures();

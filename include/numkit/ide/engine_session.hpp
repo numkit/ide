@@ -9,6 +9,7 @@
 #include <keel/process.h>
 #include <keel/result.h>
 #include <keel/string.h>
+#include <keel/sync.h>
 #include <numkit/ide/ide_protocol.hpp>
 
 namespace numkit::ide {
@@ -30,7 +31,7 @@ public:
     using FigureInteractCallback = keel::Function<void(keel::u32 req_id, FigureInteractResponse)>;
     using FigureExportCallback = keel::Function<void(keel::u32 req_id, FigureExportResponse)>;
     using SearchPathMutateDelegate = keel::Function<bool(keel::StringRef dir, bool is_add, bool include_subfolders)>;
-    using TerminalSubmitDelegate = keel::Function<bool(keel::StringRef code)>;
+    using TerminalSubmitDelegate = keel::Function<bool(keel::StringRef code, keel::usize echoed_line_count)>;
     using TerminalActionDelegate = keel::Function<bool()>;
 
     EngineSession() = default;
@@ -126,7 +127,7 @@ public:
     [[nodiscard]] bool hasTerminalReplDelegate() const noexcept { return static_cast<bool>(m_terminalSubmitDelegate); }
     void setExternalExecState(bool busy, bool debug_paused) noexcept;
     void clearExternalExecState() noexcept;
-    void submitTerminalCommand(keel::StringRef code);
+    void submitTerminalCommand(keel::StringRef code, keel::usize echoed_line_count = 0u);
     void interruptTerminalExecution();
     void clearTerminalTranscript();
     [[nodiscard]] keel::ArrayRef<keel::String> configuredSearchPaths() const noexcept { return m_userSearchPaths.as_ref(); }
@@ -188,6 +189,7 @@ public:
 
 private:
     static void onIpcWake(void* user_data) noexcept;
+    void triggerWake() noexcept;
     void failAllPendingRequests(keel::StringRef reason);
     void handleDisconnect(keel::StringRef reason);
     void sendTelemetrySubscription();
@@ -245,6 +247,7 @@ private:
 
     keel::ipc::IpcChannel m_channel{};
     keel::ChildProcess m_child{};
+    mutable keel::Mutex m_wakeMutex{};
     WakeFn m_wake{};
     bool m_ownsEngine = false;
     bool m_hasStartedOnce = false;

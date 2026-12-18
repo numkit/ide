@@ -76,7 +76,8 @@ void TerminalConsoleWidget::render(
             .showPrompt = connected && (!busy || paused),
             .busy = busy || paused,
             .wordWrap = m_wordWrap,
-            .autoEchoCommand = !session.hasTerminalReplDelegate(),
+            .autoEchoCommand = true,
+            .submitEmpty = session.hasTerminalReplDelegate(),
             .multilineMode = guikit::ConsoleMultilineMode::Auto,
             .pasteMode = m_autoExecuteOnPaste
                 ? guikit::ConsolePasteMode::ExecuteCompleteBlocks
@@ -86,6 +87,7 @@ void TerminalConsoleWidget::render(
         });
     };
 
+    const keel::u64 ord_before = buf.BaseOrdinal() + buf.LineCount();
     if (show_disconnected_banner && !connected && on_restart_engine) {
         const guikit::ThemePalette& pal = ui.GetTheme().palette;
         if (auto col = guikit::Column(ui, {
@@ -136,7 +138,12 @@ void TerminalConsoleWidget::render(
         on_auto_execute_changed(m_autoExecuteOnPaste);
     }
     if (m_lastResponse.submitted) {
-        session.submitTerminalCommand(m_lastResponse.submittedCommand);
+        const keel::u64 ord_after = buf.BaseOrdinal() + buf.LineCount();
+        const keel::usize echoed_count = (ord_after > ord_before)
+            ? keel::min<keel::usize>(keel::as<keel::usize>(ord_after - ord_before), buf.LineCount())
+            : 0u;
+        session.submitTerminalCommand(m_lastResponse.submittedCommand, echoed_count);
+        ui.RequestRepaint(2);
     }
     if (m_lastResponse.completionRequested) {
         requestCompletion(session, m_lastResponse.completionInput, m_lastResponse.completionCursor);

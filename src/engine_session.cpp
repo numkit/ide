@@ -131,10 +131,17 @@ EngineSession::~EngineSession() {
     stop();
 }
 
+void EngineSession::triggerWake() noexcept {
+    keel::LockGuard<keel::Mutex> wg(m_wakeMutex);
+    if (m_wake) {
+        m_wake();
+    }
+}
+
 void EngineSession::onIpcWake(void* user_data) noexcept {
     auto* self = static_cast<EngineSession*>(user_data);
-    if (self && self->m_wake) {
-        self->m_wake();
+    if (self != nullptr) {
+        self->triggerWake();
     }
 }
 
@@ -275,12 +282,20 @@ keel::String EngineSession::discoverTerminalExecutable(keel::StringRef explicit_
 }
 
 keel::Result<void> EngineSession::start(keel::StringRef numkit_exe_path, WakeFn ui_wake) {
+    m_channel.set_wake_callback(nullptr, nullptr);
     const keel::String prev_exe = m_exePath.clone();
-    WakeFn effective_wake = ui_wake ? keel::move(ui_wake) : keel::move(m_wake);
+    WakeFn effective_wake{};
+    {
+        keel::LockGuard<keel::Mutex> wg(m_wakeMutex);
+        effective_wake = ui_wake ? keel::move(ui_wake) : keel::move(m_wake);
+    }
     const bool is_restart = m_hasStartedOnce;
     failAllPendingRequests("Engine restarting");
     stop();
-    m_wake = keel::move(effective_wake);
+    {
+        keel::LockGuard<keel::Mutex> wg(m_wakeMutex);
+        m_wake = keel::move(effective_wake);
+    }
 
     const keel::StringRef exe_hint = !numkit_exe_path.empty() ? numkit_exe_path : prev_exe.as_ref();
     keel::String resolved_exe = discoverNumkitExecutable(exe_hint);
@@ -342,7 +357,12 @@ keel::Result<void> EngineSession::start(keel::StringRef numkit_exe_path, WakeFn 
     ++m_workspaceGen;
     ++m_figureListRev;
     ++m_debugRev;
-    attachChannel(keel::move(conn_res.value()), keel::move(m_wake));
+    WakeFn attach_wake{};
+    {
+        keel::LockGuard<keel::Mutex> wg(m_wakeMutex);
+        attach_wake = keel::move(m_wake);
+    }
+    attachChannel(keel::move(conn_res.value()), keel::move(attach_wake));
 
     if (is_restart) {
         m_console.AppendInfo("Engine restarted and connected (IPC).");
@@ -426,7 +446,12 @@ namespace {
 } // namespace
 
 void EngineSession::attachChannel(keel::ipc::IpcChannel channel, WakeFn ui_wake) {
-    m_wake = keel::move(ui_wake);
+    m_channel.set_wake_callback(nullptr, nullptr);
+    m_channel.close();
+    {
+        keel::LockGuard<keel::Mutex> wg(m_wakeMutex);
+        m_wake = keel::move(ui_wake);
+    }
     m_channel = keel::move(channel);
     m_channel.set_wake_callback(&EngineSession::onIpcWake, this);
     m_connected = m_channel.is_open();
@@ -438,13 +463,11 @@ void EngineSession::attachChannel(keel::ipc::IpcChannel channel, WakeFn ui_wake)
 }
 
 void EngineSession::stop() noexcept {
-    if (m_channel.is_open()) {
-        m_channel.set_wake_callback(nullptr, nullptr);
-        if (m_ownsEngine) {
-            keel::discard(m_channel.send(keel::to_underlying(IdeMsgType::ShutdownReq), nextReqId()));
-        }
-        m_channel.close();
+    m_channel.set_wake_callback(nullptr, nullptr);
+    if (m_ownsEngine && m_channel.is_open()) {
+        keel::discard(m_channel.send(keel::to_underlying(IdeMsgType::ShutdownReq), nextReqId()));
     }
+    m_channel.close();
     if (m_child.valid()) {
         auto wait_res = m_child.wait_for_ms(600ULL);
         if (!wait_res.is_ok()) {
@@ -566,10 +589,8 @@ void EngineSession::handleDisconnect(keel::StringRef reason) {
         m_debugState = {};
         ++m_debugRev;
     }
-    if (m_channel.is_open()) {
-        m_channel.set_wake_callback(nullptr, nullptr);
-        m_channel.close();
-    }
+    m_channel.set_wake_callback(nullptr, nullptr);
+    m_channel.close();
 
     keel::String msg = keel::String::from(reason.empty() ? keel::StringRef("IPC channel closed") : reason);
     if (m_child.valid()) {
@@ -621,8 +642,20 @@ void EngineSession::clearExternalExecState() noexcept {
     m_externalDebugPaused = false;
 }
 
-void EngineSession::submitTerminalCommand(keel::StringRef code) {
-    if (m_terminalSubmitDelegate && m_terminalSubmitDelegate(code)) {
+void EngineSession::submitTerminalCommand(keel::StringRef code, keel::usize echoed_line_count) {
+    if (m_terminalSubmitDelegate) {
+        keel::discard(m_terminalSubmitDelegate(code, echoed_line_count));
+        return;
+    }
+    bool is_blank = true;
+    for (keel::usize i = 0u; i < code.size(); ++i) {
+        const char c = code[i];
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n') {
+            is_blank = false;
+            break;
+        }
+    }
+    if (is_blank) {
         return;
     }
     keel::discard(eval(code, false, {}, {}, /*echo_command=*/false));
@@ -1371,7 +1404,7 @@ keel::u32 EngineSession::figureExport(const FigureExportRequest& req, FigureExpo
 }
 
 void EngineSession::poll() {
-    if (!m_connected || !m_channel.is_open()) {
+    if (!m_connected) {
         return;
     }
 
@@ -1385,6 +1418,9 @@ void EngineSession::poll() {
             break;
         }
         handleFrame(rx.value().value());
+        if (!m_connected) {
+            break;
+        }
     }
 }
 

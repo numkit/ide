@@ -3,10 +3,14 @@
 #include <guikit/style/palette.hpp>
 #include <guikit/views/console.hpp>
 #include <keel/array.h>
+#include <keel/atomic.h>
 #include <keel/core.h>
 #include <keel/function.h>
 #include <keel/ipc.h>
+#include <keel/ring.h>
 #include <keel/string.h>
+#include <keel/sync.h>
+#include <keel/thread.h>
 
 namespace numkit::ide {
 
@@ -37,6 +41,7 @@ enum class IdeCompanionMsg : keel::u16 {
     TerminalClear = 10u,
     TerminalSetAutoPaste = 11u,
     TerminalSetZoom = 12u,
+    TerminalRequestResync = 13u,
 
     // Host (`IdeApp`) -> Client
     SyncState = 101u,
@@ -75,6 +80,7 @@ struct IdeCompanionTerminalSync {
     bool debug_paused = false;
     bool include_history = false;
     keel::f32 zoom = 1.0f;
+    keel::u32 acked_resync_seq = 0u;
     keel::Array<IdeCompanionTerminalLine> lines{};
     keel::Array<keel::String> history{};
 };
@@ -89,8 +95,52 @@ struct IdeCompanionTerminalSync {
     bool debug_paused
 );
 
+/// Tracks locally echoed command lines submitted from companion `numkit_terminal`
+/// so incoming `IdeCompanionTerminalSync` deltas can absorb echoed lines without
+/// duplication, flicker, or race conditions.
+class IdeCompanionTerminalEchoTracker {
+public:
+    struct PendingLine {
+        keel::String prompt{};
+        keel::String text{};
+        keel::String prefix{};
+        guikit::UiVariant prompt_variant = guikit::UiVariant::Primary;
+        bool triggers_eval = false;
+        keel::String history_entry{};
+    };
+
+    void reset() noexcept;
+    void recordLocalSubmit(
+        const guikit::ConsoleBuffer& buf,
+        keel::StringRef submitted_code,
+        keel::usize echoed_line_count
+    );
+
+    [[nodiscard]] bool hasPendingEcho() const noexcept { return !m_pending.empty(); }
+    [[nodiscard]] bool hasPendingEval() const noexcept;
+    [[nodiscard]] bool isAwaitingResync() const noexcept { return m_targetResyncSeq != 0u; }
+    [[nodiscard]] keel::u32 targetResyncSeq() const noexcept { return m_targetResyncSeq; }
+    [[nodiscard]] keel::u32 issueResyncSeq() noexcept;
+
+private:
+    friend bool applyTerminalSyncToBuffer(
+        guikit::ConsoleBuffer& buf,
+        const IdeCompanionTerminalSync& sync,
+        IdeCompanionTerminalEchoTracker* echo_tracker
+    );
+
+    keel::Ring<PendingLine> m_pending{};
+    keel::u32 m_nextResyncSeq = 1u;
+    keel::u32 m_targetResyncSeq = 0u;
+};
+
 /// Applies a full or delta `IdeCompanionTerminalSync` payload to `buf`, preserving multi-line callout groups & streams.
-void applyTerminalSyncToBuffer(guikit::ConsoleBuffer& buf, const IdeCompanionTerminalSync& sync);
+/// Returns `true` iff `echo_tracker` detected an interleaved mismatch and the caller should request a full resync.
+bool applyTerminalSyncToBuffer(
+    guikit::ConsoleBuffer& buf,
+    const IdeCompanionTerminalSync& sync,
+    IdeCompanionTerminalEchoTracker* echo_tracker = nullptr
+);
 
 /// Snapshot pushed by `IdeApp` to newly connected or resynchronized companion windows.
 struct IdeCompanionSyncSnapshot {
@@ -117,6 +167,7 @@ struct IdeCompanionHostCallbacks {
     keel::Function<void()> on_terminal_clear{};
     keel::Function<void(bool enabled)> on_terminal_set_auto_paste{};
     keel::Function<void(keel::f32 zoom)> on_terminal_set_zoom{};
+    keel::Function<void(keel::u64 client_id, keel::u32 resync_seq)> on_terminal_request_resync{};
 };
 
 /// Non-blocking multi-client IPC server hosted inside `IdeApp` to coordinate standalone
@@ -218,12 +269,19 @@ private:
     };
 
     static void onIpcWake(void* user_data) noexcept;
+    void triggerWake() noexcept;
+    void acceptLoop();
     void acceptPendingClients(bool force = false);
     void sendFrameToAll(const keel::ipc::Frame& frame, keel::u64 exclude_client_id = 0u);
 
     keel::ipc::IpcListener m_listener{};
     keel::String m_endpoint{};
+    keel::Mutex m_wakeMutex{};
     WakeFn m_wake{};
+    keel::Mutex m_pendingAcceptMutex{};
+    keel::Array<keel::ipc::IpcChannel> m_pendingAccepted{};
+    keel::Atomic<bool> m_acceptRunning{false};
+    keel::Thread m_acceptThread{};
     keel::u64 m_nextClientId = 1u;
     keel::u64 m_lastAcceptPollNs = 0ULL;
     keel::u64 m_fastAcceptUntilNs = 0ULL;
@@ -280,11 +338,14 @@ public:
     bool sendTerminalClear();
     bool sendTerminalSetAutoPaste(bool enabled);
     bool sendTerminalSetZoom(keel::f32 zoom);
+    bool sendTerminalRequestResync(keel::u32 resync_seq = 1u);
 
 private:
     static void onIpcWake(void* user_data) noexcept;
+    void triggerWake() noexcept;
 
     keel::ipc::IpcChannel m_channel{};
+    keel::Mutex m_wakeMutex{};
     WakeFn m_wake{};
     bool m_connected = false;
 };

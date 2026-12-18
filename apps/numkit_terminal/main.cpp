@@ -162,15 +162,35 @@ int main(int argc, char* argv[]) {
     keel::f32 last_sent_zoom = session.consoleBuffer().Zoom();
 
     numkit::ide::IdeCompanionClient companion;
+    numkit::ide::IdeCompanionTerminalEchoTracker echo_tracker;
     if (companion_mode) {
         session.setTerminalReplDelegates(
-            [&companion](keel::StringRef code) {
-                return companion.sendTerminalEval(code);
+            [&](keel::StringRef code, keel::usize echoed_lines) {
+                if (!companion.isConnected()) {
+                    echo_tracker.reset();
+                    return false;
+                }
+                const bool was_awaiting_resync = echo_tracker.isAwaitingResync();
+                if (!was_awaiting_resync) {
+                    echo_tracker.recordLocalSubmit(session.consoleBuffer(), code, echoed_lines);
+                }
+                if (!companion.sendTerminalEval(code)) {
+                    echo_tracker.reset();
+                    return false;
+                }
+                if (was_awaiting_resync) {
+                    const keel::u32 seq = echo_tracker.issueResyncSeq();
+                    keel::discard(companion.sendTerminalRequestResync(seq));
+                } else if (echo_tracker.hasPendingEval()) {
+                    session.setExternalExecState(/*busy=*/true, session.isDebugPaused());
+                }
+                return true;
             },
             [&companion]() {
                 return companion.sendTerminalInterrupt();
             },
-            [&companion]() {
+            [&]() {
+                echo_tracker.reset();
                 return companion.sendTerminalClear();
             }
         );
@@ -233,12 +253,22 @@ int main(int argc, char* argv[]) {
                     last_sent_zoom = session.consoleBuffer().Zoom();
                 },
                 .on_terminal_sync = [&](const numkit::ide::IdeCompanionTerminalSync& sync) {
-                    numkit::ide::applyTerminalSyncToBuffer(session.consoleBuffer(), sync);
+                    const bool need_resync = numkit::ide::applyTerminalSyncToBuffer(
+                        session.consoleBuffer(),
+                        sync,
+                        &echo_tracker
+                    );
+                    if (need_resync) {
+                        keel::discard(companion.sendTerminalRequestResync(echo_tracker.targetResyncSeq()));
+                    }
                     if (sync.full_reset) {
                         term_view.console().setTerminalZoom(session.consoleBuffer().Zoom());
                         last_sent_zoom = session.consoleBuffer().Zoom();
                     }
-                    session.setExternalExecState(sync.busy, sync.debug_paused);
+                    const bool effective_busy = sync.busy ||
+                                                echo_tracker.hasPendingEval() ||
+                                                echo_tracker.isAwaitingResync();
+                    session.setExternalExecState(effective_busy, sync.debug_paused);
                 },
                 .on_focus_window = [&]() {
                     session.consoleBuffer().RequestFocus();
@@ -258,9 +288,17 @@ int main(int argc, char* argv[]) {
                     session.syncConfiguredSearchPathsLocal(paths);
                 }
             });
+            if (!companion.isConnected() && session.hasTerminalReplDelegate()) {
+                echo_tracker.reset();
+                session.clearExternalExecState();
+                session.setTerminalReplDelegates({}, {}, {});
+            }
         }
 
         session.poll();
+        if (!session.isConnected() && echo_tracker.hasPendingEcho()) {
+            echo_tracker.reset();
+        }
 
         const keel::String cur_title = term_view.buildWindowTitle(session);
         if (cur_title != last_title) {
@@ -288,7 +326,7 @@ int main(int argc, char* argv[]) {
         auto restart_fn = [&]() {
             if (companion.isConnected()) {
                 keel::discard(companion.sendRequestRestartEngine());
-            } else if (!companion_mode) {
+            } else if (!companion_mode || !session.hasTerminalReplDelegate()) {
                 keel::discard(session.start(numkit_exe_hint.as_ref(), [&app]() {
                     app.WakeUp();
                 }));
@@ -318,7 +356,7 @@ int main(int argc, char* argv[]) {
             cwd_changed_fn(new_dir);
         };
         opts.on_auto_execute_changed = keel::FunctionRef<void(bool)>(auto_paste_fn);
-        if (companion.isConnected() || !companion_mode) {
+        if (companion.isConnected() || !companion_mode || !session.hasTerminalReplDelegate()) {
             opts.on_restart_engine = keel::FunctionRef<void()>(restart_fn);
         }
 
