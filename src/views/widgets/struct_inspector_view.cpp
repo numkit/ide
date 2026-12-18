@@ -12,12 +12,43 @@
 #include <guikit/overlays/modal.hpp>
 #include <guikit/surfaces/card.hpp>
 #include <guikit/text/text_util.hpp>
+#include <keel/bits.h>
 #include <keel/format.h>
+#include <keel/hash.h>
 #include <keel/math.h>
 #include <numkit/ide/value_formatter.hpp>
 #include <numkit/ide/views/widgets/matrix_grid_view.hpp>
 
 namespace numkit::ide {
+
+namespace {
+
+[[nodiscard]] keel::u64 computeStructArrayFitHash(
+    const InspectPathResponse& inspect,
+    keel::f32 mono_char_px
+) noexcept {
+    const keel::usize n_fields = inspect.fields.size();
+    const keel::usize n_elems = (n_fields > 0u)
+        ? (inspect.children.size() / n_fields)
+        : keel::as<keel::usize>(inspect.self_meta.numel);
+    const keel::usize scan_elems = keel::min<keel::usize>(n_elems, 256u);
+    keel::u64 h = keel::hash_u64(keel::hash_args(
+        n_fields,
+        inspect.self_meta.numel,
+        inspect.children.size(),
+        keel::bit_cast<keel::u32>(mono_char_px)
+    ));
+    for (keel::usize f = 0u; f < n_fields; ++f) {
+        h = keel::hash_u64(keel::hash_args(h, inspect.fields[f].as_ref()));
+    }
+    const keel::usize scan_children = keel::min<keel::usize>(scan_elems * n_fields, inspect.children.size());
+    for (keel::usize ci = 0u; ci < scan_children; ++ci) {
+        h = keel::hash_u64(keel::hash_args(h, inspect.children[ci].preview.as_ref()));
+    }
+    return h;
+}
+
+} // namespace
 
 StructInspectorView::~StructInspectorView() noexcept {
     if (m_alive) {
@@ -30,6 +61,8 @@ void StructInspectorView::resetForTarget() noexcept {
     m_sortAsc = true;
     m_errorMsg.clear();
     m_structArrayAutoWidths.clear();
+    m_structArrayAutoFit = false;
+    m_structArrayAutoFitHash = 0u;
     m_structArrayHiddenFields.clear();
     m_tableState.columnOrder.clear();
     ++m_structArrayColRev;
@@ -136,8 +169,26 @@ void StructInspectorView::autoFitStructArrayColumns(guikit::Context& ui, const I
             480.0f
         ));
     }
+    m_structArrayAutoFit = true;
+    m_structArrayAutoFitHash = computeStructArrayFitHash(inspect, m_monoCharPx);
     ++m_structArrayColRev;
     ui.RequestRepaint(2);
+}
+
+void StructInspectorView::resetStructArrayColumnWidths() noexcept {
+    m_structArrayAutoFit = false;
+    m_structArrayAutoFitHash = 0u;
+    m_structArrayAutoWidths.clear();
+    ++m_structArrayColRev;
+}
+
+void StructInspectorView::toggleStructArrayAutoFit(guikit::Context& ui, const InspectPathResponse& inspect) {
+    if (m_structArrayAutoFit) {
+        resetStructArrayColumnWidths();
+        ui.RequestRepaint(2);
+    } else {
+        autoFitStructArrayColumns(ui, inspect);
+    }
 }
 
 keel::f32 StructInspectorView::structArrayColumnWidthFor(
@@ -176,15 +227,18 @@ void StructInspectorView::emitStructArrayColumnsMenuItems(
         m_structArrayHiddenFields.clear();
         ++m_structArrayColRev;
     }
-    if (menu.Item("Auto-Fit Columns", {.disabled = (n_fields == 0u)})) {
-        autoFitStructArrayColumns(ui, inspect);
+    if (menu.Item("Auto-Fit Columns", {
+        .checked = m_structArrayAutoFit,
+        .hasCheck = true,
+        .disabled = (n_fields == 0u)
+    })) {
+        toggleStructArrayAutoFit(ui, inspect);
     }
     menu.Separator();
     if (menu.Item("Reset Default Columns")) {
         m_structArrayHiddenFields.clear();
-        m_structArrayAutoWidths.clear();
+        resetStructArrayColumnWidths();
         m_tableState.columnOrder.clear();
-        ++m_structArrayColRev;
     }
 }
 
@@ -234,15 +288,17 @@ void StructInspectorView::renderToolbarControls(
                     compact_labels,
                     (n_fields == 0u),
                     "Default field column width in characters (6..48)",
-                    "Auto-fit field columns to content"
+                    m_structArrayAutoFit
+                        ? "Disable auto-fit and restore default column width"
+                        : "Auto-fit field columns to content",
+                    m_structArrayAutoFit
                 );
                 if (cw_res.width_changed) {
-                    m_structArrayAutoWidths.clear();
-                    ++m_structArrayColRev;
+                    resetStructArrayColumnWidths();
                     ui.RequestRepaint(2);
                 }
                 if (cw_res.fit_clicked) {
-                    autoFitStructArrayColumns(ui, inspect);
+                    toggleStructArrayAutoFit(ui, inspect);
                 }
                 if (auto cmenu = guikit::MenuButton(ui, {
                     .text = "Columns",
@@ -502,6 +558,14 @@ void StructInspectorView::renderStructArray(
     const keel::usize n_elems = (n_fields > 0u)
         ? (inspect.children.size() / n_fields)
         : keel::as<keel::usize>(inspect.self_meta.numel);
+
+    if (m_structArrayAutoFit) {
+        m_monoCharPx = measureInspectorMonoCharPx(ui.GetCanvas(), m_monoCharPx);
+        const keel::u64 cur_hash = computeStructArrayFitHash(inspect, m_monoCharPx);
+        if (cur_hash != m_structArrayAutoFitHash || m_structArrayAutoWidths.size() != 2u + n_fields) {
+            autoFitStructArrayColumns(ui, inspect);
+        }
+    }
 
     keel::Array<guikit::TableColumn> cols;
     keel::Array<keel::usize> visible_field_indices;

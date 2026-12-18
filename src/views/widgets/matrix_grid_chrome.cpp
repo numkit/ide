@@ -114,11 +114,16 @@ void renderGridContextMenu(
                 }
             }
             menu.Separator();
-            if (menu.Item("Auto-Fit Visible Columns", {.disabled = (total_rows == 0u || total_cols == 0u)})) {
-                view.autoFitVisibleColumns(ui, meta);
+            if (menu.Item("Auto-Fit Columns", {
+                .checked = st.auto_fit_columns,
+                .hasCheck = true,
+                .disabled = (total_rows == 0u || total_cols == 0u)
+            })) {
+                view.toggleAutoFitColumns(ui, meta);
             }
             if (menu.Item("Reset Column Widths")) {
-                st.col_widths.clear();
+                view.resetColumnWidths();
+                ui.RequestRepaint(2);
             }
             return;
         }
@@ -151,11 +156,16 @@ void renderGridContextMenu(
             );
         }
         menu.Separator();
-        if (menu.Item("Auto-Fit Visible Columns", {.disabled = (total_rows == 0u || total_cols == 0u)})) {
-            view.autoFitVisibleColumns(ui, meta);
+        if (menu.Item("Auto-Fit Columns", {
+            .checked = st.auto_fit_columns,
+            .hasCheck = true,
+            .disabled = (total_rows == 0u || total_cols == 0u)
+        })) {
+            view.toggleAutoFitColumns(ui, meta);
         }
         if (menu.Item("Reset Column Widths")) {
-            st.col_widths.clear();
+            view.resetColumnWidths();
+            ui.RequestRepaint(2);
         }
     }
 }
@@ -445,7 +455,8 @@ InspectorColWidthToolbarResult renderInspectorColWidthControls(
     bool compact_labels,
     bool fit_disabled,
     keel::StringRef slider_tooltip,
-    keel::StringRef fit_tooltip
+    keel::StringRef fit_tooltip,
+    bool fit_active
 ) {
     InspectorColWidthToolbarResult res{};
     auto cw_scope = ui.IdScope("col_width_controls");
@@ -476,12 +487,15 @@ InspectorColWidthToolbarResult renderInspectorColWidthControls(
         .role = guikit::TextRole::CodeSmall,
         .variant = guikit::UiVariant::Secondary
     });
+    const bool active_on = fit_active && !fit_disabled;
     if (guikit::Button(ui, {
         .text = "Fit",
+        .active = active_on,
         .tooltip = fit_tooltip,
         .disabled = fit_disabled,
         .size = guikit::UiSize::Sm,
-        .style = guikit::ButtonStyle::Ghost
+        .style = active_on ? guikit::ButtonStyle::Soft : guikit::ButtonStyle::Ghost,
+        .variant = active_on ? guikit::UiVariant::Primary : guikit::UiVariant::Default
     })) {
         res.fit_clicked = true;
     }
@@ -733,14 +747,19 @@ void MatrixGridView::renderToolbarControls(
             ui,
             active_col_chars,
             compact_labels,
-            (total_rows == 0u || total_cols == 0u)
+            (total_rows == 0u || total_cols == 0u),
+            "Default column width in characters (6..48)",
+            st.auto_fit_columns
+                ? "Disable auto-fit and restore slider column width"
+                : "Auto-fit columns to content",
+            st.auto_fit_columns
         );
         if (cw_res.width_changed) {
-            st.col_widths.clear();
+            resetColumnWidths();
             ui.RequestRepaint(2);
         }
         if (cw_res.fit_clicked) {
-            autoFitVisibleColumns(ui, meta);
+            toggleAutoFitColumns(ui, meta);
         }
     }
 

@@ -34,7 +34,8 @@ struct InspectorColWidthToolbarResult {
     bool compact_labels,
     bool fit_disabled,
     keel::StringRef slider_tooltip = "Default column width in characters (6..48)",
-    keel::StringRef fit_tooltip = "Auto-fit visible columns to content"
+    keel::StringRef fit_tooltip = "Auto-fit columns to content",
+    bool fit_active = false
 );
 
 /// Specialized virtualized 2D/N-D matrix/cell grid widget:
@@ -114,6 +115,12 @@ public:
         bool current_is_cell_width_bucket = false;
         keel::f32 mono_char_px = 7.2f;
         keel::HashMap<keel::u64, keel::f32> col_widths{};
+        keel::HashMap<keel::u64, keel::f32> auto_col_widths{};
+        bool auto_fit_columns = false;
+        keel::f64 auto_fitted_sum_px = 0.0;
+        keel::f32 auto_default_col_px = 0.0f;
+        keel::u64 auto_fit_epoch_hash = 0u;
+        keel::u64 auto_fit_view_hash = 0u;
         bool resizing_col = false;
         keel::u64 resize_col_idx = 0u;
         keel::f32 resize_start_mouse_x = 0.0f;
@@ -240,6 +247,11 @@ public:
         m_state.scroll_row = 0.0;
         m_state.scroll_col = 0.0;
         m_state.col_widths.clear();
+        m_state.auto_col_widths.clear();
+        m_state.auto_fitted_sum_px = 0.0;
+        m_state.auto_default_col_px = 0.0f;
+        m_state.auto_fit_epoch_hash = 0u;
+        m_state.auto_fit_view_hash = 0u;
         cancelCellEdit();
     }
     void swapSliceAxes() noexcept {
@@ -268,9 +280,19 @@ public:
         m_state.stats_settings = settings;
     }
 
-    /// Auto-fits each currently visible column to its measured header and cell contents
-    /// (transient per-column override; does not modify persisted slider widths).
+    /// Enables reactive Auto-Fit mode and fits all columns covering the viewport immediately.
     void autoFitVisibleColumns(guikit::Context& ui, const WorkspaceVarEntry& meta);
+
+    /// Toggles reactive Auto-Fit mode on/off (restoring persisted slider width when turned off).
+    void toggleAutoFitColumns(guikit::Context& ui, const WorkspaceVarEntry& meta);
+
+    /// Auto-fits a single column into the manual per-column override map (e.g. header border double-click).
+    void autoFitSingleColumn(guikit::Context& ui, const WorkspaceVarEntry& meta, keel::u64 col);
+
+    /// Clears all manual overrides and disables reactive Auto-Fit mode.
+    void resetColumnWidths() noexcept;
+
+    [[nodiscard]] bool autoFitColumns() const noexcept { return m_state.auto_fit_columns; }
 
     [[nodiscard]] const InspectorColumnWidthSettings& columnWidthSettings() const noexcept {
         return m_state.col_width_settings;
@@ -281,8 +303,16 @@ public:
         m_state.col_width_settings = settings;
     }
     [[nodiscard]] keel::f32 columnWidthFor(keel::u64 col) const noexcept {
-        if (const keel::f32* found = m_state.col_widths.get(col)) {
-            return *found;
+        if (const keel::f32* manual = m_state.col_widths.get(col)) {
+            return *manual;
+        }
+        if (m_state.auto_fit_columns) {
+            if (const keel::f32* fitted = m_state.auto_col_widths.get(col)) {
+                return *fitted;
+            }
+            if (m_state.auto_default_col_px > 0.0f) {
+                return m_state.auto_default_col_px;
+            }
         }
         const keel::i32 base_chars = m_state.current_is_cell_width_bucket
             ? m_state.col_width_settings.cell_chars

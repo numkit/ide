@@ -69,6 +69,14 @@ enum class CopyScope : keel::u8 {
 void refreshMonoCharWidth(guikit::ICanvas* canvas, MatrixGridState& st) noexcept;
 [[nodiscard]] keel::f32 getDefaultColWidth(const MatrixGridState& st) noexcept;
 [[nodiscard]] keel::f32 getColWidth(const MatrixGridState& st, keel::u64 col) noexcept;
+void clearAutoFitCache(MatrixGridState& st) noexcept;
+void syncAutoFitColumns(
+    guikit::ICanvas* canvas,
+    const guikit::UiTheme& theme,
+    MatrixGridState& st,
+    const WorkspaceVarEntry& meta,
+    bool force_now
+);
 
 [[nodiscard]] keel::u64 computeLinearCellIndex(
     const SliceSpec& norm_slice,

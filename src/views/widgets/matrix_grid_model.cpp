@@ -1,7 +1,9 @@
 #include "matrix_grid_internal.hpp"
 
 #include <guikit/text/text_util.hpp>
+#include <keel/bits.h>
 #include <keel/format.h>
+#include <keel/hash.h>
 #include <keel/math.h>
 #include <keel/memory.h>
 
@@ -160,6 +162,9 @@ void refreshMonoCharWidth(guikit::ICanvas* canvas, MatrixGridState& st) noexcept
 }
 
 keel::f32 getDefaultColWidth(const MatrixGridState& st) noexcept {
+    if (st.auto_fit_columns && st.auto_default_col_px > 0.0f) {
+        return st.auto_default_col_px;
+    }
     const keel::i32 raw_chars = st.current_is_cell_width_bucket
         ? st.col_width_settings.cell_chars
         : st.col_width_settings.numeric_chars;
@@ -167,10 +172,23 @@ keel::f32 getDefaultColWidth(const MatrixGridState& st) noexcept {
 }
 
 keel::f32 getColWidth(const MatrixGridState& st, keel::u64 col) noexcept {
-    if (const keel::f32* found = st.col_widths.get(col)) {
-        return *found;
+    if (const keel::f32* manual = st.col_widths.get(col)) {
+        return *manual;
+    }
+    if (st.auto_fit_columns) {
+        if (const keel::f32* fitted = st.auto_col_widths.get(col)) {
+            return *fitted;
+        }
     }
     return getDefaultColWidth(st);
+}
+
+void clearAutoFitCache(MatrixGridState& st) noexcept {
+    st.auto_col_widths.clear();
+    st.auto_fitted_sum_px = 0.0;
+    st.auto_default_col_px = 0.0f;
+    st.auto_fit_epoch_hash = 0u;
+    st.auto_fit_view_hash = 0u;
 }
 
 keel::u64 computeLinearCellIndex(
@@ -388,7 +406,7 @@ void estimateHorizontalViewport(
         out_vis_cols = 1.0;
         return;
     }
-    if (st.col_widths.empty()) {
+    if (st.col_widths.empty() && (!st.auto_fit_columns || st.auto_col_widths.empty())) {
         out_vis_cols = keel::max(1.0, keel::as<keel::f64>(avail_w / def_w));
         out_need_h = (keel::as<keel::f64>(total_cols) * keel::as<keel::f64>(def_w)) >
                      (keel::as<keel::f64>(avail_w) + 0.5);
@@ -919,6 +937,7 @@ void applySliceAxes(
         st.scroll_col = 0.0;
     }
     st.col_widths.clear();
+    clearAutoFitCache(st);
     clearInlineEdit(st);
 }
 
@@ -969,6 +988,8 @@ void MatrixGridView::resetForTarget() noexcept {
     ++m_state.copy_seq;
     m_state.pending_clipboard_text.reset();
     m_state.col_widths.clear();
+    m_state.auto_fit_columns = false;
+    matrix_grid_detail::clearAutoFitCache(m_state);
     m_state.vscroll = {};
     m_state.hscroll = {};
     clearTableMeta();
@@ -1215,9 +1236,77 @@ void MatrixGridView::prepareFrame(
     }
 }
 
-void MatrixGridView::autoFitVisibleColumns(guikit::Context& ui, const WorkspaceVarEntry& meta) {
-    using namespace matrix_grid_detail;
-    State& st = m_state;
+namespace matrix_grid_detail {
+
+namespace {
+
+[[nodiscard]] bool measureColumnFitPx(
+    guikit::ICanvas* canvas,
+    MatrixGridState& st,
+    keel::u64 slice_key,
+    keel::u64 col,
+    keel::u64 first_row,
+    keel::u64 scan_end_row,
+    keel::f32 min_fit_px,
+    keel::Arena& scratch,
+    keel::f32& out_px
+) {
+    constexpr keel::f32 kGridCellPadTotal = 16.0f;
+    auto measureTextWidth = [canvas](keel::StringRef text, keel::f32 font_size, guikit::FontStyle style) -> keel::f32 {
+        return guikit::TextUtil::MeasureStyledWidth(text, font_size, canvas, style);
+    };
+
+    scratch.reset();
+    keel::f32 best_w = 0.0f;
+    if (st.table_mode && col < st.table_columns.size()) {
+        const TableColumnMeta& tc = st.table_columns[keel::as<keel::usize>(col)];
+        const keel::f32 name_w = measureTextWidth(tc.name.as_ref(), 11.5f, guikit::FontStyle::Bold) + kGridCellPadTotal;
+        const keel::StringRef sub = formatTableColSubtitle(tc, scratch);
+        const keel::f32 sub_w = measureTextWidth(sub, 10.0f, guikit::FontStyle::Regular) + kGridCellPadTotal;
+        best_w = keel::max(name_w, sub_w);
+    } else {
+        const keel::StringRef hdr_lbl = keel::format_arena(scratch, "{}", col + 1u);
+        best_w = measureTextWidth(hdr_lbl, 11.5f, guikit::FontStyle::Bold) + kGridCellPadTotal;
+    }
+
+    bool measured_any_cell = st.table_mode;
+    for (keel::u64 r = first_row; r < scan_end_row; ++r) {
+        keel::u32 lr = 0u;
+        keel::u32 lc = 0u;
+        const VarTileResponse* tile = lookupCellInCache(st, slice_key, r, col, lr, lc);
+        if (tile == nullptr) {
+            continue;
+        }
+        measured_any_cell = true;
+        scratch.reset();
+        const keel::StringRef cell_txt = formatTileCell(
+            *tile, lr, lc, st.notation, st.precision, scratch
+        );
+        if (!cell_txt.empty()) {
+            const keel::f32 cw = measureTextWidth(cell_txt, 12.0f, guikit::FontStyle::Monospace) + kGridCellPadTotal;
+            best_w = keel::max(best_w, cw);
+        }
+    }
+
+    if (!measured_any_cell) {
+        return false;
+    }
+    out_px = keel::clamp(keel::ceil(best_w), min_fit_px, kMaxColWidth);
+    return true;
+}
+
+} // namespace
+
+void syncAutoFitColumns(
+    guikit::ICanvas* canvas,
+    const guikit::UiTheme& theme,
+    MatrixGridState& st,
+    const WorkspaceVarEntry& meta,
+    bool force_now
+) {
+    if (!st.auto_fit_columns) {
+        return;
+    }
     st.slice = normalize_slice_spec(st.slice, meta.dims.as_ref(), st.current_page);
     syncPageFromSlice(st, meta);
 
@@ -1229,20 +1318,24 @@ void MatrixGridView::autoFitVisibleColumns(guikit::Context& ui, const WorkspaceV
         return;
     }
 
+    refreshMonoCharWidth(canvas, st);
     const keel::u64 slice_key = hash_slice_spec(st.slice);
     const keel::f32 col_hdr_h = activeColHeaderHeight(st);
-    guikit::ICanvas* canvas = ui.GetCanvas();
     const keel::u64 corner_rows = (st.table_mode && meta.dims.size() >= 2u) ? meta.dims[0u] : total_rows;
     const keel::u64 corner_cols = (st.table_mode && meta.dims.size() >= 2u) ? meta.dims[1u] : total_cols;
     const keel::f32 gutter_w = computeEffectiveGutterWidth(
         canvas, st, slice_key, total_rows, corner_rows, corner_cols
     );
-    const keel::f32 avail_w = (st.last_grid_bounds.w > gutter_w + 4.0f)
-        ? (st.last_grid_bounds.w - gutter_w)
-        : 800.0f;
+    const guikit::ScrollbarMetrics sm = theme.GetScrollbar(guikit::UiSize::Sm);
+    const keel::f32 sb_reserve = sm.trackWidth + sm.margin * 2.0f + 2.0f;
     const keel::f32 avail_h = (st.last_grid_bounds.h > col_hdr_h + 4.0f)
         ? (st.last_grid_bounds.h - col_hdr_h)
         : 400.0f;
+    const keel::f64 est_vis_rows = keel::max(1.0, keel::as<keel::f64>(avail_h / kRowHeight));
+    const bool need_v = total_rows > keel::as<keel::u64>(est_vis_rows);
+    const keel::f32 avail_w = (st.last_grid_bounds.w > gutter_w + 4.0f)
+        ? keel::max(1.0f, st.last_grid_bounds.w - gutter_w - (need_v ? sb_reserve : 0.0f))
+        : 800.0f;
 
     const keel::f64 base_row_f = keel::floor(keel::clamp(
         st.scroll_row, 0.0, keel::as<keel::f64>(total_rows - 1u)
@@ -1251,62 +1344,183 @@ void MatrixGridView::autoFitVisibleColumns(guikit::Context& ui, const WorkspaceV
     const keel::u64 max_vis_rows = keel::as<keel::u64>(keel::ceil(avail_h / kRowHeight)) + 2u;
     const keel::u64 scan_end_row = keel::min(total_rows, first_row + keel::min<keel::u64>(max_vis_rows, 128u));
 
-    keel::u64 first_col = 0u;
-    keel::u64 last_col = 0u;
-    keel::f32 dummy_off = 0.0f;
-    computeColumnRangeX(st, total_cols, avail_w, first_col, last_col, dummy_off);
+    const keel::u64 epoch_hash = keel::hash_u64(keel::hash_args(
+        st.cache.generation(),
+        slice_key,
+        keel::to_underlying(st.notation),
+        st.precision,
+        st.table_mode,
+        st.table_columns.size(),
+        keel::bit_cast<keel::u32>(st.mono_char_px)
+    ));
+    if (epoch_hash != st.auto_fit_epoch_hash) {
+        st.auto_col_widths.clear();
+        st.auto_fitted_sum_px = 0.0;
+        st.auto_default_col_px = 0.0f;
+        st.auto_fit_epoch_hash = epoch_hash;
+        st.auto_fit_view_hash = 0u;
+    }
 
-    refreshMonoCharWidth(canvas, st);
+    keel::u64 base_col = keel::min<keel::u64>(
+        keel::as<keel::u64>(keel::max(0.0, st.scroll_col)),
+        total_cols - 1u
+    );
+    const keel::f64 frac = keel::clamp(st.scroll_col - keel::as<keel::f64>(base_col), 0.0, 0.9999);
+    const keel::u64 scroll_col_q = keel::as<keel::u64>(
+        keel::max(0.0, keel::floor(st.scroll_col * 8.0))
+    );
+    const keel::u64 view_hash = keel::hash_u64(keel::hash_args(
+        epoch_hash,
+        st.cache.completedCount(),
+        first_row,
+        scan_end_row,
+        scroll_col_q,
+        keel::bit_cast<keel::u32>(avail_w),
+        keel::bit_cast<keel::u32>(avail_h)
+    ));
+    if (!force_now && view_hash == st.auto_fit_view_hash) {
+        return;
+    }
+
     const keel::f32 min_fit_px = inspectorCharsToPx(kMinInspectorColChars, st.mono_char_px);
-    constexpr keel::f32 kGridCellPadTotal = 16.0f;
-    auto measureTextWidth = [canvas](keel::StringRef text, keel::f32 font_size, guikit::FontStyle style) -> keel::f32 {
-        return guikit::TextUtil::MeasureStyledWidth(text, font_size, canvas, style);
+    keel::Arena scratch(8192u);
+    auto fitOneCol = [&](keel::u64 c) {
+        keel::f32 fitted = 0.0f;
+        if (!measureColumnFitPx(canvas, st, slice_key, c, first_row, scan_end_row, min_fit_px, scratch, fitted)) {
+            return;
+        }
+        if (const keel::f32* prev = st.auto_col_widths.get(c)) {
+            const keel::f32 next_w = keel::max(*prev, fitted);
+            st.auto_fitted_sum_px += keel::as<keel::f64>(next_w - *prev);
+            st.auto_col_widths.put(c, next_w);
+        } else {
+            st.auto_fitted_sum_px += keel::as<keel::f64>(fitted);
+            st.auto_col_widths.put(c, fitted);
+        }
+        st.auto_default_col_px = keel::clamp(
+            keel::ceil(keel::as<keel::f32>(
+                st.auto_fitted_sum_px / keel::as<keel::f64>(st.auto_col_widths.size())
+            )),
+            min_fit_px,
+            kMaxColWidth
+        );
     };
 
-    keel::Arena scratch(8192u);
-    for (keel::u64 c = first_col; c <= last_col && c < total_cols; ++c) {
-        scratch.reset();
-        keel::f32 best_w = 0.0f;
-        if (st.table_mode && c < st.table_columns.size()) {
-            const TableColumnMeta& tc = st.table_columns[keel::as<keel::usize>(c)];
-            const keel::f32 name_w = measureTextWidth(tc.name.as_ref(), 11.5f, guikit::FontStyle::Bold) + kGridCellPadTotal;
-            const keel::StringRef sub = formatTableColSubtitle(tc, scratch);
-            const keel::f32 sub_w = measureTextWidth(sub, 10.0f, guikit::FontStyle::Regular) + kGridCellPadTotal;
-            best_w = keel::max(name_w, sub_w);
-        } else {
-            const keel::StringRef hdr_lbl = keel::format_arena(scratch, "{}", c + 1u);
-            best_w = measureTextWidth(hdr_lbl, 11.5f, guikit::FontStyle::Bold) + kGridCellPadTotal;
+    // Greedy forward horizon scan accumulating newly fitted widths so revealed columns shrink immediately.
+    keel::f32 accum_x = 0.0f;
+    keel::u64 scanned = 0u;
+    for (keel::u64 c = base_col; c < total_cols && scanned < 256u; ++c, ++scanned) {
+        fitOneCol(c);
+        const keel::f32 cw = getColWidth(st, c);
+        if (c == base_col) {
+            accum_x = -keel::as<keel::f32>(frac) * cw;
         }
-
-        bool measured_any_cell = st.table_mode;
-        for (keel::u64 r = first_row; r < scan_end_row; ++r) {
-            keel::u32 lr = 0u;
-            keel::u32 lc = 0u;
-            const VarTileResponse* tile = lookupCellInCache(st, slice_key, r, c, lr, lc);
-            if (tile == nullptr) {
-                continue;
-            }
-            measured_any_cell = true;
-            scratch.reset();
-            const keel::StringRef cell_txt = formatTileCell(
-                *tile, lr, lc, st.notation, st.precision, scratch
-            );
-            if (!cell_txt.empty()) {
-                const keel::f32 cw = measureTextWidth(cell_txt, 12.0f, guikit::FontStyle::Monospace) + kGridCellPadTotal;
-                best_w = keel::max(best_w, cw);
-            }
-        }
-
-        if (measured_any_cell) {
-            const keel::f32 fitted = keel::clamp(
-                keel::ceil(best_w),
-                min_fit_px,
-                kMaxColWidth
-            );
-            st.col_widths.put(c, fitted);
+        const bool was_beyond = (accum_x >= avail_w);
+        accum_x += cw;
+        if (was_beyond) {
+            break;
         }
     }
+
+    // Clamp scroll_col when shrinking revealed extra space, backfill newly exposed left columns, and re-clamp.
+    bool need_h = false;
+    keel::f64 est_vis_cols = 1.0;
+    estimateHorizontalViewport(st, total_cols, avail_w, need_h, est_vis_cols);
+    keel::f64 max_c = need_h ? keel::max(0.0, keel::as<keel::f64>(total_cols) - est_vis_cols) : 0.0;
+    if (st.scroll_col > max_c) {
+        st.scroll_col = max_c;
+        const keel::u64 new_base = keel::min<keel::u64>(
+            keel::as<keel::u64>(keel::max(0.0, st.scroll_col)),
+            total_cols - 1u
+        );
+        if (new_base < base_col) {
+            const keel::u64 backfill_start = (base_col - new_base > 256u) ? (base_col - 256u) : new_base;
+            for (keel::u64 c = backfill_start; c < base_col; ++c) {
+                fitOneCol(c);
+            }
+            estimateHorizontalViewport(st, total_cols, avail_w, need_h, est_vis_cols);
+            max_c = need_h ? keel::max(0.0, keel::as<keel::f64>(total_cols) - est_vis_cols) : 0.0;
+            if (st.scroll_col > max_c) {
+                st.scroll_col = max_c;
+            }
+        }
+    }
+
+    const keel::u64 final_scroll_q = keel::as<keel::u64>(
+        keel::max(0.0, keel::floor(st.scroll_col * 8.0))
+    );
+    st.auto_fit_view_hash = keel::hash_u64(keel::hash_args(
+        epoch_hash,
+        st.cache.completedCount(),
+        first_row,
+        scan_end_row,
+        final_scroll_q,
+        keel::bit_cast<keel::u32>(avail_w),
+        keel::bit_cast<keel::u32>(avail_h)
+    ));
+}
+
+} // namespace matrix_grid_detail
+
+void MatrixGridView::resetColumnWidths() noexcept {
+    m_state.auto_fit_columns = false;
+    m_state.col_widths.clear();
+    matrix_grid_detail::clearAutoFitCache(m_state);
+}
+
+void MatrixGridView::autoFitVisibleColumns(guikit::Context& ui, const WorkspaceVarEntry& meta) {
+    m_state.col_widths.clear();
+    matrix_grid_detail::clearAutoFitCache(m_state);
+    m_state.auto_fit_columns = true;
+    matrix_grid_detail::syncAutoFitColumns(ui.GetCanvas(), ui.GetTheme(), m_state, meta, /*force_now=*/true);
     ui.RequestRepaint(2);
+}
+
+void MatrixGridView::toggleAutoFitColumns(guikit::Context& ui, const WorkspaceVarEntry& meta) {
+    if (m_state.auto_fit_columns) {
+        resetColumnWidths();
+        ui.RequestRepaint(2);
+    } else {
+        autoFitVisibleColumns(ui, meta);
+    }
+}
+
+void MatrixGridView::autoFitSingleColumn(guikit::Context& ui, const WorkspaceVarEntry& meta, keel::u64 col) {
+    using namespace matrix_grid_detail;
+    State& st = m_state;
+    st.slice = normalize_slice_spec(st.slice, meta.dims.as_ref(), st.current_page);
+    syncPageFromSlice(st, meta);
+
+    keel::u64 total_rows = 0u;
+    keel::u64 total_cols = 0u;
+    keel::u64 total_slices = 1u;
+    resolveSliceShape(st, meta, total_rows, total_cols, total_slices);
+    if (total_rows == 0u || col >= total_cols) {
+        return;
+    }
+
+    guikit::ICanvas* canvas = ui.GetCanvas();
+    refreshMonoCharWidth(canvas, st);
+    const keel::u64 slice_key = hash_slice_spec(st.slice);
+    const keel::f32 col_hdr_h = activeColHeaderHeight(st);
+    const keel::f32 avail_h = (st.last_grid_bounds.h > col_hdr_h + 4.0f)
+        ? (st.last_grid_bounds.h - col_hdr_h)
+        : 400.0f;
+    const keel::f64 base_row_f = keel::floor(keel::clamp(
+        st.scroll_row, 0.0, keel::as<keel::f64>(total_rows - 1u)
+    ));
+    const keel::u64 first_row = keel::as<keel::u64>(base_row_f);
+    const keel::u64 max_vis_rows = keel::as<keel::u64>(keel::ceil(avail_h / kRowHeight)) + 2u;
+    const keel::u64 scan_end_row = keel::min(total_rows, first_row + keel::min<keel::u64>(max_vis_rows, 128u));
+
+    const keel::f32 min_fit_px = inspectorCharsToPx(kMinInspectorColChars, st.mono_char_px);
+    keel::Arena scratch(8192u);
+    keel::f32 fitted = 0.0f;
+    if (measureColumnFitPx(canvas, st, slice_key, col, first_row, scan_end_row, min_fit_px, scratch, fitted)) {
+        st.col_widths.put(col, fitted);
+        st.resizing_col = false;
+        ui.RequestRepaint(2);
+    }
 }
 
 } // namespace numkit::ide

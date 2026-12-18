@@ -7467,8 +7467,229 @@ int main() {
         eco_app.session().stop();
     }
 
+    // ── Test 34: Reactive Virtualized Matrix Auto-Fit (Greedy Horizon, Cross-Tile, High-Water Epoch & Toggle) ──
+    {
+        IdeApp fit_app;
+        CHECK(fit_app.startEngine(numkit_exe.as_ref()));
+        guikit::TestDriver fit_drv({1440.0f, 840.0f});
+        fit_drv.Mount([&fit_app](guikit::Context& ui) {
+            fit_app.render(ui, nullptr);
+        }, 2u);
+
+        CHECK(pumpUntil(fit_drv, fit_app, [&]() {
+            return fit_app.session().isConnected();
+        }, 5000ULL));
+
+        keel::discard(fit_app.session().eval(
+            "L_fit = zeros(128, 160); "
+            "L_fit(1, 2) = 1234567.8901; "
+            "L_fit(90, 3) = -9876543.2109; "
+            "L_fit(1, 70) = 555555.4444;"
+        ));
+        CHECK(pumpUntil(fit_drv, fit_app, [&]() {
+            if (fit_app.session().isBusy()) return false;
+            const auto ws = fit_app.session().workspace();
+            for (keel::usize i = 0u; i < ws.size(); ++i) {
+                if (ws[i].name == "L_fit") return true;
+            }
+            return false;
+        }, 5000ULL));
+
+        fit_app.workspaceModal().view().setColumnWidthSettings({28, 28});
+        fit_app.workspaceModal().openVariable("L_fit");
+        CHECK(pumpUntil(fit_drv, fit_app, [&]() {
+            const InspectorDocument* doc = fit_app.workspaceModal().activeDocument();
+            return doc && doc->has_data && doc->root_name == "L_fit" &&
+                   fit_drv.Exists("1234567.8901") && fit_drv.Exists("Fit");
+        }, 5000ULL));
+
+        const keel::f32 wide_w = fit_app.workspaceModal().activeDocument()->matrix_view.columnWidthFor(0u);
+        CHECK(wide_w >= 180.0f);
+
+        // 34a. Clicking `Fit` shrinks ALL newly revealed columns (well beyond initial 6-7 cols at WIDTH=28)
+        //      and updates unvisited far column baseline instead of leaving WIDTH=28.
+        CHECK(fit_drv.Click("Fit"));
+        fit_drv.Settle(3u);
+        {
+            const InspectorDocument* doc = fit_app.workspaceModal().activeDocument();
+            CHECK(doc != nullptr && doc->matrix_view.autoFitColumns());
+            if (doc != nullptr) {
+                const keel::f32 w0 = doc->matrix_view.columnWidthFor(0u);
+                const keel::f32 w1 = doc->matrix_view.columnWidthFor(1u);
+                CHECK(w0 < 100.0f);
+                CHECK(w1 > w0 + 20.0f);
+                for (keel::u64 c = 2u; c <= 14u; ++c) {
+                    CHECK(doc->matrix_view.columnWidthFor(c) < 100.0f);
+                }
+                CHECK(doc->matrix_view.columnWidthFor(150u) < 120.0f);
+            }
+            // Persisted slider WIDTH stays untouched
+            CHECK(fit_app.workspaceModal().view().columnWidthSettings().numeric_chars == 28);
+        }
+
+        // 34b. Horizontal scroll across 64-column tile boundary auto-fits newly loaded tile (col 69 = 555555.4444)
+        {
+            InspectorDocument* doc = fit_app.workspaceModal().activeDocument();
+            CHECK(doc != nullptr);
+            if (doc != nullptr) {
+                doc->matrix_view.setScrollCol(65.0);
+                CHECK(pumpUntil(fit_drv, fit_app, [&]() {
+                    return fit_drv.Exists("555555.4444");
+                }, 5000ULL));
+                fit_drv.Settle(2u);
+                const keel::f32 w68 = doc->matrix_view.columnWidthFor(68u);
+                const keel::f32 w69 = doc->matrix_view.columnWidthFor(69u);
+                CHECK(w68 < 100.0f);
+                CHECK(w69 > w68 + 15.0f);
+            }
+        }
+
+        // 34c. Vertical scroll monotonic high-water mark (zero breathing) & Precision epoch reset
+        {
+            InspectorDocument* doc = fit_app.workspaceModal().activeDocument();
+            CHECK(doc != nullptr);
+            if (doc != nullptr) {
+                doc->matrix_view.setScrollCol(0.0);
+                fit_drv.Settle(2u);
+                const keel::f32 w2_before = doc->matrix_view.columnWidthFor(2u);
+                CHECK(w2_before < 100.0f);
+
+                doc->matrix_view.setScrollRow(80.0);
+                CHECK(pumpUntil(fit_drv, fit_app, [&]() {
+                    return fit_drv.Exists("-9876543.2109");
+                }, 5000ULL));
+                fit_drv.Settle(2u);
+                const keel::f32 w2_expanded = doc->matrix_view.columnWidthFor(2u);
+                CHECK(w2_expanded > w2_before + 20.0f);
+
+                // Scrolling back up must NOT shrink col 2 within the same format epoch
+                doc->matrix_view.setScrollRow(0.0);
+                fit_drv.Settle(3u);
+                CHECK(keel::abs(doc->matrix_view.columnWidthFor(2u) - w2_expanded) < 0.1f);
+
+                // Changing precision resets epoch and shrinks wide col 2 tightly to 1 decimal place
+                // (col 0 holding `0.0000` is already at or near `kMinInspectorColChars = 6` min_fit_px).
+                const keel::f32 w0_prec4 = doc->matrix_view.columnWidthFor(0u);
+                doc->matrix_view.setPrecision(1);
+                fit_drv.Settle(3u);
+                CHECK(doc->matrix_view.columnWidthFor(0u) <= w0_prec4);
+                CHECK(doc->matrix_view.columnWidthFor(2u) < w2_expanded - 20.0f);
+            }
+        }
+
+        // 34d. Clicking `Fit` again toggles Auto-Fit OFF and restores WIDTH=28
+        CHECK(fit_drv.Click("Fit"));
+        fit_drv.Settle(2u);
+        {
+            const InspectorDocument* doc = fit_app.workspaceModal().activeDocument();
+            CHECK(doc != nullptr && !doc->matrix_view.autoFitColumns());
+            if (doc != nullptr) {
+                CHECK(keel::abs(doc->matrix_view.columnWidthFor(0u) - wide_w) < 1.0f);
+            }
+        }
+
+        // 34e. Right-edge backfill clamp & symmetric ±4 px header-border double-click single-column auto-fit
+        {
+            keel::discard(fit_app.session().eval(
+                "S_fit = zeros(8, 10); S_fit(1, 2) = 123456789.0 + 0.1234;"
+            ));
+            CHECK(pumpUntil(fit_drv, fit_app, [&]() {
+                if (fit_app.session().isBusy()) return false;
+                const auto ws = fit_app.session().workspace();
+                for (keel::usize i = 0u; i < ws.size(); ++i) {
+                    if (ws[i].name == "S_fit") return true;
+                }
+                return false;
+            }, 5000ULL));
+            fit_app.workspaceModal().view().setColumnWidthSettings({28, 28});
+            fit_app.workspaceModal().openVariable("S_fit");
+            CHECK(pumpUntil(fit_drv, fit_app, [&]() {
+                const InspectorDocument* doc = fit_app.workspaceModal().activeDocument();
+                return doc && doc->has_data && doc->root_name == "S_fit" &&
+                       fit_drv.Exists("123456789.1234") && fit_drv.Exists("Fit");
+            }, 5000ULL));
+
+            InspectorDocument* doc = fit_app.workspaceModal().activeDocument();
+            CHECK(doc != nullptr);
+            if (doc != nullptr) {
+                doc->matrix_view.setScrollCol(5.0);
+                fit_drv.Settle(2u);
+                CHECK(fit_drv.Click("Fit"));
+                fit_drv.Settle(3u);
+                CHECK(doc->matrix_view.autoFitColumns());
+                CHECK(doc->matrix_view.scrollCol() == 0.0);
+                CHECK(doc->matrix_view.columnWidthFor(0u) < 100.0f);
+                CHECK(doc->matrix_view.columnWidthFor(1u) > doc->matrix_view.columnWidthFor(0u) + 20.0f);
+
+                // Toggle Fit OFF, then double-click +2.5 px RIGHT of col 0's right border
+                // (`DrawTextBox` records `text_box = {cell_rect.x + 6.0f, cell_rect.y, cw - 12.0f, 24.0f}` of `S_fit(1, 2)`).
+                CHECK(fit_drv.Click("Fit"));
+                fit_drv.Settle(2u);
+                const keel::f32 col0_wide = doc->matrix_view.columnWidthFor(0u);
+                CHECK(col0_wide >= 180.0f);
+                const guikit::Rect cell_ref = fit_drv.GetBounds("123456789.1234");
+                CHECK(cell_ref.w > 1.0f);
+                CHECK(keel::abs(cell_ref.h - 24.0f) < 0.5f);
+                const keel::f32 col0_right_x = cell_ref.x - 6.0f;
+                const keel::f32 hdr_center_y = cell_ref.y - 13.0f;
+                fit_drv.DoubleClick({col0_right_x + 2.5f, hdr_center_y});
+                fit_drv.Settle(2u);
+                CHECK(doc->matrix_view.columnWidthFor(0u) < 100.0f);
+                CHECK(keel::abs(doc->matrix_view.columnWidthFor(1u) - col0_wide) < 1.0f);
+            }
+        }
+
+        // 34f. Reactive StructArray (List) Auto-Fit updates automatically on workspace field mutation
+        {
+            keel::discard(fit_app.session().eval("sa_fit = struct('tag', {'a', 'b'});"));
+            CHECK(pumpUntil(fit_drv, fit_app, [&]() {
+                if (fit_app.session().isBusy()) return false;
+                const auto ws = fit_app.session().workspace();
+                for (keel::usize i = 0u; i < ws.size(); ++i) {
+                    if (ws[i].name == "sa_fit") return true;
+                }
+                return false;
+            }, 5000ULL));
+            fit_app.workspaceModal().view().setColumnWidthSettings({28, 28});
+            fit_app.workspaceModal().openVariable("sa_fit");
+            CHECK(pumpUntil(fit_drv, fit_app, [&]() {
+                const InspectorDocument* doc = fit_app.workspaceModal().activeDocument();
+                return doc && doc->has_data && doc->root_name == "sa_fit" &&
+                       doc->inspect_data.node_kind == InspectNodeKind::StructArray &&
+                       fit_drv.Exists("tag");
+            }, 5000ULL));
+            if (fit_drv.Exists("List")) {
+                keel::discard(fit_drv.Click("List"));
+                fit_drv.Settle(2u);
+            }
+            CHECK(fit_drv.Click("Fit"));
+            fit_drv.Settle(2u);
+
+            const InspectorColumnWidthSettings cw28{28, 28};
+            keel::f32 w_tag_short = 0.0f;
+            {
+                const InspectorDocument* doc = fit_app.workspaceModal().activeDocument();
+                CHECK(doc != nullptr && doc->struct_view.structArrayAutoFit());
+                if (doc != nullptr) {
+                    w_tag_short = doc->struct_view.structArrayColumnWidthFor(2u, cw28);
+                }
+            }
+
+            keel::discard(fit_app.session().eval(
+                "sa_fit(2).tag = 'an_extra_long_struct_array_field_value_after_mutation';"
+            ));
+            CHECK(pumpUntil(fit_drv, fit_app, [&]() {
+                const InspectorDocument* doc = fit_app.workspaceModal().activeDocument();
+                if (!doc || fit_app.session().isBusy()) return false;
+                return doc->struct_view.structArrayColumnWidthFor(2u, cw28) > w_tag_short + 80.0f;
+            }, 5000ULL));
+        }
+
+        fit_app.session().stop();
+    }
+
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 33 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 34 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

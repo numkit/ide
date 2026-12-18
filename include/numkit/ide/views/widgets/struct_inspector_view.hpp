@@ -55,8 +55,11 @@ public:
 
     [[nodiscard]] VarTableSortKey sortKey() const noexcept { return m_sortKey; }
 
-    /// Computes transient per-column widths for `StructArray` based on headers and visible/preview rows.
+    /// Computes reactive per-column widths for `StructArray` based on headers and visible/preview rows.
     void autoFitStructArrayColumns(guikit::Context& ui, const InspectPathResponse& inspect);
+    void toggleStructArrayAutoFit(guikit::Context& ui, const InspectPathResponse& inspect);
+    void resetStructArrayColumnWidths() noexcept;
+    [[nodiscard]] bool structArrayAutoFit() const noexcept { return m_structArrayAutoFit; }
 
     /// Returns the effective width (auto-fit override or default) for column `col` of `StructArray`.
     [[nodiscard]] keel::f32 structArrayColumnWidthFor(
@@ -120,6 +123,8 @@ private:
     keel::u64 m_tableResetRev = 0u;
 
     keel::Array<keel::f32> m_structArrayAutoWidths{};
+    bool m_structArrayAutoFit = false;
+    keel::u64 m_structArrayAutoFitHash = 0u;
     keel::Array<keel::String> m_structArrayHiddenFields{};
     keel::u64 m_structArrayColRev = 0u;
     keel::f32 m_monoCharPx = 7.2f;

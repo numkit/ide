@@ -60,6 +60,7 @@ void TileCache::completeRequest(keel::u32 req_id, VarTileResponse tile) {
         if (m_entries[i].key == *matched) {
             m_entries[i].tile = keel::move(tile);
             m_entries[i].stamp = ++m_lruStamp;
+            ++m_completedCount;
             return;
         }
     }
@@ -76,6 +77,7 @@ void TileCache::completeRequest(keel::u32 req_id, VarTileResponse tile) {
         m_entries[victim].key = *matched;
         m_entries[victim].stamp = ++m_lruStamp;
         m_entries[victim].tile = keel::move(tile);
+        ++m_completedCount;
         return;
     }
 
@@ -84,6 +86,7 @@ void TileCache::completeRequest(keel::u32 req_id, VarTileResponse tile) {
     ce.stamp = ++m_lruStamp;
     ce.tile = keel::move(tile);
     m_entries.push_back(keel::move(ce));
+    ++m_completedCount;
 }
 
 void TileCache::clearPending(keel::u32 req_id) noexcept {
@@ -97,6 +100,7 @@ void TileCache::clearPending(keel::u32 req_id) noexcept {
 
 void TileCache::invalidateAll() noexcept {
     ++m_generation;
+    ++m_completedCount;
     m_entries.clear();
     m_pending.clear();
 }

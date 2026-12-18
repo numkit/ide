@@ -223,6 +223,11 @@ void MatrixGridView::render(
         const guikit::ScrollbarStyleTokens sb_style = theme_pre.scrollbarStyle;
         const keel::f32 sb_reserve = sb_metrics.trackWidth + sb_metrics.margin * 2.0f + 2.0f;
 
+        // Sync reactive auto-fit widths before requesting visible tiles or drawing so newly revealed columns fetch & render immediately.
+        if (st.auto_fit_columns) {
+            syncAutoFitColumns(ui.GetCanvas(), theme_pre, st, meta, /*force_now=*/false);
+        }
+
         // Pre-request visible tiles using previous frame grid bounds so tiles arrive ASAP.
         if (st.last_grid_bounds.w > gutter_w + 4.0f && st.last_grid_bounds.h > col_hdr_h + 4.0f) {
             const keel::f32 data_w = keel::max(1.0f, st.last_grid_bounds.w - gutter_w - sb_reserve);
@@ -248,9 +253,11 @@ void MatrixGridView::render(
                     .clip = true,
                     .contentHash = keel::hash_u64(keel::hash_args(
                         st.cache.generation(),
+                        st.cache.completedCount(),
                         slice_key,
                         keel::to_underlying(st.notation),
                         st.precision,
+                        st.auto_fit_columns,
                         theme_pre.palette.inputBackground,
                         theme_pre.palette.accent
                     )),
@@ -734,13 +741,18 @@ void MatrixGridView::render(
             const keel::f32 row_sub_off = -keel::as<keel::f32>(st.scroll_row - keel::floor(st.scroll_row)) * kRowHeight;
 
             if (st.resizing_col) {
-                if (ui.IsMouseDown()) {
-                    const keel::f32 new_w = keel::clamp(
-                        st.resize_start_width + (mouse.x - st.resize_start_mouse_x),
-                        kMinColWidth,
-                        kMaxColWidth
-                    );
-                    st.col_widths.put(st.resize_col_idx, new_w);
+                if (ui.IsMouseDoubleClicked()) {
+                    st.resizing_col = false;
+                } else if (ui.IsMouseDown()) {
+                    const keel::f32 delta_x = mouse.x - st.resize_start_mouse_x;
+                    if (keel::abs(delta_x) > 0.5f || st.col_widths.get(st.resize_col_idx) != nullptr) {
+                        const keel::f32 new_w = keel::clamp(
+                            st.resize_start_width + delta_x,
+                            kMinColWidth,
+                            kMaxColWidth
+                        );
+                        st.col_widths.put(st.resize_col_idx, new_w);
+                    }
                     ui.SetCursor(guikit::CursorType::ResizeEW);
                     ui.RequestRepaint(1);
                 } else {
@@ -776,14 +788,22 @@ void MatrixGridView::render(
                     keel::f32 cl = 0.0f;
                     keel::f32 cr = 0.0f;
                     if (findColAtX(st, mouse.x - body_rect.x, first_col, total_cols, col_sub_off, hit_c, cl, cr)) {
+                        const keel::f32 abs_left = body_rect.x + cl;
                         const keel::f32 abs_right = body_rect.x + cr;
-                        if (keel::abs(mouse.x - abs_right) <= 4.0f) {
+                        const bool near_right = keel::abs(mouse.x - abs_right) <= 4.0f;
+                        const bool near_left = (hit_c > first_col) && (abs_left >= body_rect.x) &&
+                                               (keel::abs(mouse.x - abs_left) <= 4.0f);
+                        if (near_right || near_left) {
+                            const keel::u64 border_col = near_right ? hit_c : (hit_c - 1u);
                             ui.SetCursor(guikit::CursorType::ResizeEW);
-                            if (ui.IsMouseClicked()) {
+                            if (ui.IsMouseDoubleClicked()) {
+                                autoFitSingleColumn(ui, meta, border_col);
+                                ui.ConsumeMouseClick();
+                            } else if (ui.IsMouseClicked()) {
                                 st.resizing_col = true;
-                                st.resize_col_idx = hit_c;
+                                st.resize_col_idx = border_col;
                                 st.resize_start_mouse_x = mouse.x;
-                                st.resize_start_width = getColWidth(st, hit_c);
+                                st.resize_start_width = getColWidth(st, border_col);
                                 ui.ConsumeMouseClick();
                             }
                         } else if (st.table_mode && ui.IsMouseDoubleClicked() && table_drill.on_drill_column) {

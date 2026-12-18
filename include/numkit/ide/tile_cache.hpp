@@ -64,6 +64,7 @@ public:
     void invalidateAll() noexcept;
 
     [[nodiscard]] keel::u64 generation() const noexcept { return m_generation; }
+    [[nodiscard]] keel::u64 completedCount() const noexcept { return m_completedCount; }
 
 private:
     struct CachedEntry {
@@ -79,6 +80,7 @@ private:
 
     keel::u64 m_generation = 1u;
     keel::u64 m_lruStamp = 0u;
+    keel::u64 m_completedCount = 0u;
     keel::Array<CachedEntry> m_entries{};
     keel::Array<PendingEntry> m_pending{};
 };
