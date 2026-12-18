@@ -12,6 +12,7 @@
 #include <guikit/surfaces/box.hpp>
 #include <guikit/surfaces/card.hpp>
 #include <guikit/surfaces/header_bar.hpp>
+#include <guikit/surfaces/status_bar.hpp>
 #include <guikit/surfaces/toolbar.hpp>
 #include <keel/format.h>
 #include <numkit/ide/value_formatter.hpp>
@@ -1391,7 +1392,7 @@ void WorkspaceView::render(
                     )) {
                     m_savedListStatsMask = 0u;
                 }
-                m_workspaceTable.renderStatusBar(ui, session);
+                m_workspaceTable.renderStatusBar(ui, session, opts.window_metrics_text);
             }
         } else {
         InspectorDocument& doc = *m_doc;
@@ -1564,6 +1565,17 @@ void WorkspaceView::render(
                     .variant = guikit::UiVariant::Danger
                 });
             }
+            if (auto sb = guikit::StatusBar(ui, {.size = guikit::UiSize::Sm})) {
+                sb.Segment({
+                    .text = "Error",
+                    .dotColor = ui.GetTheme().GetSemanticAccent(guikit::UiVariant::Danger),
+                    .priority = 10
+                });
+                sb.Spacer();
+                if (!opts.window_metrics_text.empty()) {
+                    sb.Segment({.text = opts.window_metrics_text, .priority = -1});
+                }
+            }
         } else if (!doc.has_data) {
             if (auto load_box = guikit::Box(ui, {
                 .direction = guikit::FlexDirection::Column,
@@ -1576,6 +1588,13 @@ void WorkspaceView::render(
                     .role = guikit::TextRole::BodySmall,
                     .variant = guikit::UiVariant::Muted
                 });
+            }
+            if (auto sb = guikit::StatusBar(ui, {.size = guikit::UiSize::Sm})) {
+                sb.Segment({.text = "Loading...", .priority = 10});
+                sb.Spacer();
+                if (!opts.window_metrics_text.empty()) {
+                    sb.Segment({.text = opts.window_metrics_text, .priority = -1});
+                }
             }
         } else {
             auto pushDrillStep = [&doc, &scheduleNav](InspectStep step) {
@@ -1598,7 +1617,9 @@ void WorkspaceView::render(
                     {},
                     !doc.path.empty() || !opts.can_escape_close,
                     !session.isConnected(),
-                    false
+                    false,
+                    {},
+                    opts.window_metrics_text
                 );
             } else if (uses_table_grid) {
                 MatrixGridView::TableDrillCallbacks td{};
@@ -1637,7 +1658,8 @@ void WorkspaceView::render(
                     !doc.path.empty() || !opts.can_escape_close,
                     !session.isConnected(),
                     false,
-                    keel::move(td)
+                    keel::move(td),
+                    opts.window_metrics_text
                 );
             } else if (uses_array_grid) {
                 const StepKind drill_kind = (doc.inspect_data.node_kind == InspectNodeKind::CellArray)
@@ -1654,7 +1676,9 @@ void WorkspaceView::render(
                     },
                     !doc.path.empty() || !opts.can_escape_close,
                     true,
-                    false
+                    false,
+                    {},
+                    opts.window_metrics_text
                 );
             } else {
                 if (auto struct_box = guikit::Box(ui, {
@@ -1675,6 +1699,66 @@ void WorkspaceView::render(
                         m_listColsMask,
                         pushDrillStep
                     );
+                }
+                if (auto sb = guikit::StatusBar(ui, {.size = guikit::UiSize::Sm})) {
+                    keel::Arena& arena = ui.GetArena();
+                    keel::StringRef summary_text;
+                    switch (doc.inspect_data.node_kind) {
+                        case InspectNodeKind::StructScalar: {
+                            const keel::usize nf = doc.inspect_data.children.size();
+                            summary_text = ui.Format("{} {}", nf, nf == 1u ? "field" : "fields");
+                            break;
+                        }
+                        case InspectNodeKind::StructArray: {
+                            const keel::usize nf = doc.inspect_data.fields.size();
+                            const keel::usize ne = (nf > 0u)
+                                ? (doc.inspect_data.children.size() / nf)
+                                : keel::as<keel::usize>(doc.inspect_data.self_meta.numel);
+                            summary_text = ui.Format(
+                                "{} {}, {} {}",
+                                ne, ne == 1u ? "element" : "elements",
+                                nf, nf == 1u ? "field" : "fields"
+                            );
+                            break;
+                        }
+                        case InspectNodeKind::CellArray: {
+                            const keel::usize ne = doc.inspect_data.children.size();
+                            summary_text = ui.Format("{} {}", ne, ne == 1u ? "element" : "elements");
+                            break;
+                        }
+                        case InspectNodeKind::Table: {
+                            const keel::usize nc = doc.inspect_data.children.size();
+                            summary_text = ui.Format("{} {}", nc, nc == 1u ? "column" : "columns");
+                            break;
+                        }
+                        case InspectNodeKind::MatrixOrScalar:
+                        default:
+                            summary_text = "Ready";
+                            break;
+                    }
+                    sb.Segment({.text = summary_text, .priority = 10});
+                    sb.Separator();
+                    sb.Segment({
+                        .text = ui.Format("{} {}", formatDims(doc.inspect_data.self_meta.dims, arena), doc.inspect_data.self_meta.class_name),
+                        .priority = 5
+                    });
+                    sb.Separator();
+                    sb.Segment({
+                        .text = formatBytes(doc.inspect_data.self_meta.bytes, arena),
+                        .priority = 4
+                    });
+                    if (!session.isConnected()) {
+                        sb.Separator();
+                        sb.Segment({
+                            .text = "Disconnected",
+                            .dotColor = ui.GetTheme().GetSemanticAccent(guikit::UiVariant::Danger),
+                            .priority = 6
+                        });
+                    }
+                    sb.Spacer();
+                    if (!opts.window_metrics_text.empty()) {
+                        sb.Segment({.text = opts.window_metrics_text, .priority = -1});
+                    }
                 }
             }
         }

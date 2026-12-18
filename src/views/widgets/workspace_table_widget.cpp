@@ -442,7 +442,8 @@ bool WorkspaceTableWidget::renderTable(
 
 void WorkspaceTableWidget::renderStatusBar(
     guikit::Context& ui,
-    const EngineSession& session
+    const EngineSession& session,
+    keel::StringRef window_metrics_text
 ) const {
     const keel::ArrayRef<WorkspaceVarEntry> all_vars = session.workspace();
     keel::Array<keel::usize> visible_idx;
@@ -459,6 +460,14 @@ void WorkspaceTableWidget::renderStatusBar(
 
     keel::Arena& arena = ui.GetArena();
     if (auto sb = guikit::StatusBar(ui, {.size = guikit::UiSize::Sm})) {
+        if (!session.isConnected()) {
+            sb.Segment({
+                .text = "Disconnected",
+                .dotColor = ui.GetTheme().GetSemanticAccent(guikit::UiVariant::Danger),
+                .priority = 10
+            });
+            sb.Separator();
+        }
         const keel::usize total_n = all_vars.size();
         const keel::usize vis_n = visible_idx.size();
         const bool filtered = !m_filter.empty();
@@ -502,10 +511,12 @@ void WorkspaceTableWidget::renderStatusBar(
         }
 
         sb.Spacer();
-        sb.Segment({
-            .text = "Double-click or Enter to inspect",
-            .priority = -2
-        });
+        if (!window_metrics_text.empty()) {
+            sb.Segment({
+                .text = window_metrics_text,
+                .priority = -1
+            });
+        }
     }
 }
 

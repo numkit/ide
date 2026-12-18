@@ -144,7 +144,8 @@ void MatrixGridView::render(
     bool can_escape_back,
     bool read_only,
     bool render_internal_chrome,
-    TableDrillCallbacks table_drill
+    TableDrillCallbacks table_drill,
+    keel::StringRef window_metrics_text
 ) {
     using namespace matrix_grid_detail;
     prepareFrame(session, root_name, path, meta);
@@ -983,7 +984,8 @@ void MatrixGridView::render(
         renderGridStatusBar(
             ui, session, st, meta,
             slice_key, total_rows, total_cols,
-            show_numeric_toolbar, is_drillable, effective_read_only, can_escape_back
+            show_numeric_toolbar, is_drillable, effective_read_only, can_escape_back,
+            window_metrics_text
         );
     }
 }

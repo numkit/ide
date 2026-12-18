@@ -32,6 +32,7 @@ struct TerminalViewOptions {
     bool show_close_button = false;
     bool is_fullscreen = false;
     bool show_disconnected_banner = true;
+    keel::StringRef window_metrics_text{};
     guikit::AxisSize width{guikit::SizeMode::Stretch};
     guikit::AxisSize height{guikit::SizeMode::Stretch};
     guikit::Border border{.width = 0.0f, .radius = 0.0f};
@@ -81,6 +82,12 @@ private:
     WorkingDirBar m_ownedWdBar{};
     FolderPickerDialog m_ownedFolderPicker{};
     TerminalFilterMode m_filterMode = TerminalFilterMode::All;
+    const guikit::ConsoleBuffer* m_cachedLineBuf = nullptr;
+    keel::u64 m_cachedLineRev = 0u;
+    keel::usize m_cachedTotalLines = 0u;
+    TerminalFilterMode m_cachedFilterMode = TerminalFilterMode::All;
+    keel::usize m_cachedVisibleLines = 0u;
+    bool m_lineCountCacheValid = false;
 };
 
 } // namespace numkit::ide

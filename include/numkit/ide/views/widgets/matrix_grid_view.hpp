@@ -192,7 +192,8 @@ public:
         bool can_escape_back = false,
         bool read_only = false,
         bool render_internal_chrome = true,
-        TableDrillCallbacks table_drill = {}
+        TableDrillCallbacks table_drill = {},
+        keel::StringRef window_metrics_text = {}
     );
 
     /// Exports the currently displayed 2D slice asynchronously to `file_path` in the given format.

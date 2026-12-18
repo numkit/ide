@@ -319,17 +319,58 @@ void TerminalView::render(
                 : (paused ? keel::StringRef("Paused (K>>)") : (busy ? keel::StringRef("Busy") : keel::StringRef("Ready")));
             sb.Segment({.text = state_text, .dotColor = led, .priority = 10});
             sb.Separator();
-            sb.Segment({.text = ui.Format("{} lines", session.consoleBuffer().LineCount())});
+
+            const guikit::ConsoleBuffer& cbuf = session.consoleBuffer();
+            const keel::usize total_lines = cbuf.LineCount();
+            keel::StringRef lines_text;
+            if (m_filterMode == TerminalFilterMode::All) {
+                lines_text = ui.Format("{} {}", total_lines, total_lines == 1u ? "line" : "lines");
+            } else {
+                const keel::u64 cur_rev = cbuf.Revision();
+                if (!m_lineCountCacheValid ||
+                    m_cachedLineBuf != &cbuf ||
+                    m_cachedLineRev != cur_rev ||
+                    m_cachedTotalLines != total_lines ||
+                    m_cachedFilterMode != m_filterMode) {
+                    const keel::u8 mask = filterMaskForMode(m_filterMode);
+                    keel::usize vis_lines = 0u;
+                    for (keel::usize i = 0u; i < total_lines; ++i) {
+                        if ((guikit::ConsoleEntryFilterBit(cbuf.Line(i).kind) & mask) != 0u) {
+                            ++vis_lines;
+                        }
+                    }
+                    m_cachedLineBuf = &cbuf;
+                    m_cachedLineRev = cur_rev;
+                    m_cachedTotalLines = total_lines;
+                    m_cachedFilterMode = m_filterMode;
+                    m_cachedVisibleLines = vis_lines;
+                    m_lineCountCacheValid = true;
+                }
+                lines_text = ui.Format(
+                    "{} of {} {}",
+                    m_cachedVisibleLines,
+                    total_lines,
+                    total_lines == 1u ? "line" : "lines"
+                );
+            }
+            sb.Segment({.text = lines_text, .priority = 5});
 
             const keel::f32 zm = m_console.terminalZoom();
             if (keel::abs(zm - 1.0f) >= 0.01f) {
                 sb.Separator();
-                sb.Segment({.text = ui.Format("{}%", keel::round_i32(zm * 100.0f))});
+                if (sb.Action({
+                    .text = ui.Format("{}%", keel::round_i32(zm * 100.0f)),
+                    .tooltip = "Reset zoom to 100%",
+                    .priority = 2
+                })) {
+                    session.consoleBuffer().SetZoom(1.0f);
+                    m_console.setTerminalZoom(1.0f);
+                }
             }
 
             sb.Spacer();
-            if (!session.cwd().empty()) {
-                sb.Segment({.text = session.cwd(), .priority = -1});
+            if (!opts.window_metrics_text.empty()) {
+                sb.Segment({.text = opts.window_metrics_text, .priority = -1});
             }
         }
     }

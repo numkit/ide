@@ -273,7 +273,8 @@ void renderGridStatusBar(
     bool show_numeric_toolbar,
     bool is_drillable,
     bool effective_read_only,
-    bool can_escape_back
+    bool can_escape_back,
+    keel::StringRef window_metrics_text = {}
 );
 
 void renderInlinePlotStub(

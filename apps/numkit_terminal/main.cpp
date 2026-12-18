@@ -312,6 +312,7 @@ int main(int argc, char* argv[]) {
         opts.show_working_dir_bar = true;
         opts.show_disconnected_banner = true;
         opts.window = &app;
+        opts.window_metrics_text = app.GetMetrics().GetStatusString();
         opts.on_location_click = keel::FunctionRef<void(keel::StringRef, keel::u32, keel::u32)>(loc_click_fn);
         opts.on_cwd_changed = [&](keel::StringRef new_dir) {
             cwd_changed_fn(new_dir);

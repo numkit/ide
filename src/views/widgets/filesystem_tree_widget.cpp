@@ -409,7 +409,8 @@ void FilesystemTreeWidget::render(
     bool modal_layout,
     keel::FunctionRef<void()> on_open_filesystem,
     keel::FunctionRef<void()> on_fs_mutated,
-    keel::FunctionRef<void(keel::StringRef)> on_cwd_changed
+    keel::FunctionRef<void(keel::StringRef)> on_cwd_changed,
+    keel::StringRef window_metrics_text
 ) {
     syncToCwdIfNeeded(session);
 
@@ -1429,10 +1430,12 @@ void FilesystemTreeWidget::render(
                     });
                 }
                 sb.Spacer();
-                sb.Segment({
-                    .text = "Double-click folder to enter, file to open",
-                    .priority = -2
-                });
+                if (!window_metrics_text.empty()) {
+                    sb.Segment({
+                        .text = window_metrics_text,
+                        .priority = -1
+                    });
+                }
             }
         }
     }

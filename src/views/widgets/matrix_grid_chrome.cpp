@@ -17,6 +17,7 @@
 #include <guikit/overlays/context_menu.hpp>
 #include <guikit/style/state_color.hpp>
 #include <guikit/surfaces/box.hpp>
+#include <guikit/surfaces/status_bar.hpp>
 #include <keel/format.h>
 #include <keel/math.h>
 
@@ -170,15 +171,10 @@ void renderGridStatusBar(
     bool show_numeric_toolbar,
     bool is_drillable,
     bool effective_read_only,
-    bool can_escape_back
+    bool can_escape_back,
+    keel::StringRef window_metrics_text
 ) {
-    guikit::Separator(ui);
-    if (auto sbar = guikit::Row(ui, {
-        .gap = 8.0f,
-        .padding = guikit::Padding::Symmetric(10.0f, 4.0f),
-        .align = guikit::Alignment::Center,
-        .width = guikit::SizeMode::Stretch
-    })) {
+    if (auto sb = guikit::StatusBar(ui, {.size = guikit::UiSize::Sm})) {
         keel::Arena& arena = ui.GetArena();
 
         // Left: active cell exact value OR multi-cell selection summary
@@ -197,17 +193,9 @@ void renderGridStatusBar(
                 const keel::String p1 = st.table_mode && c1 < st.table_columns.size()
                     ? keel::format("{}({})", st.table_columns[keel::as<keel::usize>(c1)].name, r1 + 1u)
                     : formatSliceCoord(st.slice, meta.dims.as_ref(), r1, c1);
-                guikit::Text(
-                    ui,
-                    ui.Format("{}..{}", p0, p1),
-                    {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Secondary}
-                );
-                guikit::Text(ui, "|", {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Muted});
-                guikit::Text(
-                    ui,
-                    ui.Format("Sel {}x{}", sr, sc),
-                    {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Secondary}
-                );
+                sb.Segment({.text = ui.Format("{}..{}", p0, p1), .priority = 10});
+                sb.Separator();
+                sb.Segment({.text = ui.Format("Sel {}x{}", sr, sc), .priority = 8});
             } else {
                 keel::u32 lr = 0u;
                 keel::u32 lc = 0u;
@@ -243,58 +231,52 @@ void renderGridStatusBar(
                         }
                     }
                 }
-                guikit::Text(ui, cell_info.as_ref(), {
-                    .role = guikit::TextRole::CodeSmall,
-                    .variant = guikit::UiVariant::Secondary
-                });
+                sb.Segment({.text = cell_info.as_ref(), .priority = 10});
             }
         } else {
-            guikit::Text(ui, "(empty)", {
-                .role = guikit::TextRole::CodeSmall,
-                .variant = guikit::UiVariant::Muted
-            });
+            sb.Segment({.text = "(empty)", .priority = 10});
         }
 
         if (!st.mutation_error.empty()) {
-            guikit::Tag(ui, st.mutation_error.as_ref(), {
-                .size = guikit::UiSize::Xs,
-                .variant = guikit::UiVariant::Danger
+            sb.Separator();
+            sb.Segment({
+                .text = st.mutation_error.as_ref(),
+                .color = guikit::StateColor{ui.GetTheme().GetSemanticAccent(guikit::UiVariant::Danger)},
+                .priority = 9
             });
         }
 
-        guikit::Spacer(ui);
-
-        // Right: NaN warning | dims & class | bytes | read/write or Disconnected | shortcuts tooltip
         if (show_numeric_toolbar && st.active_stats.has_nan) {
-            guikit::Tag(ui, "NaN", {
-                .size = guikit::UiSize::Xs,
-                .variant = guikit::UiVariant::Warning
+            sb.Separator();
+            sb.Segment({
+                .text = "NaN",
+                .color = guikit::StateColor{ui.GetTheme().GetSemanticAccent(guikit::UiVariant::Warning)},
+                .priority = 7
             });
         }
 
-        guikit::Text(
-            ui,
-            ui.Format("{} {}", formatDims(meta.dims, arena), meta.class_name),
-            {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Muted}
-        );
-        guikit::Text(ui, "|", {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Muted});
-        guikit::Text(
-            ui,
-            formatBytes(meta.bytes, arena),
-            {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Muted}
-        );
-        guikit::Text(ui, "|", {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Muted});
+        sb.Separator();
+        sb.Segment({
+            .text = ui.Format("{} {}", formatDims(meta.dims, arena), meta.class_name),
+            .priority = 5
+        });
+        sb.Separator();
+        sb.Segment({
+            .text = formatBytes(meta.bytes, arena),
+            .priority = 4
+        });
+        sb.Separator();
         if (!session.isConnected()) {
-            guikit::Tag(ui, "Disconnected", {
-                .size = guikit::UiSize::Xs,
-                .variant = guikit::UiVariant::Danger
+            sb.Segment({
+                .text = "Disconnected",
+                .dotColor = ui.GetTheme().GetSemanticAccent(guikit::UiVariant::Danger),
+                .priority = 6
             });
         } else {
-            guikit::Text(
-                ui,
-                effective_read_only ? "read-only" : "read/write",
-                {.role = guikit::TextRole::CodeSmall, .variant = guikit::UiVariant::Muted}
-            );
+            sb.Segment({
+                .text = effective_read_only ? "read-only" : "read/write",
+                .priority = 6
+            });
         }
 
         const keel::StringRef copy_sc = ui.ActionShortcut(guikit::KeyAction::Copy);
@@ -310,13 +292,18 @@ void renderGridStatusBar(
                 : (can_escape_back
                     ? ui.Format("Arrows: navigate | Enter / F2 / Double-click: edit | {}: copy | Esc: back", copy_key)
                     : ui.Format("Arrows: navigate | Enter / F2 / Double-click: edit | {}: copy | Esc: close", copy_key)));
-        keel::discard(guikit::Button(ui, {
+        sb.Separator();
+        sb.Segment({
             .icon = guikit::Icon::Info(),
-            .square = true,
             .tooltip = shortcut_tip,
-            .size = guikit::UiSize::Xs,
-            .style = guikit::ButtonStyle::Ghost
-        }));
+            .priority = 1
+        });
+
+        sb.Spacer();
+
+        if (!window_metrics_text.empty()) {
+            sb.Segment({.text = window_metrics_text, .priority = -1});
+        }
     }
 }
 

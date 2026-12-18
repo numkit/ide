@@ -26,6 +26,7 @@ struct FiguresViewOptions {
     bool show_fullscreen_button = false;
     bool show_close_button = false;
     bool is_fullscreen = false;
+    keel::StringRef window_metrics_text{};
     guikit::AxisSize width{guikit::SizeMode::Stretch};
     guikit::AxisSize height{guikit::SizeMode::Stretch};
     guikit::Border border{.width = 0.0f, .radius = 0.0f};

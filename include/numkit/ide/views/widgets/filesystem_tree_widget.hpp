@@ -63,7 +63,8 @@ public:
         bool modal_layout = false,
         keel::FunctionRef<void()> on_open_filesystem = {},
         keel::FunctionRef<void()> on_fs_mutated = {},
-        keel::FunctionRef<void(keel::StringRef)> on_cwd_changed = {}
+        keel::FunctionRef<void(keel::StringRef)> on_cwd_changed = {},
+        keel::StringRef window_metrics_text = {}
     );
 
     [[nodiscard]] bool isSubModalOpen() const noexcept {

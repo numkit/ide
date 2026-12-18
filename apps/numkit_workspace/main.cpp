@@ -223,6 +223,7 @@ int main(int argc, char* argv[]) {
         opts.bind_to_window = use_csd;
         opts.show_var_switcher = true;
         opts.can_escape_close = false;
+        opts.window_metrics_text = app.GetMetrics().GetStatusString();
         if (!active_engine_ep.empty() && !self_exe.empty()) {
             opts.on_open_var_in_window = [&](keel::StringRef var_name) {
                 spawnChildWorkspace(var_name);

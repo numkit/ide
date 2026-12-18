@@ -258,6 +258,7 @@ int main(int argc, char* argv[]) {
         opts.bind_to_window = use_csd;
         opts.show_disconnected_banner = had_session_binding;
         opts.window = &app;
+        opts.window_metrics_text = app.GetMetrics().GetStatusString();
         opts.on_open_file = [&](keel::StringRef full_path) {
             app.AllowForegroundTransfer();
             if (companion.sendOpenFile(full_path)) {

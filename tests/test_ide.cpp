@@ -5095,7 +5095,7 @@ int main() {
                 drv.Settle(2u);
                 // Workspace page StatusBar immediately reflects filtered count (`2 of N variables`)
                 CHECK(drv.ContainsText("2 of "));
-                CHECK(drv.ContainsText("Double-click or Enter to inspect"));
+                CHECK(!drv.ContainsText("Double-click or Enter to inspect"));
                 // Release focus from the filter input before testing Escape / row navigation later
                 drv.GetContext().ClearFocus();
                 drv.Settle(1u);
@@ -5362,7 +5362,7 @@ int main() {
                 CHECK(drv.ContainsText("Group: None"));
                 CHECK(drv.Exists("from_files_modal.m"));
                 CHECK(drv.Exists("enter_from_files.m"));
-                CHECK(drv.ContainsText("Double-click folder to enter, file to open"));
+                CHECK(!drv.ContainsText("Double-click folder to enter, file to open"));
 
                 // Double-clicking `from_files_modal.m` opens it in Editor and dismisses FilesPanel automatically
                 const guikit::Rect file_row_r = drv.GetBounds("from_files_modal.m");
@@ -7010,6 +7010,97 @@ int main() {
                 }, 2u);
                 CHECK(gpu_drv.ContainsText("Engine: Idle | CPU: 62.5% | GPU: 73.4% | RAM: 512.0 MB"));
                 gpu_sess.stop();
+            }
+        }
+
+        // 32c. Unified companion status bars (Terminal, Filesystem, Workspace, Figures):
+        //      no redundant path or static hint clutter; standalone `window_metrics_text` renders cleanly on the right.
+        {
+            const keel::StringRef kFakeMetrics = "60 FPS | CPU: 0.42 ms (0.3%) | GPU: 0.80 ms (5% budget) | RAM: 32.1 MB";
+            const keel::StringRef kFakeCwd = "C:/Synthetic/UniqueCwdPath";
+
+            EngineSession stub_sess;
+            stub_sess.syncCwdLocal(kFakeCwd);
+            stub_sess.consoleBuffer().AppendOutput("out line 1");
+            stub_sess.consoleBuffer().AppendCommand(">> ", "x = 1;");
+
+            // TerminalView: cwd omitted, filtered line count shown, zoom badge resets to 100%, metrics rendered
+            {
+                TerminalView tv;
+                tv.setFilterMode(TerminalFilterMode::ProblemsOnly);
+                tv.console().setTerminalZoom(1.5f);
+                stub_sess.consoleBuffer().SetZoom(1.5f);
+                guikit::TestDriver tv_drv({1280.0f, 360.0f});
+                tv_drv.Mount([&](guikit::Context& ui) {
+                    TerminalViewOptions vopts;
+                    vopts.show_title_bar = false;
+                    vopts.show_working_dir_bar = false;
+                    vopts.window_metrics_text = kFakeMetrics;
+                    tv.render(ui, stub_sess, vopts);
+                }, 2u);
+                CHECK(!tv_drv.ContainsText(kFakeCwd));
+                CHECK(tv_drv.ContainsText("0 of 2 lines"));
+                CHECK(tv_drv.ContainsText("150%"));
+                CHECK(tv_drv.ContainsText(kFakeMetrics));
+                stub_sess.consoleBuffer().AppendWarning("warn 1");
+                tv_drv.Settle(2u);
+                CHECK(tv_drv.ContainsText("1 of 3 lines"));
+                CHECK(tv_drv.Click("150%"));
+                tv_drv.Settle(2u);
+                CHECK(keel::abs(tv.console().terminalZoom() - 1.0f) < 0.01f);
+                CHECK(!tv_drv.ContainsText("150%"));
+            }
+
+            // FilesystemView: static hint removed, metrics rendered
+            {
+                FilesystemView fv;
+                guikit::TestDriver fv_drv({1280.0f, 360.0f});
+                fv_drv.Mount([&](guikit::Context& ui) {
+                    FilesystemViewOptions vopts;
+                    vopts.show_title_bar = false;
+                    vopts.window_metrics_text = kFakeMetrics;
+                    fv.render(ui, stub_sess, vopts);
+                }, 2u);
+                CHECK(!fv_drv.ContainsText("Double-click folder to enter, file to open"));
+                CHECK(fv_drv.ContainsText(kFakeMetrics));
+            }
+
+            // WorkspaceView (root table): static hint removed, metrics rendered
+            {
+                WorkspaceView wv;
+                wv.openWorkspace();
+                guikit::TestDriver wv_drv({1280.0f, 360.0f});
+                wv_drv.Mount([&](guikit::Context& ui) {
+                    WorkspaceViewOptions vopts;
+                    vopts.show_title_bar = false;
+                    vopts.window_metrics_text = kFakeMetrics;
+                    wv.render(ui, stub_sess, vopts);
+                }, 2u);
+                CHECK(!wv_drv.ContainsText("Double-click or Enter to inspect"));
+                CHECK(wv_drv.ContainsText("Disconnected"));
+                CHECK(wv_drv.ContainsText(kFakeMetrics));
+            }
+
+            // FiguresView (gallery overview & empty figure): static hint removed, metrics rendered
+            {
+                FiguresView figv;
+                figv.openOverview();
+                guikit::TestDriver fig_drv({1280.0f, 360.0f});
+                fig_drv.Mount([&](guikit::Context& ui) {
+                    FiguresViewOptions vopts;
+                    vopts.show_title_bar = false;
+                    vopts.window_metrics_text = kFakeMetrics;
+                    figv.render(ui, stub_sess, vopts);
+                }, 2u);
+                CHECK(!fig_drv.ContainsText("Click card to inspect figure"));
+                CHECK(!fig_drv.ContainsText("Wheel: Zoom"));
+                CHECK(fig_drv.ContainsText("Disconnected"));
+                CHECK(fig_drv.ContainsText("0 figures"));
+                CHECK(fig_drv.ContainsText(kFakeMetrics));
+
+                figv.openFigure(1, -1);
+                fig_drv.Settle(2u);
+                CHECK(fig_drv.ContainsText(kFakeMetrics));
             }
         }
     }

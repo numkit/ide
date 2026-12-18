@@ -186,7 +186,8 @@ void FiguresGalleryWidget::render(
     guikit::Context& ui,
     EngineSession& session,
     bool compact_layout,
-    const FiguresGalleryCallbacks& cb
+    const FiguresGalleryCallbacks& cb,
+    keel::StringRef window_metrics_text
 ) {
     const guikit::ThemePalette& pal = ui.GetTheme().palette;
     const keel::ArrayRef<WireFigureSummary> all_figs = session.figures();
@@ -688,12 +689,29 @@ void FiguresGalleryWidget::render(
 
         if (!compact_layout) {
             if (auto sb = guikit::StatusBar(ui, {.size = guikit::UiSize::Sm})) {
-                sb.Segment({
-                    .text = ui.Format(
+                if (!session.isConnected()) {
+                    sb.Segment({
+                        .text = "Disconnected",
+                        .dotColor = ui.GetTheme().GetSemanticAccent(guikit::UiVariant::Danger),
+                        .priority = 10
+                    });
+                    sb.Separator();
+                }
+                const keel::usize total_figs = all_figs.size();
+                const keel::StringRef fig_count_text = !m_filter.empty()
+                    ? ui.Format(
+                        "{} of {} {}",
+                        visible_fig_indices.size(),
+                        total_figs,
+                        total_figs == 1u ? "figure" : "figures"
+                    )
+                    : ui.Format(
                         "{} {}",
-                        all_figs.size(),
-                        all_figs.size() == 1u ? "figure" : "figures"
-                    ),
+                        total_figs,
+                        total_figs == 1u ? "figure" : "figures"
+                    );
+                sb.Segment({
+                    .text = fig_count_text,
                     .priority = 10
                 });
                 if (session.currentFigureId() > 0) {
@@ -716,10 +734,12 @@ void FiguresGalleryWidget::render(
                     });
                 }
                 sb.Spacer();
-                sb.Segment({
-                    .text = "Click card to inspect figure",
-                    .priority = -2
-                });
+                if (!window_metrics_text.empty()) {
+                    sb.Segment({
+                        .text = window_metrics_text,
+                        .priority = -1
+                    });
+                }
             }
         }
 

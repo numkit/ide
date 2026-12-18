@@ -161,6 +161,7 @@ int main(int argc, char* argv[]) {
         opts.show_title_bar = use_csd;
         opts.bind_to_window = use_csd;
         opts.show_fig_switcher = true;
+        opts.window_metrics_text = app.GetMetrics().GetStatusString();
         if (companion.isConnected()) {
             opts.on_restart_engine = keel::FunctionRef<void()>(on_restart_fn);
         }

@@ -1794,7 +1794,8 @@ void FiguresView::render(
                             dispatchPopout(fid, -1, false);
                         }
                     }
-                }
+                },
+                opts.window_metrics_text
             );
             return;
         }
@@ -1972,7 +1973,19 @@ void FiguresView::render(
                 );
             }
             if (auto sb = guikit::StatusBar(ui, {.size = guikit::UiSize::Sm})) {
-                sb.Segment({.text = !session.isConnected() ? "Disconnected" : "Empty figure", .priority = 10});
+                if (!session.isConnected()) {
+                    sb.Segment({
+                        .text = "Disconnected",
+                        .dotColor = ui.GetTheme().GetSemanticAccent(guikit::UiVariant::Danger),
+                        .priority = 10
+                    });
+                } else {
+                    sb.Segment({.text = !m_hasData ? "Loading..." : "Empty figure", .priority = 10});
+                }
+                sb.Spacer();
+                if (!opts.window_metrics_text.empty()) {
+                    sb.Segment({.text = opts.window_metrics_text, .priority = -1});
+                }
             }
             return;
         }
@@ -2535,7 +2548,13 @@ void FiguresView::render(
 
         // ── 5. Bottom Live Coordinates & LOD StatusBar ──────────────────────
         if (auto sb = guikit::StatusBar(ui, {.size = guikit::UiSize::Sm})) {
-            if (m_hasHoverReadout) {
+            if (!session.isConnected()) {
+                sb.Segment({
+                    .text = "Disconnected",
+                    .dotColor = ui.GetTheme().GetSemanticAccent(guikit::UiVariant::Danger),
+                    .priority = 10
+                });
+            } else if (m_hasHoverReadout) {
                 const WireAxesData* hax = findWireAxes(m_hoverAxesId);
                 const bool is_polar_hover = (hax != nullptr) && hax->polar;
                 sb.Segment({
@@ -2553,19 +2572,20 @@ void FiguresView::render(
                 });
             } else {
                 sb.Segment({
-                    .text = "Ready — Wheel: Zoom | Drag: Pan | Shift+Drag: Box Zoom | Double-click: Home",
-                    .priority = 1
+                    .text = "Ready",
+                    .dotColor = ui.GetTheme().GetSemanticAccent(guikit::UiVariant::Success),
+                    .priority = 10
                 });
             }
 
-            sb.Spacer();
-
             if (cur_subplot_focused && !visual_axes_order.empty()) {
+                sb.Separator();
                 sb.Segment({
                     .text = ui.Format("Subplot {} of {}", focused_visual_idx + 1u, visual_axes_order.size()),
                     .priority = 8
                 });
             } else if (visual_axes_order.size() > 1u) {
+                sb.Separator();
                 sb.Segment({
                     .text = ui.Format("{} subplots", visual_axes_order.size()),
                     .priority = 5
@@ -2589,23 +2609,24 @@ void FiguresView::render(
             }
 
             if (!m_statusBanner.empty()) {
-                if (visual_axes_order.size() > 1u) {
-                    sb.Separator();
-                }
+                sb.Separator();
                 sb.Segment({
                     .text = m_statusBanner.as_ref(),
                     .priority = 9
                 });
             } else if (total_pts > 0u) {
-                if (visual_axes_order.size() > 1u) {
-                    sb.Separator();
-                }
+                sb.Separator();
                 sb.Segment({
                     .text = any_decimated
-                        ? ui.Format("({} pts → {} LOD)", total_pts, render_pts)
-                        : ui.Format("({} pts)", total_pts),
+                        ? ui.Format("{} pts → {} LOD", total_pts, render_pts)
+                        : ui.Format("{} {}", total_pts, total_pts == 1u ? "pt" : "pts"),
                     .priority = 7
                 });
+            }
+
+            sb.Spacer();
+            if (!opts.window_metrics_text.empty()) {
+                sb.Segment({.text = opts.window_metrics_text, .priority = -1});
             }
         }
     }

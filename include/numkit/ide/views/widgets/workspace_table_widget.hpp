@@ -48,7 +48,8 @@ public:
     /// Renders a compact bottom summary status bar (variable count, filtered subset, byte footprint, selection).
     void renderStatusBar(
         guikit::Context& ui,
-        const EngineSession& session
+        const EngineSession& session,
+        keel::StringRef window_metrics_text = {}
     ) const;
 
     [[nodiscard]] SortKey sortKey() const noexcept { return m_sortKey; }

@@ -221,7 +221,8 @@ void FilesystemView::render(
             /*modal_layout=*/true,
             {},
             opts.on_fs_mutated,
-            keel::FunctionRef<void(keel::StringRef)>(tree_cwd_changed_fn)
+            keel::FunctionRef<void(keel::StringRef)>(tree_cwd_changed_fn),
+            opts.window_metrics_text
         );
         ui.PopId();
     }

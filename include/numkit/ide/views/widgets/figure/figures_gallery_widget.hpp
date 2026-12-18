@@ -49,7 +49,8 @@ public:
         guikit::Context& ui,
         EngineSession& session,
         bool compact_layout,
-        const FiguresGalleryCallbacks& cb = {}
+        const FiguresGalleryCallbacks& cb = {},
+        keel::StringRef window_metrics_text = {}
     );
 
     [[nodiscard]] keel::u32 columns() const noexcept { return m_columns; }
