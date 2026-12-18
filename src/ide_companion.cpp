@@ -22,6 +22,8 @@ namespace {
     for (keel::u32 i = 0u; i < sp_cnt; ++i) {
         w.write_str(snap.user_search_paths[i].as_ref());
     }
+    w.write_u8(keel::as<keel::u8>(keel::to_underlying(snap.syntax_preset)));
+    w.write_u8(snap.terminal_auto_execute_paste ? 1u : 0u);
     return w.finish_frame(keel::to_underlying(IdeCompanionMsg::SyncState));
 }
 
@@ -38,6 +40,8 @@ namespace {
     out.theme_preset = (*th < guikit::kThemePresetCount)
         ? keel::from_underlying<guikit::ThemePreset>(*th)
         : guikit::ThemePreset::Dark;
+    out.syntax_preset = guikit::SyntaxPreset::Auto;
+    out.terminal_auto_execute_paste = false;
     out.cwd = keel::String::from(*cwd);
     out.recent_dirs.clear();
     const keel::u32 n = (*cnt > 64u) ? 64u : *cnt;
@@ -60,9 +64,329 @@ namespace {
             }
             out.user_search_paths.push_back(keel::String::from(*p));
         }
+        if (const auto sx = r.read_u8(); sx.is_ok() && *sx < guikit::kSyntaxPresetCount) {
+            out.syntax_preset = keel::from_underlying<guikit::SyntaxPreset>(*sx);
+        }
+        if (const auto ap = r.read_u8(); ap.is_ok()) {
+            out.terminal_auto_execute_paste = (*ap != 0u);
+        }
     }
     return true;
 }
+
+[[nodiscard]] keel::Result<keel::ipc::Frame> encodeTerminalSyncFrame(const IdeCompanionTerminalSync& sync) {
+    keel::ipc::WireWriter w;
+    keel::u8 flags = 0u;
+    if (sync.full_reset) flags |= 1u;
+    if (sync.busy) flags |= 2u;
+    if (sync.debug_paused) flags |= 4u;
+    if (sync.include_history) flags |= 8u;
+    w.write_u8(flags);
+    w.write_f32(sync.zoom);
+
+    const keel::u32 line_cnt = keel::as<keel::u32>((sync.lines.size() > 10000u) ? 10000u : sync.lines.size());
+    w.write_u32(line_cnt);
+    for (keel::u32 i = 0u; i < line_cnt; ++i) {
+        const IdeCompanionTerminalLine& ln = sync.lines[i];
+        w.write_str(ln.text.as_ref());
+        w.write_str(ln.prompt.as_ref());
+        w.write_str(ln.prefix.as_ref());
+        w.write_u8(keel::as<keel::u8>(keel::to_underlying(ln.kind)));
+        w.write_u8(keel::as<keel::u8>(keel::to_underlying(ln.prompt_variant)));
+        w.write_u32(ln.group_id);
+        w.write_u8(ln.open_stream ? 1u : 0u);
+
+        const keel::u32 sp_cnt = keel::as<keel::u32>((ln.spans.size() > 1024u) ? 1024u : ln.spans.size());
+        w.write_u32(sp_cnt);
+        for (keel::u32 s = 0u; s < sp_cnt; ++s) {
+            w.write_u32(ln.spans[s].startCol);
+            w.write_u32(ln.spans[s].length);
+            w.write_u8(ln.spans[s].color.r);
+            w.write_u8(ln.spans[s].color.g);
+            w.write_u8(ln.spans[s].color.b);
+            w.write_u8(ln.spans[s].color.a);
+        }
+
+        const keel::u32 loc_cnt = keel::as<keel::u32>((ln.locations.size() > 128u) ? 128u : ln.locations.size());
+        w.write_u32(loc_cnt);
+        for (keel::u32 l = 0u; l < loc_cnt; ++l) {
+            const guikit::ConsoleLocationSpan& lc = ln.locations[l];
+            w.write_u32(lc.startCol);
+            w.write_u32(lc.length);
+            w.write_str(lc.file.as_ref());
+            w.write_u32(lc.line);
+            w.write_u32(lc.column);
+            w.write_str(lc.tooltip.as_ref());
+        }
+    }
+
+    const keel::u32 hist_cnt = sync.include_history
+        ? keel::as<keel::u32>((sync.history.size() > 512u) ? 512u : sync.history.size())
+        : 0u;
+    w.write_u32(hist_cnt);
+    for (keel::u32 h = 0u; h < hist_cnt; ++h) {
+        w.write_str(sync.history[h].as_ref());
+    }
+    return w.finish_frame(keel::to_underlying(IdeCompanionMsg::TerminalTranscriptSync));
+}
+
+[[nodiscard]] bool decodeTerminalSyncPayload(keel::ByteRef payload, IdeCompanionTerminalSync& out) {
+    keel::ipc::WireReader r(payload);
+    const auto flags = r.read_u8();
+    const auto zoom = r.read_f32();
+    const auto line_cnt = r.read_u32();
+    if (!flags.is_ok() || !zoom.is_ok() || !line_cnt.is_ok()) {
+        return false;
+    }
+    out.full_reset = ((*flags & 1u) != 0u);
+    out.busy = ((*flags & 2u) != 0u);
+    out.debug_paused = ((*flags & 4u) != 0u);
+    out.include_history = ((*flags & 8u) != 0u);
+    out.zoom = *zoom;
+    const keel::u32 n = (*line_cnt > 10000u) ? 10000u : *line_cnt;
+    out.lines.clear();
+    out.lines.reserve(n);
+    for (keel::u32 i = 0u; i < n; ++i) {
+        IdeCompanionTerminalLine ln{};
+        const auto txt = r.read_str();
+        const auto prm = r.read_str();
+        const auto pfx = r.read_str();
+        const auto knd = r.read_u8();
+        const auto pvar = r.read_u8();
+        const auto gid = r.read_u32();
+        const auto ostr = r.read_u8();
+        const auto sp_cnt = r.read_u32();
+        if (!txt.is_ok() || !prm.is_ok() || !pfx.is_ok() || !knd.is_ok() ||
+            !pvar.is_ok() || !gid.is_ok() || !ostr.is_ok() || !sp_cnt.is_ok()) {
+            return false;
+        }
+        ln.text = keel::String::from(*txt);
+        ln.prompt = keel::String::from(*prm);
+        ln.prefix = keel::String::from(*pfx);
+        ln.kind = (*knd <= 5u) ? keel::from_underlying<guikit::ConsoleEntryKind>(*knd) : guikit::ConsoleEntryKind::Output;
+        ln.prompt_variant = (*pvar <= 6u) ? keel::from_underlying<guikit::UiVariant>(*pvar) : guikit::UiVariant::Primary;
+        ln.group_id = *gid;
+        ln.open_stream = (*ostr != 0u);
+
+        const keel::u32 sn = (*sp_cnt > 1024u) ? 1024u : *sp_cnt;
+        ln.spans.reserve(sn);
+        for (keel::u32 s = 0u; s < sn; ++s) {
+            const auto sc = r.read_u32();
+            const auto sl = r.read_u32();
+            const auto cr = r.read_u8();
+            const auto cg = r.read_u8();
+            const auto cb = r.read_u8();
+            const auto ca = r.read_u8();
+            if (!sc.is_ok() || !sl.is_ok() || !cr.is_ok() || !cg.is_ok() || !cb.is_ok() || !ca.is_ok()) {
+                return false;
+            }
+            guikit::TextSpan ts{};
+            ts.startCol = *sc;
+            ts.length = *sl;
+            ts.color = guikit::Color(*cr, *cg, *cb, *ca);
+            ln.spans.push_back(ts);
+        }
+
+        const auto loc_cnt = r.read_u32();
+        if (!loc_cnt.is_ok()) {
+            return false;
+        }
+        const keel::u32 ln_cnt = (*loc_cnt > 128u) ? 128u : *loc_cnt;
+        ln.locations.reserve(ln_cnt);
+        for (keel::u32 l = 0u; l < ln_cnt; ++l) {
+            const auto sc = r.read_u32();
+            const auto sl = r.read_u32();
+            const auto lf = r.read_str();
+            const auto ll = r.read_u32();
+            const auto lc = r.read_u32();
+            const auto lt = r.read_str();
+            if (!sc.is_ok() || !sl.is_ok() || !lf.is_ok() || !ll.is_ok() || !lc.is_ok() || !lt.is_ok()) {
+                return false;
+            }
+            guikit::ConsoleLocationSpan loc{};
+            loc.startCol = *sc;
+            loc.length = *sl;
+            loc.file = keel::String::from(*lf);
+            loc.line = *ll;
+            loc.column = *lc;
+            loc.tooltip = keel::String::from(*lt);
+            ln.locations.push_back(keel::move(loc));
+        }
+        out.lines.push_back(keel::move(ln));
+    }
+
+    const auto hist_cnt = r.read_u32();
+    if (!hist_cnt.is_ok()) {
+        return false;
+    }
+    const keel::u32 hn = (*hist_cnt > 512u) ? 512u : *hist_cnt;
+    out.history.clear();
+    out.history.reserve(hn);
+    for (keel::u32 h = 0u; h < hn; ++h) {
+        const auto he = r.read_str();
+        if (!he.is_ok()) {
+            return false;
+        }
+        out.history.push_back(keel::String::from(*he));
+    }
+    return true;
+}
+
+} // namespace
+
+IdeCompanionTerminalSync buildTerminalSyncSnapshot(
+    const guikit::ConsoleBuffer& buf,
+    keel::usize start_line_index,
+    bool full_reset,
+    bool include_history,
+    bool busy,
+    bool debug_paused
+) {
+    IdeCompanionTerminalSync sync{};
+    sync.full_reset = full_reset;
+    sync.busy = busy;
+    sync.debug_paused = debug_paused;
+    sync.include_history = include_history;
+    sync.zoom = buf.Zoom();
+
+    const keel::usize total = buf.LineCount();
+    const keel::usize start = (start_line_index < total) ? start_line_index : total;
+    sync.lines.reserve(total - start);
+    for (keel::usize i = start; i < total; ++i) {
+        const guikit::ConsoleLine& src = buf.Line(i);
+        IdeCompanionTerminalLine dst{};
+        dst.text = src.text.clone();
+        dst.prompt = src.prompt.clone();
+        dst.prefix = src.prefix.clone();
+        dst.kind = src.kind;
+        dst.prompt_variant = src.promptVariant;
+        dst.group_id = src.groupId;
+        dst.open_stream = src.openStream;
+        dst.spans.reserve(src.spans.size());
+        for (keel::usize s = 0u; s < src.spans.size(); ++s) {
+            dst.spans.push_back(src.spans[s]);
+        }
+        dst.locations.reserve(src.locations.size());
+        for (keel::usize l = 0u; l < src.locations.size(); ++l) {
+            guikit::ConsoleLocationSpan lc{};
+            lc.startCol = src.locations[l].startCol;
+            lc.length = src.locations[l].length;
+            lc.file = src.locations[l].file.clone();
+            lc.line = src.locations[l].line;
+            lc.column = src.locations[l].column;
+            lc.tooltip = src.locations[l].tooltip.clone();
+            dst.locations.push_back(keel::move(lc));
+        }
+        sync.lines.push_back(keel::move(dst));
+    }
+
+    if (include_history) {
+        const auto hist = buf.History();
+        sync.history.reserve(hist.size());
+        for (keel::usize i = 0u; i < hist.size(); ++i) {
+            sync.history.push_back(hist[i].clone());
+        }
+    }
+    return sync;
+}
+
+void applyTerminalSyncToBuffer(guikit::ConsoleBuffer& buf, const IdeCompanionTerminalSync& sync) {
+    if (sync.full_reset) {
+        buf.Clear();
+        buf.SetZoom(sync.zoom);
+    }
+
+    const keel::usize n = sync.lines.size();
+    keel::usize i = 0u;
+    while (i < n) {
+        const IdeCompanionTerminalLine& ln = sync.lines[i];
+        if (ln.kind == guikit::ConsoleEntryKind::Command) {
+            buf.AppendCommand(ln.prompt.as_ref(), ln.text.as_ref(), ln.prompt_variant, ln.prefix.as_ref());
+            ++i;
+            continue;
+        }
+        if (ln.group_id != 0u) {
+            keel::usize j = i + 1u;
+            while (j < n &&
+                   sync.lines[j].group_id == ln.group_id &&
+                   sync.lines[j].kind == ln.kind &&
+                   sync.lines[j].prefix == ln.prefix) {
+                ++j;
+            }
+            if (j == i + 1u) {
+                buf.AppendWithLocations(
+                    ln.text.as_ref(),
+                    ln.locations.as_ref(),
+                    ln.kind,
+                    ln.spans.as_ref(),
+                    ln.prefix.as_ref()
+                );
+            } else {
+                keel::String joined;
+                keel::Array<guikit::TextSpan> joined_spans;
+                keel::Array<guikit::ConsoleLocationSpan> joined_locs;
+                for (keel::usize k = i; k < j; ++k) {
+                    if (k > i) {
+                        joined.push_back('\n');
+                    }
+                    const keel::u32 base = keel::as<keel::u32>(joined.size());
+                    const IdeCompanionTerminalLine& cur = sync.lines[k];
+                    joined.append(cur.text.as_ref());
+                    for (keel::usize s = 0u; s < cur.spans.size(); ++s) {
+                        guikit::TextSpan ts = cur.spans[s];
+                        ts.startCol += base;
+                        joined_spans.push_back(ts);
+                    }
+                    for (keel::usize l = 0u; l < cur.locations.size(); ++l) {
+                        guikit::ConsoleLocationSpan lc{};
+                        lc.startCol = cur.locations[l].startCol + base;
+                        lc.length = cur.locations[l].length;
+                        lc.file = cur.locations[l].file.clone();
+                        lc.line = cur.locations[l].line;
+                        lc.column = cur.locations[l].column;
+                        lc.tooltip = cur.locations[l].tooltip.clone();
+                        joined_locs.push_back(keel::move(lc));
+                    }
+                }
+                buf.AppendWithLocations(
+                    joined.as_ref(),
+                    joined_locs.as_ref(),
+                    ln.kind,
+                    joined_spans.as_ref(),
+                    ln.prefix.as_ref()
+                );
+            }
+            i = j;
+            continue;
+        }
+        if (ln.open_stream &&
+            (i + 1u == n) &&
+            ln.locations.empty() &&
+            ln.spans.empty() &&
+            ln.prefix.empty()) {
+            buf.AppendStream(ln.text.as_ref(), ln.kind);
+            ++i;
+            continue;
+        }
+        buf.AppendWithLocations(
+            ln.text.as_ref(),
+            ln.locations.as_ref(),
+            ln.kind,
+            ln.spans.as_ref(),
+            ln.prefix.as_ref()
+        );
+        ++i;
+    }
+
+    if (sync.include_history) {
+        buf.ClearHistory();
+        for (keel::usize h = 0u; h < sync.history.size(); ++h) {
+            buf.PushHistory(sync.history[h].as_ref());
+        }
+    }
+}
+
+namespace {
 
 } // namespace
 
@@ -196,7 +520,7 @@ void IdeCompanionServer::poll(const IdeCompanionHostCallbacks& cb) {
 
             switch (tag) {
                 case IdeCompanionMsg::Hello: {
-                    if (const auto raw_role = r.read_u8(); raw_role.is_ok() && *raw_role <= 3u) {
+                    if (const auto raw_role = r.read_u8(); raw_role.is_ok() && *raw_role <= 4u) {
                         slot.role = keel::from_underlying<IdeCompanionRole>(*raw_role);
                     }
                     if (cb.on_client_hello) {
@@ -254,6 +578,36 @@ void IdeCompanionServer::poll(const IdeCompanionHostCallbacks& cb) {
                     }
                     break;
                 }
+                case IdeCompanionMsg::TerminalEval: {
+                    if (const auto code = r.read_str(); code.is_ok() && cb.on_terminal_eval) {
+                        cb.on_terminal_eval(*code);
+                    }
+                    break;
+                }
+                case IdeCompanionMsg::TerminalInterrupt: {
+                    if (cb.on_terminal_interrupt) {
+                        cb.on_terminal_interrupt();
+                    }
+                    break;
+                }
+                case IdeCompanionMsg::TerminalClear: {
+                    if (cb.on_terminal_clear) {
+                        cb.on_terminal_clear();
+                    }
+                    break;
+                }
+                case IdeCompanionMsg::TerminalSetAutoPaste: {
+                    if (const auto en = r.read_u8(); en.is_ok() && cb.on_terminal_set_auto_paste) {
+                        cb.on_terminal_set_auto_paste(*en != 0u);
+                    }
+                    break;
+                }
+                case IdeCompanionMsg::TerminalSetZoom: {
+                    if (const auto zm = r.read_f32(); zm.is_ok() && cb.on_terminal_set_zoom) {
+                        cb.on_terminal_set_zoom(*zm);
+                    }
+                    break;
+                }
                 default:
                     break;
             }
@@ -305,7 +659,9 @@ void IdeCompanionServer::broadcastEngineEndpoint(
     guikit::ThemePreset theme_preset,
     keel::StringRef cwd,
     keel::ArrayRef<keel::String> recent_dirs,
-    keel::ArrayRef<keel::String> user_search_paths
+    keel::ArrayRef<keel::String> user_search_paths,
+    guikit::SyntaxPreset syntax_preset,
+    bool terminal_auto_execute_paste
 ) {
     if (m_clients.empty()) {
         return;
@@ -313,6 +669,8 @@ void IdeCompanionServer::broadcastEngineEndpoint(
     IdeCompanionSyncSnapshot snap;
     snap.engine_endpoint = keel::String::from(engine_endpoint);
     snap.theme_preset = theme_preset;
+    snap.syntax_preset = syntax_preset;
+    snap.terminal_auto_execute_paste = terminal_auto_execute_paste;
     snap.cwd = keel::String::from(cwd);
     snap.recent_dirs.reserve(recent_dirs.size());
     for (keel::usize i = 0u; i < recent_dirs.size(); ++i) {
@@ -333,6 +691,71 @@ void IdeCompanionServer::broadcastTheme(guikit::ThemePreset preset) {
     w.write_u8(keel::as<keel::u8>(keel::to_underlying(preset)));
     if (const auto fr = w.finish_frame(keel::to_underlying(IdeCompanionMsg::ThemeChanged)); fr.is_ok()) {
         sendFrameToAll(fr.value());
+    }
+}
+
+void IdeCompanionServer::broadcastSyntax(guikit::SyntaxPreset preset) {
+    if (m_clients.empty()) {
+        return;
+    }
+    keel::ipc::WireWriter w;
+    w.write_u8(keel::as<keel::u8>(keel::to_underlying(preset)));
+    if (const auto fr = w.finish_frame(keel::to_underlying(IdeCompanionMsg::SyntaxChanged)); fr.is_ok()) {
+        sendFrameToAll(fr.value());
+    }
+}
+
+void IdeCompanionServer::broadcastTerminalAutoPaste(bool enabled, keel::u64 exclude_client_id) {
+    if (m_clients.empty()) {
+        return;
+    }
+    keel::ipc::WireWriter w;
+    w.write_u8(enabled ? 1u : 0u);
+    if (const auto fr = w.finish_frame(keel::to_underlying(IdeCompanionMsg::TerminalAutoPasteChanged)); fr.is_ok()) {
+        sendFrameToAll(fr.value(), exclude_client_id);
+    }
+}
+
+void IdeCompanionServer::broadcastTerminalZoom(keel::f32 zoom, keel::u64 exclude_client_id) {
+    if (m_clients.empty()) {
+        return;
+    }
+    const keel::f32 clamped = (zoom < 0.5f) ? 0.5f : ((zoom > 3.0f) ? 3.0f : zoom);
+    keel::ipc::WireWriter w;
+    w.write_f32(clamped);
+    if (const auto fr = w.finish_frame(keel::to_underlying(IdeCompanionMsg::TerminalZoomChanged)); fr.is_ok()) {
+        for (keel::usize i = 0u; i < m_clients.size(); ++i) {
+            if (m_clients[i].id == exclude_client_id ||
+                m_clients[i].role != IdeCompanionRole::Terminal ||
+                !m_clients[i].channel.is_open()) {
+                continue;
+            }
+            keel::discard(m_clients[i].channel.send(fr.value()));
+        }
+    }
+}
+
+void IdeCompanionServer::sendTerminalSync(keel::u64 client_id, const IdeCompanionTerminalSync& sync) {
+    if (m_clients.empty()) {
+        return;
+    }
+    const auto fr = encodeTerminalSyncFrame(sync);
+    if (!fr.is_ok()) {
+        return;
+    }
+    if (client_id != 0u) {
+        for (keel::usize i = 0u; i < m_clients.size(); ++i) {
+            if (m_clients[i].id == client_id && m_clients[i].channel.is_open()) {
+                keel::discard(m_clients[i].channel.send(fr.value()));
+                break;
+            }
+        }
+        return;
+    }
+    for (keel::usize i = 0u; i < m_clients.size(); ++i) {
+        if (m_clients[i].role == IdeCompanionRole::Terminal && m_clients[i].channel.is_open()) {
+            keel::discard(m_clients[i].channel.send(fr.value()));
+        }
     }
 }
 
@@ -388,12 +811,12 @@ void IdeCompanionServer::broadcastUserSearchPaths(keel::ArrayRef<keel::String> p
     }
 }
 
-bool IdeCompanionServer::focusFilesWindow(keel::StringRef reveal_file, keel::StringRef await_root_dir) {
+bool IdeCompanionServer::focusFilesystemWindow(keel::StringRef reveal_file, keel::StringRef await_root_dir) {
     acceptPendingClients(/*force=*/true);
 
     for (keel::usize i = m_clients.size(); i > 0u; --i) {
         ClientSlot& slot = m_clients[i - 1u];
-        if (slot.role != IdeCompanionRole::Files || !slot.channel.is_open()) {
+        if (slot.role != IdeCompanionRole::Filesystem || !slot.channel.is_open()) {
             continue;
         }
 
@@ -424,12 +847,12 @@ bool IdeCompanionServer::focusFilesWindow(keel::StringRef reveal_file, keel::Str
     return false;
 }
 
-bool IdeCompanionServer::focusFigureWindow(keel::i32 fig_id, keel::i32 axes_id, bool overview) {
+bool IdeCompanionServer::focusFiguresWindow(keel::i32 fig_id, keel::i32 axes_id, bool overview) {
     acceptPendingClients(/*force=*/true);
 
     for (keel::usize i = m_clients.size(); i > 0u; --i) {
         ClientSlot& slot = m_clients[i - 1u];
-        if (slot.role != IdeCompanionRole::Figure || !slot.channel.is_open()) {
+        if (slot.role != IdeCompanionRole::Figures || !slot.channel.is_open()) {
             continue;
         }
 
@@ -437,7 +860,7 @@ bool IdeCompanionServer::focusFigureWindow(keel::i32 fig_id, keel::i32 axes_id, 
         nw.write_i32(fig_id);
         nw.write_i32(axes_id);
         nw.write_u8(overview ? 1u : 0u);
-        if (const auto nf = nw.finish_frame(keel::to_underlying(IdeCompanionMsg::NavigateFigure)); nf.is_ok()) {
+        if (const auto nf = nw.finish_frame(keel::to_underlying(IdeCompanionMsg::NavigateFigures)); nf.is_ok()) {
             if (slot.channel.send(nf.value()).is_err()) {
                 continue;
             }
@@ -451,24 +874,40 @@ bool IdeCompanionServer::focusFigureWindow(keel::i32 fig_id, keel::i32 axes_id, 
     return false;
 }
 
-bool IdeCompanionServer::focusInspectorWindow(keel::StringRef var_name, keel::StringRef encoded_path) {
+bool IdeCompanionServer::focusWorkspaceWindow(keel::StringRef var_name, keel::StringRef encoded_path) {
     acceptPendingClients(/*force=*/true);
 
     for (keel::usize i = m_clients.size(); i > 0u; --i) {
         ClientSlot& slot = m_clients[i - 1u];
-        if (slot.role != IdeCompanionRole::Inspector || !slot.channel.is_open()) {
+        if (slot.role != IdeCompanionRole::Workspace || !slot.channel.is_open()) {
             continue;
         }
 
         keel::ipc::WireWriter nw;
         nw.write_str(var_name);
         nw.write_str(encoded_path);
-        if (const auto nf = nw.finish_frame(keel::to_underlying(IdeCompanionMsg::NavigateInspector)); nf.is_ok()) {
+        if (const auto nf = nw.finish_frame(keel::to_underlying(IdeCompanionMsg::NavigateWorkspace)); nf.is_ok()) {
             if (slot.channel.send(nf.value()).is_err()) {
                 continue;
             }
         }
 
+        if (slot.channel.send(keel::to_underlying(IdeCompanionMsg::FocusWindow)).is_err()) {
+            continue;
+        }
+        return true;
+    }
+    return false;
+}
+
+bool IdeCompanionServer::focusTerminalWindow() {
+    acceptPendingClients(/*force=*/true);
+
+    for (keel::usize i = m_clients.size(); i > 0u; --i) {
+        ClientSlot& slot = m_clients[i - 1u];
+        if (slot.role != IdeCompanionRole::Terminal || !slot.channel.is_open()) {
+            continue;
+        }
         if (slot.channel.send(keel::to_underlying(IdeCompanionMsg::FocusWindow)).is_err()) {
             continue;
         }
@@ -565,6 +1004,31 @@ void IdeCompanionClient::poll(const IdeCompanionClientCallbacks& cb) {
                 }
                 break;
             }
+            case IdeCompanionMsg::SyntaxChanged: {
+                if (const auto sx = r.read_u8(); sx.is_ok() && *sx < guikit::kSyntaxPresetCount && cb.on_syntax_changed) {
+                    cb.on_syntax_changed(keel::from_underlying<guikit::SyntaxPreset>(*sx));
+                }
+                break;
+            }
+            case IdeCompanionMsg::TerminalAutoPasteChanged: {
+                if (const auto en = r.read_u8(); en.is_ok() && cb.on_terminal_auto_paste_changed) {
+                    cb.on_terminal_auto_paste_changed(*en != 0u);
+                }
+                break;
+            }
+            case IdeCompanionMsg::TerminalZoomChanged: {
+                if (const auto zm = r.read_f32(); zm.is_ok() && cb.on_terminal_zoom_changed) {
+                    cb.on_terminal_zoom_changed(*zm);
+                }
+                break;
+            }
+            case IdeCompanionMsg::TerminalTranscriptSync: {
+                IdeCompanionTerminalSync sync;
+                if (decodeTerminalSyncPayload(frame.bytes(), sync) && cb.on_terminal_sync) {
+                    cb.on_terminal_sync(sync);
+                }
+                break;
+            }
             case IdeCompanionMsg::FsMutatedNotify: {
                 if (const auto dir = r.read_str(); dir.is_ok() && cb.on_fs_mutated) {
                     cb.on_fs_mutated(*dir);
@@ -591,20 +1055,20 @@ void IdeCompanionClient::poll(const IdeCompanionClientCallbacks& cb) {
                 }
                 break;
             }
-            case IdeCompanionMsg::NavigateFigure: {
+            case IdeCompanionMsg::NavigateFigures: {
                 const auto fid = r.read_i32();
                 const auto aid = r.read_i32();
                 const auto ov = r.read_u8();
-                if (fid.is_ok() && aid.is_ok() && ov.is_ok() && cb.on_navigate_figure) {
-                    cb.on_navigate_figure(*fid, *aid, *ov != 0u);
+                if (fid.is_ok() && aid.is_ok() && ov.is_ok() && cb.on_navigate_figures) {
+                    cb.on_navigate_figures(*fid, *aid, *ov != 0u);
                 }
                 break;
             }
-            case IdeCompanionMsg::NavigateInspector: {
+            case IdeCompanionMsg::NavigateWorkspace: {
                 const auto vn = r.read_str();
                 const auto ep = r.read_str();
-                if (vn.is_ok() && ep.is_ok() && cb.on_navigate_inspector) {
-                    cb.on_navigate_inspector(*vn, *ep);
+                if (vn.is_ok() && ep.is_ok() && cb.on_navigate_workspace) {
+                    cb.on_navigate_workspace(*vn, *ep);
                 }
                 break;
             }
@@ -700,6 +1164,41 @@ bool IdeCompanionClient::sendMutateSearchPath(keel::StringRef dir, bool is_add, 
     w.write_u8(is_add ? 1u : 0u);
     w.write_u8(include_subfolders ? 1u : 0u);
     const auto fr = w.finish_frame(keel::to_underlying(IdeCompanionMsg::MutateSearchPath));
+    return fr.is_ok() && m_channel.send(fr.value()).is_ok();
+}
+
+bool IdeCompanionClient::sendTerminalEval(keel::StringRef code) {
+    if (!isConnected() || code.empty()) return false;
+    keel::ipc::WireWriter w;
+    w.write_str(code);
+    const auto fr = w.finish_frame(keel::to_underlying(IdeCompanionMsg::TerminalEval));
+    return fr.is_ok() && m_channel.send(fr.value()).is_ok();
+}
+
+bool IdeCompanionClient::sendTerminalInterrupt() {
+    if (!isConnected()) return false;
+    return m_channel.send(keel::to_underlying(IdeCompanionMsg::TerminalInterrupt)).is_ok();
+}
+
+bool IdeCompanionClient::sendTerminalClear() {
+    if (!isConnected()) return false;
+    return m_channel.send(keel::to_underlying(IdeCompanionMsg::TerminalClear)).is_ok();
+}
+
+bool IdeCompanionClient::sendTerminalSetAutoPaste(bool enabled) {
+    if (!isConnected()) return false;
+    keel::ipc::WireWriter w;
+    w.write_u8(enabled ? 1u : 0u);
+    const auto fr = w.finish_frame(keel::to_underlying(IdeCompanionMsg::TerminalSetAutoPaste));
+    return fr.is_ok() && m_channel.send(fr.value()).is_ok();
+}
+
+bool IdeCompanionClient::sendTerminalSetZoom(keel::f32 zoom) {
+    if (!isConnected()) return false;
+    const keel::f32 clamped = (zoom < 0.5f) ? 0.5f : ((zoom > 3.0f) ? 3.0f : zoom);
+    keel::ipc::WireWriter w;
+    w.write_f32(clamped);
+    const auto fr = w.finish_frame(keel::to_underlying(IdeCompanionMsg::TerminalSetZoom));
     return fr.is_ok() && m_channel.send(fr.value()).is_ok();
 }
 

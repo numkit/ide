@@ -1,4 +1,4 @@
-#include <numkit/ide/views/widgets/figure/figure_view.hpp>
+#include <numkit/ide/views/widgets/figure/figures_view.hpp>
 
 #include <guikit/actions/button.hpp>
 #include <guikit/backend/system_dialogs.hpp>
@@ -595,42 +595,42 @@ void collectVisualSubplotOrderView(
 
 } // namespace
 
-void FigureView::openOverview() noexcept {
+void FiguresView::openOverview() noexcept {
     applyNavEntry(NavEntry{.overview = true, .fig_id = -1, .axes_id = -1}, true);
 }
 
-void FigureView::openFigure(keel::i32 fig_node_id, keel::i32 focused_axes_id) noexcept {
+void FiguresView::openFigure(keel::i32 fig_node_id, keel::i32 focused_axes_id) noexcept {
     m_pendingSubplotQuery.clear();
     applyNavEntry(NavEntry{.overview = false, .fig_id = fig_node_id, .axes_id = focused_axes_id}, true);
 }
 
-void FigureView::focusSubplot(keel::i32 axes_node_id) noexcept {
+void FiguresView::focusSubplot(keel::i32 axes_node_id) noexcept {
     if (m_targetFigId <= 0) return;
     m_pendingSubplotQuery.clear();
     applyNavEntry(NavEntry{.overview = false, .fig_id = m_targetFigId, .axes_id = axes_node_id}, true);
 }
 
-void FigureView::clearFocusedSubplot() noexcept {
+void FiguresView::clearFocusedSubplot() noexcept {
     if (m_overviewActive) return;
     m_pendingSubplotQuery.clear();
     applyNavEntry(NavEntry{.overview = false, .fig_id = m_targetFigId, .axes_id = -1}, true);
 }
 
-void FigureView::goBack() noexcept {
+void FiguresView::goBack() noexcept {
     if (canGoBack()) {
         --m_navIndex;
         applyNavEntry(m_navStack[m_navIndex], false);
     }
 }
 
-void FigureView::goForward() noexcept {
+void FiguresView::goForward() noexcept {
     if (canGoForward()) {
         ++m_navIndex;
         applyNavEntry(m_navStack[m_navIndex], false);
     }
 }
 
-void FigureView::clearFigureDataOnly() noexcept {
+void FiguresView::clearFigureDataOnly() noexcept {
     m_targetFigId = -1;
     m_activeAxesId = -1;
     m_focusedAxesId = -1;
@@ -644,7 +644,7 @@ void FigureView::clearFigureDataOnly() noexcept {
     m_baseCache.invalidate();
 }
 
-void FigureView::clear() noexcept {
+void FiguresView::clear() noexcept {
     clearFigureDataOnly();
     m_overviewActive = false;
     m_navStack.clear();
@@ -653,7 +653,7 @@ void FigureView::clear() noexcept {
     m_addressInput.clear();
 }
 
-void FigureView::applyNavEntry(const NavEntry& entry, bool record_history) noexcept {
+void FiguresView::applyNavEntry(const NavEntry& entry, bool record_history) noexcept {
     if (entry.overview) {
         m_overviewActive = true;
         m_focusedAxesId = -1;
@@ -693,7 +693,7 @@ void FigureView::applyNavEntry(const NavEntry& entry, bool record_history) noexc
     }
 }
 
-void FigureView::recordNavHistory(const NavEntry& entry) {
+void FiguresView::recordNavHistory(const NavEntry& entry) {
     if (!m_navStack.empty() && m_navIndex < m_navStack.size()) {
         if (m_navStack[m_navIndex].equals(entry)) {
             return;
@@ -710,7 +710,7 @@ void FigureView::recordNavHistory(const NavEntry& entry) {
     ++m_completeRevision;
 }
 
-void FigureView::recordRecentPath(keel::StringRef canonical_path) {
+void FiguresView::recordRecentPath(keel::StringRef canonical_path) {
     if (canonical_path.empty()) return;
     if (!m_recentPaths.empty() && m_recentPaths[0u].as_ref() == canonical_path) {
         return;
@@ -726,7 +726,7 @@ void FigureView::recordRecentPath(keel::StringRef canonical_path) {
     m_recentPaths = keel::move(next);
 }
 
-const FigureViewResponse* FigureView::figureDataForId(keel::i32 fig_node_id) const noexcept {
+const FigureViewResponse* FiguresView::figureDataForId(keel::i32 fig_node_id) const noexcept {
     if (fig_node_id <= 0) return nullptr;
     if (m_hasData && m_figData.ok && m_figData.fig_node_id == fig_node_id) {
         return &m_figData;
@@ -734,7 +734,7 @@ const FigureViewResponse* FigureView::figureDataForId(keel::i32 fig_node_id) con
     return m_gallery.previewFigureData(fig_node_id);
 }
 
-void FigureView::resolvePendingSubplotQuery() noexcept {
+void FiguresView::resolvePendingSubplotQuery() noexcept {
     if (m_pendingSubplotQuery.empty() || !m_hasData) {
         return;
     }
@@ -753,7 +753,7 @@ void FigureView::resolvePendingSubplotQuery() noexcept {
     m_pendingSubplotQuery.clear();
 }
 
-bool FigureView::navigateAddress(const EngineSession& session, keel::StringRef expr) {
+bool FiguresView::navigateAddress(const EngineSession& session, keel::StringRef expr) {
     const keel::StringRef trimmed = trimAsciiFig(expr);
     if (trimmed.empty() ||
         trimmed == "/" ||
@@ -870,9 +870,9 @@ bool FigureView::navigateAddress(const EngineSession& session, keel::StringRef e
     return true;
 }
 
-keel::String FigureView::buildWindowTitle() const {
+keel::String FiguresView::buildWindowTitle() const {
     if (m_overviewActive) {
-        return keel::String::from("NumKit — Figures");
+        return keel::String::from("NumKit Figures");
     }
     if (m_hasData && !m_figData.display_title.empty()) {
         if (isSubplotFocused()) {
@@ -881,16 +881,16 @@ keel::String FigureView::buildWindowTitle() const {
             for (keel::usize k = 0u; k < order.size(); ++k) {
                 const WireAxesData& ax = m_figData.axes[order[k]];
                 if (ax.node_id == m_focusedAxesId) {
-                    return keel::format("NumKit — {} / {}", m_figData.display_title, formatSubplotSegmentLabel(k, ax));
+                    return keel::format("NumKit — Figures ({} / {})", m_figData.display_title, formatSubplotSegmentLabel(k, ax));
                 }
             }
         }
-        return keel::format("NumKit — {}", m_figData.display_title);
+        return keel::format("NumKit — Figures ({})", m_figData.display_title);
     }
-    return keel::String::from("NumKit Figure");
+    return keel::String::from("NumKit Figures");
 }
 
-AxesInteractiveState* FigureView::findOrCreateAxesState(const WireAxesData& ax) {
+AxesInteractiveState* FiguresView::findOrCreateAxesState(const WireAxesData& ax) {
     for (keel::usize i = 0u; i < m_axesStates.size(); ++i) {
         if (m_axesStates[i].axes_node_id == ax.node_id) {
             return &m_axesStates[i];
@@ -903,7 +903,7 @@ AxesInteractiveState* FigureView::findOrCreateAxesState(const WireAxesData& ax) 
     return &m_axesStates.back();
 }
 
-const AxesInteractiveState* FigureView::findAxesState(keel::i32 axes_node_id) const noexcept {
+const AxesInteractiveState* FiguresView::findAxesState(keel::i32 axes_node_id) const noexcept {
     for (keel::usize i = 0u; i < m_axesStates.size(); ++i) {
         if (m_axesStates[i].axes_node_id == axes_node_id) {
             return &m_axesStates[i];
@@ -912,7 +912,7 @@ const AxesInteractiveState* FigureView::findAxesState(keel::i32 axes_node_id) co
     return nullptr;
 }
 
-const WireAxesData* FigureView::findWireAxes(keel::i32 axes_node_id) const noexcept {
+const WireAxesData* FiguresView::findWireAxes(keel::i32 axes_node_id) const noexcept {
     for (keel::usize i = 0u; i < m_figData.axes.size(); ++i) {
         if (m_figData.axes[i].node_id == axes_node_id) {
             return &m_figData.axes[i];
@@ -921,7 +921,7 @@ const WireAxesData* FigureView::findWireAxes(keel::i32 axes_node_id) const noexc
     return nullptr;
 }
 
-void FigureView::syncAxesStatesFromWire() {
+void FiguresView::syncAxesStatesFromWire() {
     // Prune axes states belonging to axes removed via `clf` / `subplot` / `delete`
     keel::usize s_idx = 0u;
     while (s_idx < m_axesStates.size()) {
@@ -959,7 +959,7 @@ void FigureView::syncAxesStatesFromWire() {
     m_baseCache.invalidate();
 }
 
-void FigureView::requestViewRefresh(EngineSession& session, bool include_local_overrides) {
+void FiguresView::requestViewRefresh(EngineSession& session, bool include_local_overrides) {
     if (!session.isConnected()) return;
     if (m_queryPending) {
         m_queuedRefresh = true;
@@ -1003,7 +1003,7 @@ void FigureView::requestViewRefresh(EngineSession& session, bool include_local_o
 
     m_queryPending = true;
     keel::Arc<bool> alive = m_alive;
-    FigureView* self = this;
+    FiguresView* self = this;
     EngineSession* sess_ptr = &session;
     const keel::u32 rid = session.queryFigureView(
         req,
@@ -1038,7 +1038,7 @@ void FigureView::requestViewRefresh(EngineSession& session, bool include_local_o
     }
 }
 
-void FigureView::commitAxesLimitsToEngine(EngineSession& session, AxesInteractiveState& st, const WireAxesData& ax) {
+void FiguresView::commitAxesLimitsToEngine(EngineSession& session, AxesInteractiveState& st, const WireAxesData& ax) {
     st.pushHistorySnapshot();
     FigureInteractRequest ireq;
     ireq.kind = FigureInteractKind::SetLimits;
@@ -1064,7 +1064,7 @@ void FigureView::commitAxesLimitsToEngine(EngineSession& session, AxesInteractiv
     st.has_local_limits = true;
     ++m_inFlightInteracts;
     keel::Arc<bool> alive = m_alive;
-    FigureView* self = this;
+    FiguresView* self = this;
     EngineSession* sess_ptr = &session;
     const keel::u32 rid = session.figureInteract(ireq, [alive, self, sess_ptr](keel::u32, FigureInteractResponse ir) {
         if (!*alive) return;
@@ -1083,7 +1083,7 @@ void FigureView::commitAxesLimitsToEngine(EngineSession& session, AxesInteractiv
     }
 }
 
-void FigureView::commitAxesView3DToEngine(EngineSession& session, AxesInteractiveState& st) {
+void FiguresView::commitAxesView3DToEngine(EngineSession& session, AxesInteractiveState& st) {
     st.pushHistorySnapshot();
     FigureInteractRequest ireq;
     ireq.kind = FigureInteractKind::SetView3D;
@@ -1094,7 +1094,7 @@ void FigureView::commitAxesView3DToEngine(EngineSession& session, AxesInteractiv
     st.has_local_view = true;
     ++m_inFlightInteracts;
     keel::Arc<bool> alive = m_alive;
-    FigureView* self = this;
+    FiguresView* self = this;
     EngineSession* sess_ptr = &session;
     const keel::u32 rid = session.figureInteract(ireq, [alive, self, sess_ptr](keel::u32, FigureInteractResponse ir) {
         if (!*alive) return;
@@ -1113,7 +1113,7 @@ void FigureView::commitAxesView3DToEngine(EngineSession& session, AxesInteractiv
     }
 }
 
-void FigureView::restoreAxesAutoView(EngineSession& session, keel::i32 axes_node_id) {
+void FiguresView::restoreAxesAutoView(EngineSession& session, keel::i32 axes_node_id) {
     m_wheelLodPending = false;
     for (keel::usize i = 0u; i < m_axesStates.size(); ++i) {
         if (m_axesStates[i].axes_node_id == axes_node_id) {
@@ -1130,7 +1130,7 @@ void FigureView::restoreAxesAutoView(EngineSession& session, keel::i32 axes_node
     ireq.axes_node_id = axes_node_id;
     ++m_inFlightInteracts;
     keel::Arc<bool> alive = m_alive;
-    FigureView* self = this;
+    FiguresView* self = this;
     EngineSession* sess_ptr = &session;
     const keel::u32 rid = session.figureInteract(ireq, [alive, self, sess_ptr](keel::u32, FigureInteractResponse) {
         if (!*alive) return;
@@ -1150,7 +1150,7 @@ void FigureView::restoreAxesAutoView(EngineSession& session, keel::i32 axes_node
     }
 }
 
-void FigureView::exportToFile(
+void FiguresView::exportToFile(
     EngineSession& session,
     FigureExportFormat fmt,
     keel::StringRef file_path,
@@ -1168,7 +1168,7 @@ void FigureView::exportToFile(
     req.file_path = keel::String::from(file_path);
 
     keel::Arc<bool> alive = m_alive;
-    FigureView* self = this;
+    FiguresView* self = this;
     keel::discard(session.figureExport(req, [alive, self](keel::u32, FigureExportResponse er) {
         if (!*alive) return;
         if (er.ok) {
@@ -1179,7 +1179,7 @@ void FigureView::exportToFile(
     }));
 }
 
-void FigureView::triggerSaveExportDialog(
+void FiguresView::triggerSaveExportDialog(
     guikit::Context& ui,
     EngineSession& session,
     FigureExportFormat fmt
@@ -1229,10 +1229,10 @@ void FigureView::triggerSaveExportDialog(
     }
 }
 
-void FigureView::render(
+void FiguresView::render(
     guikit::Context& ui,
     EngineSession& session,
-    const FigureViewOptions& opts
+    const FiguresViewOptions& opts
 ) {
     const auto figs = session.figures();
 
@@ -1388,7 +1388,7 @@ void FigureView::render(
         // ── 1. Top Window / Modal Title Bar (clean left brand, no duplicated center title) ──
         if (opts.show_title_bar) {
             if (auto hb = guikit::HeaderBar(ui, {
-                .title = "Figure",
+                .title = "Figures",
                 .icon = guikit::Icon::LineChart(),
                 .showWindowTitle = false,
                 .centerTitle = false,
@@ -1408,7 +1408,7 @@ void FigureView::render(
                         const guikit::Response btn = guikit::Button(ui, {
                             .icon = guikit::Icon::ExternalLink(),
                             .square = true,
-                            .tooltip = "Open Figure viewer in separate window",
+                            .tooltip = "Open Figures in separate window",
                             .disabled = !session.isConnected(),
                             .size = guikit::UiSize::Sm,
                             .style = guikit::ButtonStyle::Ghost
@@ -1427,7 +1427,7 @@ void FigureView::render(
                         const guikit::Response btn = guikit::Button(ui, {
                             .icon = opts.is_fullscreen ? guikit::Icon::Collapse() : guikit::Icon::Expand(),
                             .square = true,
-                            .tooltip = opts.is_fullscreen ? "Restore modal size" : "Expand to full window",
+                            .tooltip = opts.is_fullscreen ? "Restore window size" : "Expand to full window",
                             .size = guikit::UiSize::Sm,
                             .style = guikit::ButtonStyle::Ghost
                         });
@@ -1870,7 +1870,7 @@ void FigureView::render(
             ireq.flag_a = maj;
             ireq.flag_b = min_g;
             keel::Arc<bool> alive = m_alive;
-            FigureView* self = this;
+            FiguresView* self = this;
             EngineSession* sp = &session;
             keel::discard(session.figureInteract(ireq, [alive, self, sp](keel::u32, FigureInteractResponse) {
                 if (*alive) self->requestViewRefresh(*sp, false);
@@ -1883,7 +1883,7 @@ void FigureView::render(
             ireq.fig_node_id = m_targetFigId;
             ireq.axes_node_id = m_activeAxesId;
             keel::Arc<bool> alive = m_alive;
-            FigureView* self = this;
+            FiguresView* self = this;
             EngineSession* sp = &session;
             keel::discard(session.figureInteract(ireq, [alive, self, sp](keel::u32, FigureInteractResponse) {
                 if (*alive) self->requestViewRefresh(*sp, false);
@@ -1896,7 +1896,7 @@ void FigureView::render(
             ireq.fig_node_id = m_targetFigId;
             ireq.axes_node_id = m_activeAxesId;
             keel::Arc<bool> alive = m_alive;
-            FigureView* self = this;
+            FiguresView* self = this;
             EngineSession* sp = &session;
             keel::discard(session.figureInteract(ireq, [alive, self, sp](keel::u32, FigureInteractResponse) {
                 if (*alive) self->requestViewRefresh(*sp, false);
@@ -1909,7 +1909,7 @@ void FigureView::render(
             ireq.axes_node_id = m_activeAxesId;
             ireq.str_param = keel::String::from(cmap);
             keel::Arc<bool> alive = m_alive;
-            FigureView* self = this;
+            FiguresView* self = this;
             EngineSession* sp = &session;
             keel::discard(session.figureInteract(ireq, [alive, self, sp](keel::u32, FigureInteractResponse) {
                 if (*alive) self->requestViewRefresh(*sp, false);
@@ -1924,7 +1924,7 @@ void FigureView::render(
             ireq.kind = FigureInteractKind::ClearFigure;
             ireq.fig_node_id = m_targetFigId;
             keel::Arc<bool> alive = m_alive;
-            FigureView* self = this;
+            FiguresView* self = this;
             EngineSession* sp = &session;
             keel::discard(session.figureInteract(ireq, [alive, self, sp](keel::u32, FigureInteractResponse) {
                 if (*alive) self->requestViewRefresh(*sp, false);
@@ -2002,7 +2002,7 @@ void FigureView::render(
         }
         const keel::u64 total_hash = keel::hash_u64(hasher.finish());
 
-        FigureView* self = this;
+        FiguresView* self = this;
         const guikit::Response cres = guikit::CanvasWidget(
             ui,
             {
@@ -2223,7 +2223,7 @@ void FigureView::render(
                     hreq.x_log = ax.x_log; hreq.y_log = ax.y_log; hreq.y2_log = ax.y2_log;
 
                     keel::Arc<bool> alive = m_alive;
-                    FigureView* self_ptr = this;
+                    FiguresView* self_ptr = this;
                     const keel::i32 target_ax_id = ax.node_id;
                     const keel::u32 hrid = session.figureHitTest(
                         hreq,
@@ -2312,7 +2312,7 @@ void FigureView::render(
                             ireq.axes_node_id = ax.node_id;
                             ireq.target_node_id = sid;
                             keel::Arc<bool> alive = m_alive;
-                            FigureView* self_ptr = this;
+                            FiguresView* self_ptr = this;
                             EngineSession* sp = &session;
                             keel::discard(session.figureInteract(ireq, [alive, self_ptr, sp](keel::u32, FigureInteractResponse) {
                                 if (*alive) self_ptr->requestViewRefresh(*sp, false);
@@ -2343,7 +2343,7 @@ void FigureView::render(
                             hreq.x_log = ax.x_log; hreq.y_log = ax.y_log; hreq.y2_log = ax.y2_log;
 
                             keel::Arc<bool> alive = m_alive;
-                            FigureView* self_ptr = this;
+                            FiguresView* self_ptr = this;
                             const keel::i32 target_ax_id = ax.node_id;
                             keel::discard(session.figureHitTest(
                                 hreq,
@@ -2611,7 +2611,7 @@ void FigureView::render(
     }
 }
 
-void FigureView::renderPreview(
+void FiguresView::renderPreview(
     guikit::ICanvas& canvas,
     guikit::Rect bounds,
     const FigureViewResponse& fig_data

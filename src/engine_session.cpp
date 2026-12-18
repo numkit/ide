@@ -201,17 +201,30 @@ keel::String EngineSession::discoverNumkitExecutable(keel::StringRef explicit_hi
     return {};
 }
 
-keel::String EngineSession::discoverInspectorExecutable(keel::StringRef explicit_hint) {
+namespace {
+
+[[nodiscard]] keel::String discoverCompanionExecutable(
+    keel::StringRef explicit_hint,
+    keel::StringRef primary_env,
+    keel::StringRef fallback_env,
+    keel::StringRef base_name
+) {
     if (!explicit_hint.empty() && keel::fs_exists(explicit_hint)) {
         return keel::String::from(explicit_hint);
     }
 
-    if (const auto env_exe = keel::env_get("NUMKIT_INSPECTOR_EXE");
+    if (const auto env_exe = keel::env_get(primary_env);
         env_exe.has_value() && keel::fs_exists(env_exe->as_ref())) {
         return env_exe->clone();
     }
+    if (!fallback_env.empty()) {
+        if (const auto legacy_exe = keel::env_get(fallback_env);
+            legacy_exe.has_value() && keel::fs_exists(legacy_exe->as_ref())) {
+            return legacy_exe->clone();
+        }
+    }
 
-    const keel::String exe_name = keel::format("numkit_inspector{}", keel::process_exe_extension());
+    const keel::String exe_name = keel::format("{}{}", base_name, keel::process_exe_extension());
 
     if (const auto exe_dir = keel::fs_exe_dir(); exe_dir.is_ok()) {
         keel::String same_dir = keel::path_join(*exe_dir, exe_name);
@@ -243,88 +256,22 @@ keel::String EngineSession::discoverInspectorExecutable(keel::StringRef explicit
     return {};
 }
 
-keel::String EngineSession::discoverFigureExecutable(keel::StringRef explicit_hint) {
-    if (!explicit_hint.empty() && keel::fs_exists(explicit_hint)) {
-        return keel::String::from(explicit_hint);
-    }
+} // namespace
 
-    if (const auto env_exe = keel::env_get("NUMKIT_FIGURE_EXE");
-        env_exe.has_value() && keel::fs_exists(env_exe->as_ref())) {
-        return env_exe->clone();
-    }
-
-    const keel::String exe_name = keel::format("numkit_figure{}", keel::process_exe_extension());
-
-    if (const auto exe_dir = keel::fs_exe_dir(); exe_dir.is_ok()) {
-        keel::String same_dir = keel::path_join(*exe_dir, exe_name);
-        if (keel::fs_exists(same_dir)) {
-            return same_dir;
-        }
-        const keel::String rel_candidates[] = {
-            keel::path_join(*exe_dir, "..", "Release"),
-            keel::path_join(*exe_dir, "..", "Debug"),
-        };
-        for (const keel::String& rel_dir : rel_candidates) {
-            keel::String full = keel::path_join(rel_dir.as_ref(), exe_name.as_ref());
-            if (keel::fs_exists(full)) {
-                return full;
-            }
-        }
-    }
-
-    const keel::String cwd_candidates[] = {
-        keel::path_join("build", "Release", exe_name),
-        keel::path_join("build", "Debug", exe_name),
-    };
-    for (const keel::String& cand : cwd_candidates) {
-        if (keel::fs_exists(cand)) {
-            return cand.clone();
-        }
-    }
-
-    return {};
+keel::String EngineSession::discoverWorkspaceExecutable(keel::StringRef explicit_hint) {
+    return discoverCompanionExecutable(explicit_hint, "NUMKIT_WORKSPACE_EXE", "NUMKIT_INSPECTOR_EXE", "numkit_workspace");
 }
 
-keel::String EngineSession::discoverFilesExecutable(keel::StringRef explicit_hint) {
-    if (!explicit_hint.empty() && keel::fs_exists(explicit_hint)) {
-        return keel::String::from(explicit_hint);
-    }
+keel::String EngineSession::discoverFiguresExecutable(keel::StringRef explicit_hint) {
+    return discoverCompanionExecutable(explicit_hint, "NUMKIT_FIGURES_EXE", "NUMKIT_FIGURE_EXE", "numkit_figures");
+}
 
-    if (const auto env_exe = keel::env_get("NUMKIT_FILES_EXE");
-        env_exe.has_value() && keel::fs_exists(env_exe->as_ref())) {
-        return env_exe->clone();
-    }
+keel::String EngineSession::discoverFilesystemExecutable(keel::StringRef explicit_hint) {
+    return discoverCompanionExecutable(explicit_hint, "NUMKIT_FILESYSTEM_EXE", "NUMKIT_FILES_EXE", "numkit_filesystem");
+}
 
-    const keel::String exe_name = keel::format("numkit_files{}", keel::process_exe_extension());
-
-    if (const auto exe_dir = keel::fs_exe_dir(); exe_dir.is_ok()) {
-        keel::String same_dir = keel::path_join(*exe_dir, exe_name);
-        if (keel::fs_exists(same_dir)) {
-            return same_dir;
-        }
-        const keel::String rel_candidates[] = {
-            keel::path_join(*exe_dir, "..", "Release"),
-            keel::path_join(*exe_dir, "..", "Debug"),
-        };
-        for (const keel::String& rel_dir : rel_candidates) {
-            keel::String full = keel::path_join(rel_dir.as_ref(), exe_name.as_ref());
-            if (keel::fs_exists(full)) {
-                return full;
-            }
-        }
-    }
-
-    const keel::String cwd_candidates[] = {
-        keel::path_join("build", "Release", exe_name),
-        keel::path_join("build", "Debug", exe_name),
-    };
-    for (const keel::String& cand : cwd_candidates) {
-        if (keel::fs_exists(cand)) {
-            return cand.clone();
-        }
-    }
-
-    return {};
+keel::String EngineSession::discoverTerminalExecutable(keel::StringRef explicit_hint) {
+    return discoverCompanionExecutable(explicit_hint, "NUMKIT_TERMINAL_EXE", {}, "numkit_terminal");
 }
 
 keel::Result<void> EngineSession::start(keel::StringRef numkit_exe_path, WakeFn ui_wake) {
@@ -445,11 +392,7 @@ keel::Result<void> EngineSession::connect(keel::StringRef endpoint, WakeFn ui_wa
     m_ownsEngine = false;
     attachChannel(keel::move(ch_res.value()), keel::move(ui_wake));
 
-    if (!m_cwd.empty() && keel::fs_is_dir(m_cwd.as_ref())) {
-        keel::discard(setCwd(m_cwd.as_ref()));
-    } else {
-        keel::discard(requestCwd());
-    }
+    keel::discard(requestCwd());
     keel::discard(requestSearchPaths());
     keel::discard(refreshWorkspace());
     keel::discard(requestFigureList());
@@ -605,6 +548,8 @@ void EngineSession::handleDisconnect(keel::StringRef reason) {
     const bool had_active_eval = (m_activeEvalReqId != 0u) || m_busy;
     m_connected = false;
     m_busy = false;
+    m_externalBusy = false;
+    m_externalDebugPaused = false;
     m_activeEvalReqId = 0u;
     m_pendingEvalScriptFile.clear();
     m_clientEndpoint.clear();
@@ -635,7 +580,7 @@ void EngineSession::handleDisconnect(keel::StringRef reason) {
         m_lastEvalResp.error_msg = m_lastError.clone();
         ++m_evalErrorRev;
     }
-    if (was_connected) {
+    if (was_connected && !m_terminalSubmitDelegate) {
         m_console.AppendError(keel::format("Engine disconnected: {}. Click 'Restart Engine' to reconnect.", m_lastError).as_ref());
     }
     failAllPendingRequests(m_lastError.as_ref());
@@ -643,6 +588,53 @@ void EngineSession::handleDisconnect(keel::StringRef reason) {
 
 void EngineSession::appendTranscriptLine(keel::StringRef line) {
     m_console.AppendOutput(line);
+}
+
+void EngineSession::setTerminalReplDelegates(
+    TerminalSubmitDelegate on_submit,
+    TerminalActionDelegate on_interrupt,
+    TerminalActionDelegate on_clear
+) {
+    m_terminalSubmitDelegate = keel::move(on_submit);
+    m_terminalInterruptDelegate = keel::move(on_interrupt);
+    m_terminalClearDelegate = keel::move(on_clear);
+}
+
+void EngineSession::setExternalExecState(bool busy, bool debug_paused) noexcept {
+    m_externalExecOverride = true;
+    m_externalBusy = busy;
+    m_externalDebugPaused = debug_paused;
+}
+
+void EngineSession::clearExternalExecState() noexcept {
+    m_externalExecOverride = false;
+    m_externalBusy = false;
+    m_externalDebugPaused = false;
+}
+
+void EngineSession::submitTerminalCommand(keel::StringRef code) {
+    if (m_terminalSubmitDelegate && m_terminalSubmitDelegate(code)) {
+        return;
+    }
+    keel::discard(eval(code, false, {}, {}, /*echo_command=*/false));
+}
+
+void EngineSession::interruptTerminalExecution() {
+    if (m_terminalInterruptDelegate && m_terminalInterruptDelegate()) {
+        return;
+    }
+    if (isDebugPaused()) {
+        keel::discard(debugStep({.action = WireDebugAction::Stop}));
+    } else {
+        cancelEval();
+    }
+}
+
+void EngineSession::clearTerminalTranscript() {
+    clearTranscript();
+    if (m_terminalClearDelegate) {
+        keel::discard(m_terminalClearDelegate());
+    }
 }
 
 keel::u32 EngineSession::eval(
@@ -833,13 +825,6 @@ keel::u32 EngineSession::setCwd(keel::StringRef path) {
     return id;
 }
 
-void EngineSession::setInitialCwd(keel::StringRef path) {
-    if (!path.empty() && keel::fs_is_dir(path)) {
-        m_cwd = keel::path_normalize(path);
-        ++m_cwdRev;
-    }
-}
-
 namespace {
 
 [[nodiscard]] bool sessionPathEq(keel::StringRef a, keel::StringRef b) noexcept {
@@ -872,6 +857,53 @@ namespace {
     const keel::String nb = stripTrailingSlashesKeepRoot(keel::path_normalize(b).as_ref());
     return sessionPathEq(na.as_ref(), nb.as_ref());
 }
+
+} // namespace
+
+void EngineSession::syncCwdLocal(keel::StringRef path) {
+    if (path.empty()) {
+        return;
+    }
+    const keel::String norm = stripTrailingSlashesKeepRoot(keel::path_normalize(path).as_ref());
+    if (norm.empty()) {
+        return;
+    }
+    if (m_cwd.empty() || !sameNormDir(m_cwd.as_ref(), norm.as_ref())) {
+        m_cwd = norm.clone();
+        ++m_cwdRev;
+    }
+}
+
+void EngineSession::setInitialCwd(keel::StringRef path) {
+    if (!path.empty() && keel::fs_is_dir(path)) {
+        syncCwdLocal(path);
+    }
+}
+
+keel::String EngineSession::resolveScriptRunDirectory(keel::StringRef script_file) {
+    if (script_file.empty()) {
+        return {};
+    }
+    const keel::String norm_file = keel::path_normalize(script_file);
+    keel::String dir = stripTrailingSlashesKeepRoot(keel::path_dirname(norm_file.as_ref()));
+    while (!dir.empty()) {
+        const keel::StringRef base = keel::path_basename(dir.as_ref());
+        const bool is_special_container =
+            (!base.empty() && (base[0u] == '+' || base[0u] == '@')) ||
+            keel::ascii_equals_ignore_case(base, "private");
+        if (!is_special_container) {
+            break;
+        }
+        keel::String parent = stripTrailingSlashesKeepRoot(keel::path_dirname(dir.as_ref()));
+        if (parent.empty() || sameNormDir(parent.as_ref(), dir.as_ref())) {
+            break;
+        }
+        dir = keel::move(parent);
+    }
+    return dir;
+}
+
+namespace {
 
 [[nodiscard]] bool isSubpathOrSameDir(keel::StringRef parent_dir, keel::StringRef candidate_dir) {
     if (parent_dir.empty() || candidate_dir.empty()) {
@@ -1478,8 +1510,11 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
         case IdeMsgType::CwdResp: {
             auto cr = decode_cwd_resp(frame.bytes());
             if (cr.is_ok() && cr.value().ok) {
-                m_cwd = keel::move(cr.value().path);
-                ++m_cwdRev;
+                if (!cr.value().path.empty()) {
+                    syncCwdLocal(cr.value().path.as_ref());
+                } else if (m_cwdRev == 0u) {
+                    ++m_cwdRev;
+                }
             }
             break;
         }

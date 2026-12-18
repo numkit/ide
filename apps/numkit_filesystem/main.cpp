@@ -9,7 +9,7 @@
 #include <numkit/ide/engine_session.hpp>
 #include <numkit/ide/ide_companion.hpp>
 #include <numkit/ide/ide_session_state.hpp>
-#include <numkit/ide/views/widgets/files_view.hpp>
+#include <numkit/ide/views/widgets/filesystem_view.hpp>
 
 namespace {
 
@@ -98,7 +98,7 @@ int main(int argc, char* argv[]) {
     }
 
     guikit::MainWindow app({
-        .title = "NumKit Files",
+        .title = "NumKit Filesystem",
         .width = 1040,
         .height = 720,
         .customTitleBar = custom_title_bar,
@@ -131,17 +131,17 @@ int main(int argc, char* argv[]) {
         }));
     }
 
-    numkit::ide::FilesView files_view;
+    numkit::ide::FilesystemView fs_view;
     if (has_saved) {
-        files_view.folderPanel().setShowDateModified(saved_session.files_browser.show_date_modified);
-        files_view.folderPanel().setShowType(saved_session.files_browser.show_type);
-        files_view.folderPanel().setShowSize(saved_session.files_browser.show_size);
-        files_view.folderPanel().setShowHiddenFiles(saved_session.files_browser.show_hidden_files);
-        files_view.folderPanel().setSortKey(saved_session.files_browser.sort_key);
-        files_view.folderPanel().setSortAscending(saved_session.files_browser.sort_ascending);
-        files_view.folderPanel().setGroupMode(saved_session.files_browser.group_mode);
+        fs_view.tree().setShowDateModified(saved_session.filesystem_settings.show_date_modified);
+        fs_view.tree().setShowType(saved_session.filesystem_settings.show_type);
+        fs_view.tree().setShowSize(saved_session.filesystem_settings.show_size);
+        fs_view.tree().setShowHiddenFiles(saved_session.filesystem_settings.show_hidden_files);
+        fs_view.tree().setSortKey(saved_session.filesystem_settings.sort_key);
+        fs_view.tree().setSortAscending(saved_session.filesystem_settings.sort_ascending);
+        fs_view.tree().setGroupMode(saved_session.filesystem_settings.group_mode);
         if (!saved_session.recent_working_dirs.empty()) {
-            files_view.ownedWorkingDirBar().setRecentDirectories(saved_session.recent_working_dirs.as_ref());
+            fs_view.ownedWorkingDirBar().setRecentDirectories(saved_session.recent_working_dirs.as_ref());
         }
         if (!saved_session.search_paths.empty()) {
             if (had_session_binding) {
@@ -153,7 +153,7 @@ int main(int argc, char* argv[]) {
     }
     if (!initial_reveal.empty()) {
         const keel::String norm_rev = keel::path_normalize(initial_reveal.as_ref());
-        files_view.revealFile(norm_rev.as_ref(), seed_dir.as_ref());
+        fs_view.revealFile(norm_rev.as_ref(), seed_dir.as_ref());
     }
 
     numkit::ide::IdeCompanionClient companion;
@@ -163,7 +163,7 @@ int main(int argc, char* argv[]) {
     if (!ide_endpoint.empty()) {
         keel::discard(companion.connect(
             ide_endpoint.as_ref(),
-            numkit::ide::IdeCompanionRole::Files,
+            numkit::ide::IdeCompanionRole::Filesystem,
             [&app]() {
                 app.WakeUp();
             }
@@ -171,7 +171,7 @@ int main(int argc, char* argv[]) {
     }
 
     keel::Array<keel::ChildProcess> spawned_ides{};
-    keel::String last_title = keel::String::from("NumKit Files");
+    keel::String last_title = keel::String::from("NumKit Filesystem");
 
     const keel::i32 rc = app.Run([&](guikit::Context& ui) {
         keel::usize si = 0u;
@@ -188,29 +188,27 @@ int main(int argc, char* argv[]) {
             .on_sync_state = [&](const numkit::ide::IdeCompanionSyncSnapshot& snap) {
                 app.SetShellThemePreset(snap.theme_preset);
                 if (!snap.recent_dirs.empty()) {
-                    files_view.ownedWorkingDirBar().setRecentDirectories(snap.recent_dirs.as_ref());
+                    fs_view.ownedWorkingDirBar().setRecentDirectories(snap.recent_dirs.as_ref());
                 }
                 session.syncConfiguredSearchPathsLocal(snap.user_search_paths.as_ref());
+                if (!snap.cwd.empty() && keel::fs_is_dir(snap.cwd.as_ref())) {
+                    session.syncCwdLocal(snap.cwd.as_ref());
+                    fs_view.refresh();
+                }
                 if (!snap.engine_endpoint.empty() &&
                     (snap.engine_endpoint != active_engine_ep || !session.isConnected())) {
                     active_engine_ep = snap.engine_endpoint.clone();
                     keel::discard(session.connect(active_engine_ep.as_ref(), [&app]() {
                         app.WakeUp();
                     }));
-                    files_view.refresh();
-                } else if (snap.engine_endpoint.empty() &&
-                           !session.isConnected() &&
-                           !snap.cwd.empty() &&
-                           keel::fs_is_dir(snap.cwd.as_ref())) {
-                    session.setInitialCwd(snap.cwd.as_ref());
-                    files_view.refresh();
+                    fs_view.refresh();
                 }
             },
             .on_theme_changed = [&](guikit::ThemePreset preset) {
                 app.SetShellThemePreset(preset);
             },
             .on_fs_mutated = [&](keel::StringRef) {
-                files_view.refresh();
+                fs_view.refresh();
             },
             .on_reveal_file = [&](keel::StringRef full_path, keel::StringRef await_root_dir) {
                 if (!await_root_dir.empty() &&
@@ -218,20 +216,20 @@ int main(int argc, char* argv[]) {
                     keel::fs_is_dir(await_root_dir)) {
                     session.setInitialCwd(await_root_dir);
                 }
-                files_view.revealFile(full_path, await_root_dir);
+                fs_view.revealFile(full_path, await_root_dir);
             },
             .on_focus_window = [&]() {
                 app.Focus();
             },
             .on_cwd_changed = [&](keel::StringRef dir) {
-                if (!session.isConnected() && !dir.empty() && keel::fs_is_dir(dir)) {
-                    session.setInitialCwd(dir);
-                    files_view.refresh();
+                if (!dir.empty() && keel::fs_is_dir(dir)) {
+                    session.syncCwdLocal(dir);
+                    fs_view.refresh();
                 }
             },
             .on_recent_dirs_changed = [&](keel::ArrayRef<keel::String> dirs) {
                 if (!dirs.empty()) {
-                    files_view.ownedWorkingDirBar().setRecentDirectories(dirs);
+                    fs_view.ownedWorkingDirBar().setRecentDirectories(dirs);
                 }
             },
             .on_user_search_paths_changed = [&](keel::ArrayRef<keel::String> paths) {
@@ -241,7 +239,7 @@ int main(int argc, char* argv[]) {
 
         session.poll();
 
-        const keel::String cur_title = files_view.buildWindowTitle(session);
+        const keel::String cur_title = fs_view.buildWindowTitle(session);
         if (cur_title != last_title) {
             last_title = cur_title.clone();
             app.SetTitle(last_title.as_ref());
@@ -255,7 +253,7 @@ int main(int argc, char* argv[]) {
         };
 
         const bool use_csd = app.IsCustomTitleBar();
-        numkit::ide::FilesViewOptions opts;
+        numkit::ide::FilesystemViewOptions opts;
         opts.show_title_bar = use_csd;
         opts.bind_to_window = use_csd;
         opts.show_disconnected_banner = had_session_binding;
@@ -283,6 +281,14 @@ int main(int argc, char* argv[]) {
                 return;
             }
             if (session.isConnected()) {
+                if (!has_saved || saved_session.change_folder_on_run) {
+                    const keel::String run_dir = numkit::ide::EngineSession::resolveScriptRunDirectory(full_path);
+                    if (!run_dir.empty() &&
+                        keel::fs_is_dir(run_dir.as_ref()) &&
+                        (session.cwd().empty() || !keel::fs_same_file(session.cwd(), run_dir.as_ref()))) {
+                        keel::discard(session.setCwd(run_dir.as_ref()));
+                    }
+                }
                 const keel::String esc = escapeMatlabSingleQuotesLocal(full_path);
                 keel::discard(session.eval(
                     keel::format("run('{}');", esc).as_ref(),
@@ -300,25 +306,25 @@ int main(int argc, char* argv[]) {
             opts.on_restart_engine = keel::FunctionRef<void()>(on_restart_fn);
         }
 
-        files_view.render(ui, session, opts);
+        fs_view.render(ui, session, opts);
     });
 
     if (!had_session_binding && !session_path.empty()) {
         numkit::ide::IdeSessionState latest = keel::move(saved_session);
         keel::discard(numkit::ide::loadIdeSessionFromFile(session_path.as_ref(), latest));
-        latest.files_browser.show_date_modified = files_view.folderPanel().showDateModified();
-        latest.files_browser.show_type = files_view.folderPanel().showType();
-        latest.files_browser.show_size = files_view.folderPanel().showSize();
-        latest.files_browser.show_hidden_files = files_view.folderPanel().showHiddenFiles();
-        latest.files_browser.sort_key = files_view.folderPanel().sortKey();
-        latest.files_browser.sort_ascending = files_view.folderPanel().sortAscending();
-        latest.files_browser.group_mode = files_view.folderPanel().groupMode();
+        latest.filesystem_settings.show_date_modified = fs_view.tree().showDateModified();
+        latest.filesystem_settings.show_type = fs_view.tree().showType();
+        latest.filesystem_settings.show_size = fs_view.tree().showSize();
+        latest.filesystem_settings.show_hidden_files = fs_view.tree().showHiddenFiles();
+        latest.filesystem_settings.sort_key = fs_view.tree().sortKey();
+        latest.filesystem_settings.sort_ascending = fs_view.tree().sortAscending();
+        latest.filesystem_settings.group_mode = fs_view.tree().groupMode();
         if (!session.cwd().empty()) {
             latest.working_directory = keel::path_normalize(session.cwd());
-        } else if (!files_view.folderPanel().displayedPath().empty()) {
-            latest.working_directory = keel::path_normalize(files_view.folderPanel().displayedPath());
+        } else if (!fs_view.tree().displayedPath().empty()) {
+            latest.working_directory = keel::path_normalize(fs_view.tree().displayedPath());
         }
-        const auto rec = files_view.ownedWorkingDirBar().recentDirectories();
+        const auto rec = fs_view.ownedWorkingDirBar().recentDirectories();
         if (!rec.empty()) {
             latest.recent_working_dirs.clear();
             latest.recent_working_dirs.reserve(rec.size());

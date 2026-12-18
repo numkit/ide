@@ -11,8 +11,8 @@ void IdeStatusBar::render(
     guikit::MainWindow* window,
     keel::StringRef backend_summary,
     keel::FunctionRef<void()> on_restart_engine,
-    keel::FunctionRef<void()> on_open_workspace_inspector,
-    keel::FunctionRef<void()> on_open_files_browser
+    keel::FunctionRef<void()> on_open_workspace,
+    keel::FunctionRef<void()> on_open_filesystem
 ) const {
     if (auto sb = guikit::StatusBar(ui, {.size = guikit::UiSize::Sm})) {
         const bool connected = session.isConnected();
@@ -52,12 +52,12 @@ void IdeStatusBar::render(
             ws.size(),
             formatBytes(total_bytes, ui.GetArena())
         );
-        if (on_open_workspace_inspector && connected) {
+        if (on_open_workspace && connected) {
             if (sb.Action({
                 .text = ws_summary,
-                .tooltip = "Open Workspace in Variable Inspector"
+                .tooltip = "Open Workspace"
             })) {
-                on_open_workspace_inspector();
+                on_open_workspace();
             }
         } else {
             sb.Segment({.text = ws_summary});
@@ -65,13 +65,13 @@ void IdeStatusBar::render(
 
         if (!session.cwd().empty()) {
             sb.Separator();
-            if (on_open_files_browser) {
+            if (on_open_filesystem) {
                 if (sb.Action({
                     .text = session.cwd(),
-                    .tooltip = "Open Current Folder in Files Browser",
+                    .tooltip = "Open Filesystem",
                     .priority = -1
                 })) {
-                    on_open_files_browser();
+                    on_open_filesystem();
                 }
             } else {
                 sb.Segment({.text = session.cwd(), .priority = -1});

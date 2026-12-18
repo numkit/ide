@@ -6,19 +6,19 @@
 #include <keel/string.h>
 #include <numkit/ide/value_formatter.hpp>
 #include <numkit/ide/views/chrome/ide_toolbar.hpp>
-#include <numkit/ide/views/panels/current_folder_panel.hpp>
+#include <numkit/ide/views/widgets/filesystem_tree_widget.hpp>
 
 namespace numkit::ide {
 
-/// Persisted column visibility, sorting, and grouping preferences for the `Files` browser (`FilesPanel` & `numkit_files`).
-struct IdeFilesBrowserSettings {
+/// Persisted column visibility, sorting, and grouping preferences for `Filesystem` (`FilesystemModal` & `numkit_filesystem`).
+struct IdeFilesystemSettings {
     bool show_date_modified = true;
     bool show_type = true;
     bool show_size = true;
     bool show_hidden_files = true;
-    FolderSortKey sort_key = FolderSortKey::Name;
+    FilesystemSortKey sort_key = FilesystemSortKey::Name;
     bool sort_ascending = true;
-    FolderGroupMode group_mode = FolderGroupMode::None;
+    FilesystemGroupMode group_mode = FilesystemGroupMode::None;
 };
 
 /// Persisted per-tab state for a disk-backed script document in `IdeSessionState`.
@@ -60,7 +60,7 @@ struct IdeSessionState {
     guikit::EditorScrollbarMode editor_scrollbar_mode = guikit::EditorScrollbarMode::Standard;
 
     keel::f32 editor_zoom = 1.0f;
-    keel::f32 console_zoom = 1.0f;
+    keel::f32 terminal_zoom = 1.0f;
 
     MatrixCopySettings inspector_copy{};
     MatrixStatsSettings inspector_stats{};
@@ -71,19 +71,21 @@ struct IdeSessionState {
     keel::u32 workspace_columns_mask = kDefaultWorkspaceColMask;
     keel::u32 inspector_list_columns_mask = kDefaultInspectorListColMask;
 
-    IdeSurfaceMode inspect_mode = IdeSurfaceMode::ModalDialog;
-    IdeSurfaceMode figure_mode = IdeSurfaceMode::ModalDialog;
-    IdeSurfaceMode files_mode = IdeSurfaceMode::ModalDialog;
-    IdeFilesBrowserSettings files_browser{};
+    IdeSurfaceMode workspace_mode = IdeSurfaceMode::ModalDialog;
+    IdeSurfaceMode figures_mode = IdeSurfaceMode::ModalDialog;
+    IdeSurfaceMode filesystem_mode = IdeSurfaceMode::ModalDialog;
+    IdeSurfaceMode terminal_mode = IdeSurfaceMode::ModalDialog;
+    IdeFilesystemSettings filesystem_settings{};
     bool auto_open_figures = false;
     bool auto_open_paused_file = true;
     bool stop_on_error = false;
-    bool console_auto_execute_paste = false;
+    bool change_folder_on_run = true;
+    bool terminal_auto_execute_paste = false;
 
-    bool show_files = true;
+    bool show_filesystem = true;
     bool show_workspace = true;
     bool show_figures = true;
-    bool show_command = true;
+    bool show_terminal = true;
 
     keel::String working_directory{};
     keel::Array<keel::String> search_paths{};
@@ -95,6 +97,10 @@ struct IdeSessionState {
 
 /// Returns the default OS user configuration file path (`<fs_config_dir>/numkit/ide_session.json`).
 [[nodiscard]] keel::String defaultIdeSessionFilePath();
+
+/// Rewrites legacy singleton dock panel IDs (`"files"` -> `"filesystem"`, `"command"` -> `"terminal"`) inside
+/// a serialized `DockLayout` string without touching `doc_*` tab IDs.
+[[nodiscard]] keel::String migrateIdeDockLayoutTokens(keel::StringRef raw);
 
 /// Serializes `state` into pretty-printed UTF-8 JSON.
 [[nodiscard]] keel::String serializeIdeSessionJson(const IdeSessionState& state);

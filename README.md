@@ -2,7 +2,7 @@
 
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-blue.svg)](https://en.wikipedia.org/wiki/C%2B%2B20)
 
-Native desktop and WebAssembly IDE, standalone figure viewer, and variable inspector for **[NumKit](https://github.com/numkit/numkit)**, built on **[GuiKit](https://github.com/guikit/guikit)** and **[keelcpp/keel](https://github.com/keelcpp/keel)** over the binary NKIP IPC protocol.
+Native desktop and WebAssembly IDE and standalone companion apps (filesystem browser, workspace inspector, figure viewer, and terminal) for **[NumKit](https://github.com/numkit/numkit)**, built on **[GuiKit](https://github.com/guikit/guikit)** and **[keelcpp/keel](https://github.com/keelcpp/keel)** over the binary NKIP IPC protocol.
 
 ---
 
@@ -17,8 +17,10 @@ Native desktop and WebAssembly IDE, standalone figure viewer, and variable inspe
 ## Executables
 
 - **`numkit_ide`**: Full desktop/WebAssembly workstation (editor, interactive command console, workspace browser, variable inspector, docked/floating figures).
-- **`numkit_figure`**: Standalone interactive 2D/3D figure window host.
-- **`numkit_inspector`**: Standalone tabular matrix, struct, and cell variable inspector.
+- **`numkit_filesystem`**: Standalone filesystem browser and directory explorer.
+- **`numkit_workspace`**: Standalone tabular matrix, struct, and cell workspace inspector.
+- **`numkit_figures`**: Standalone interactive 2D/3D figures viewer host.
+- **`numkit_terminal`**: Standalone interactive REPL terminal host.
 
 ---
 

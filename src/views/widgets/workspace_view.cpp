@@ -1,4 +1,4 @@
-#include <numkit/ide/views/widgets/variable_inspector_view.hpp>
+#include <numkit/ide/views/widgets/workspace_view.hpp>
 
 #include <guikit/actions/button.hpp>
 #include <guikit/display/heading.hpp>
@@ -278,7 +278,7 @@ void updateDepthCacheFromResponse(
 
 } // namespace
 
-void VariableInspectorView::navigateToWorkspace(bool record_history) {
+void WorkspaceView::navigateToWorkspace(bool record_history) {
     if (m_doc != nullptr) {
         m_retiredDocs.push_back(keel::move(m_doc));
     }
@@ -289,11 +289,11 @@ void VariableInspectorView::navigateToWorkspace(bool record_history) {
     }
 }
 
-void VariableInspectorView::openWorkspace() {
+void WorkspaceView::openWorkspace() {
     navigateToWorkspace(/*record_history=*/true);
 }
 
-void VariableInspectorView::navigateToTarget(
+void WorkspaceView::navigateToTarget(
     EngineSession* session,
     keel::StringRef root_name,
     keel::ArrayRef<InspectStep> path,
@@ -349,7 +349,7 @@ void VariableInspectorView::navigateToTarget(
     }
 }
 
-void VariableInspectorView::openVariable(keel::StringRef root_name, keel::ArrayRef<InspectStep> path) {
+void WorkspaceView::openVariable(keel::StringRef root_name, keel::ArrayRef<InspectStep> path) {
     if (root_name.empty()) {
         openWorkspace();
         return;
@@ -360,13 +360,13 @@ void VariableInspectorView::openVariable(keel::StringRef root_name, keel::ArrayR
     navigateToTarget(nullptr, root_name, path, /*record_history=*/true);
 }
 
-void VariableInspectorView::closeVariable(keel::StringRef root_name) noexcept {
+void WorkspaceView::closeVariable(keel::StringRef root_name) noexcept {
     if (m_doc != nullptr && m_doc->root_name == root_name) {
         clear();
     }
 }
 
-void VariableInspectorView::clear() noexcept {
+void WorkspaceView::clear() noexcept {
     m_workspaceRootActive = false;
     m_workspacePathInput.clear();
     if (m_doc != nullptr) {
@@ -374,7 +374,7 @@ void VariableInspectorView::clear() noexcept {
     }
 }
 
-bool VariableInspectorView::goBack(EngineSession& session) {
+bool WorkspaceView::goBack(EngineSession& session) {
     if (m_doc == nullptr || m_doc->path.empty()) {
         return false;
     }
@@ -389,18 +389,18 @@ bool VariableInspectorView::goBack(EngineSession& session) {
     return true;
 }
 
-keel::String VariableInspectorView::buildWindowTitle() const {
+keel::String WorkspaceView::buildWindowTitle() const {
     if (isWorkspaceRoot()) {
-        return keel::String::from("Inspector Workspace");
+        return keel::String::from("NumKit Workspace");
     }
     if (m_doc == nullptr || m_doc->root_name.empty()) {
-        return keel::String::from("Inspector");
+        return keel::String::from("NumKit Workspace");
     }
     const keel::String target = formatInspectTargetTitle(m_doc->root_name.as_ref(), m_doc->path.as_ref());
-    return keel::format("Inspector {}", target);
+    return keel::format("NumKit — Workspace ({})", target);
 }
 
-void VariableInspectorView::computeDesiredChildStats(
+void WorkspaceView::computeDesiredChildStats(
     const InspectorDocument& doc,
     InspectStatsTarget& out_target,
     VarStatsScope& out_scope
@@ -441,7 +441,7 @@ void VariableInspectorView::computeDesiredChildStats(
     out_scope = VarStatsScope::None;
 }
 
-void VariableInspectorView::requestDocumentInspect(EngineSession& session, InspectorDocument& doc) {
+void WorkspaceView::requestDocumentInspect(EngineSession& session, InspectorDocument& doc) {
     if (!session.isConnected() || doc.inspect_pending) {
         return;
     }
@@ -510,7 +510,7 @@ void VariableInspectorView::requestDocumentInspect(EngineSession& session, Inspe
     }
 }
 
-void VariableInspectorView::prefetchMissingAncestors(EngineSession& session, InspectorDocument& doc) {
+void WorkspaceView::prefetchMissingAncestors(EngineSession& session, InspectorDocument& doc) {
     if (!session.isConnected() || doc.path.empty()) {
         return;
     }
@@ -578,7 +578,7 @@ void VariableInspectorView::prefetchMissingAncestors(EngineSession& session, Ins
     }
 }
 
-void VariableInspectorView::populatePathCompletions(
+void WorkspaceView::populatePathCompletions(
     EngineSession& session,
     guikit::Context& ui,
     const InspectorDocument* doc,
@@ -710,7 +710,7 @@ void VariableInspectorView::populatePathCompletions(
         req.page = 0u;
 
         keel::Arc<bool> alive = m_alive;
-        VariableInspectorView* self = this;
+        WorkspaceView* self = this;
         keel::String key_copy = base_key.clone();
         const keel::u32 req_id = session.requestInspect(
             req,
@@ -798,10 +798,10 @@ void VariableInspectorView::populatePathCompletions(
     }
 }
 
-void VariableInspectorView::render(
+void WorkspaceView::render(
     guikit::Context& ui,
     EngineSession& session,
-    const InspectorViewOptions& opts
+    const WorkspaceViewOptions& opts
 ) {
     // Previous frame's EndFrame has completed, so any retired InspectorDocument instances can now be freed safely.
     m_retiredDocs.clear();
@@ -918,8 +918,8 @@ void VariableInspectorView::render(
         // ── 1. Top Window Title Bar (identical in embedded modal & standalone CSD window) ─
         if (opts.show_title_bar) {
             if (auto hb = guikit::HeaderBar(ui, {
-                .title = "Inspector",
-                .icon = guikit::Icon::Flash(),
+                .title = "Workspace",
+                .icon = guikit::Icon::Table(),
                 .showWindowTitle = false,
                 .centerTitle = false,
                 .showWindowControls = opts.bind_to_window,
@@ -938,7 +938,7 @@ void VariableInspectorView::render(
                         const guikit::Response btn = guikit::Button(ui, {
                             .icon = guikit::Icon::ExternalLink(),
                             .square = true,
-                            .tooltip = "Open in separate window",
+                            .tooltip = "Open Workspace in separate window",
                             .disabled = !session.isConnected(),
                             .size = guikit::UiSize::Sm,
                             .style = guikit::ButtonStyle::Ghost
@@ -1315,7 +1315,7 @@ void VariableInspectorView::render(
                 if (guikit::Button(ui, {
                     .icon = guikit::Icon::ExternalLink(),
                     .square = true,
-                    .tooltip = "Open in separate window",
+                    .tooltip = "Open Workspace in separate window",
                     .disabled = !session.isConnected(),
                     .size = guikit::UiSize::Sm,
                     .style = guikit::ButtonStyle::Ghost

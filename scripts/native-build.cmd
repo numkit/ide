@@ -16,8 +16,10 @@ echo ========================================================
 
 :: Stop running IDE executables if open so linker can overwrite them cleanly
 taskkill /F /IM numkit_ide.exe >nul 2>&1
-taskkill /F /IM numkit_inspector.exe >nul 2>&1
-taskkill /F /IM numkit_figure.exe >nul 2>&1
+taskkill /F /IM numkit_filesystem.exe >nul 2>&1
+taskkill /F /IM numkit_workspace.exe >nul 2>&1
+taskkill /F /IM numkit_figures.exe >nul 2>&1
+taskkill /F /IM numkit_terminal.exe >nul 2>&1
 
 if not exist "%BUILD_DIR%\numkit_ide.sln" if not exist "%BUILD_DIR%\build.ninja" if not exist "%BUILD_DIR%\Makefile" (
     echo [INFO] Configuring CMake build directory ^(%BUILD_DIR%^)...
@@ -28,8 +30,8 @@ if not exist "%BUILD_DIR%\numkit_ide.sln" if not exist "%BUILD_DIR%\build.ninja"
     )
 )
 
-echo [INFO] Building numkit_ide, numkit_inspector, numkit_figure (%CONFIG%)...
-cmake --build "%BUILD_DIR%" --config %CONFIG% --target numkit_ide numkit_inspector numkit_figure --parallel
+echo [INFO] Building numkit_ide, numkit_filesystem, numkit_workspace, numkit_figures, numkit_terminal (%CONFIG%)...
+cmake --build "%BUILD_DIR%" --config %CONFIG% --target numkit_ide numkit_filesystem numkit_workspace numkit_figures numkit_terminal --parallel
 if errorlevel 1 (
     echo [ERROR] Native IDE build failed!
     exit /b 1
@@ -64,13 +66,17 @@ echo.
 echo ========================================================
 echo  NumKit Native IDE build succeeded!
 if exist "%BUILD_DIR%\%CONFIG%\numkit_ide.exe" (
-    echo  IDE Binary:       %BUILD_DIR%\%CONFIG%\numkit_ide.exe
-    echo  Inspector Binary: %BUILD_DIR%\%CONFIG%\numkit_inspector.exe
-    echo  Figure Binary:    %BUILD_DIR%\%CONFIG%\numkit_figure.exe
+    echo  IDE Binary:        %BUILD_DIR%\%CONFIG%\numkit_ide.exe
+    echo  Filesystem Binary: %BUILD_DIR%\%CONFIG%\numkit_filesystem.exe
+    echo  Workspace Binary:  %BUILD_DIR%\%CONFIG%\numkit_workspace.exe
+    echo  Figures Binary:    %BUILD_DIR%\%CONFIG%\numkit_figures.exe
+    echo  Terminal Binary:   %BUILD_DIR%\%CONFIG%\numkit_terminal.exe
 ) else (
-    echo  IDE Binary:       %BUILD_DIR%\numkit_ide.exe
-    echo  Inspector Binary: %BUILD_DIR%\numkit_inspector.exe
-    echo  Figure Binary:    %BUILD_DIR%\numkit_figure.exe
+    echo  IDE Binary:        %BUILD_DIR%\numkit_ide.exe
+    echo  Filesystem Binary: %BUILD_DIR%\numkit_filesystem.exe
+    echo  Workspace Binary:  %BUILD_DIR%\numkit_workspace.exe
+    echo  Figures Binary:    %BUILD_DIR%\numkit_figures.exe
+    echo  Terminal Binary:   %BUILD_DIR%\numkit_terminal.exe
 )
 if exist "%BUNDLE_BIN_DIR%\%CONFIG%\numkit.exe" (
     echo  Engine Binary:    %BUNDLE_BIN_DIR%\%CONFIG%\numkit.exe

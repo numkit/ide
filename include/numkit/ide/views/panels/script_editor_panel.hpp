@@ -144,6 +144,9 @@ public:
     [[nodiscard]] bool stopOnError() const noexcept { return m_stopOnError; }
     [[nodiscard]] bool& stopOnErrorRef() noexcept { return m_stopOnError; }
     void setStopOnError(bool enabled) noexcept { m_stopOnError = enabled; }
+    [[nodiscard]] bool changeFolderOnRun() const noexcept { return m_changeFolderOnRun; }
+    [[nodiscard]] bool& changeFolderOnRunRef() noexcept { return m_changeFolderOnRun; }
+    void setChangeFolderOnRun(bool enabled) noexcept { m_changeFolderOnRun = enabled; }
     [[nodiscard]] keel::f32 editorZoom() const noexcept { return m_editorZoom; }
     void setEditorZoom(keel::f32 zoom_factor) noexcept;
     [[nodiscard]] guikit::EditorScrollbarMode scrollbarMode() const noexcept { return m_scrollbarMode; }
@@ -162,6 +165,7 @@ private:
     void syncEditorZoom(keel::f32 zoom_factor, const ScriptDocument* source_doc) noexcept;
     bool saveDocumentImpl(keel::usize idx, bool force_prompt, guikit::MainWindow* window, SavedCallback on_saved);
     void dispatchDebugActionForDoc(EngineSession& session, ScriptDocument& doc, WireDebugAction action);
+    void syncWorkingDirectoryForScriptRun(EngineSession& session, const ScriptDocument& doc) const;
     [[nodiscard]] keel::Array<keel::u16> collectU16Breakpoints(const ScriptDocument& doc) const;
 
     keel::Array<keel::Arc<ScriptDocument>> m_docs{};
@@ -171,6 +175,7 @@ private:
     bool m_activationPending = false;
 
     bool m_stopOnError = false;
+    bool m_changeFolderOnRun = true;
     keel::f32 m_editorZoom = 1.0f;
     guikit::EditorScrollbarMode m_scrollbarMode = guikit::EditorScrollbarMode::Standard;
     keel::String m_ioError{};

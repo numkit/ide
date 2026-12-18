@@ -163,18 +163,22 @@ void IdeToolbar::render(
                         session.cancelEval();
                     }
                 }
-                if (engine_toggles.stop_on_error != nullptr ||
+                if (engine_toggles.change_folder_on_run != nullptr ||
+                    engine_toggles.stop_on_error != nullptr ||
                     engine_toggles.auto_open_paused_file != nullptr ||
-                    engine_toggles.console_auto_execute_paste != nullptr) {
+                    engine_toggles.terminal_auto_execute_paste != nullptr) {
                     eng.Separator();
+                    if (engine_toggles.change_folder_on_run != nullptr) {
+                        eng.Checkbox("Change Folder on Script Run", *engine_toggles.change_folder_on_run, {.keepOpen = true});
+                    }
                     if (engine_toggles.stop_on_error != nullptr) {
                         eng.Checkbox("Stop on Error", *engine_toggles.stop_on_error, {.keepOpen = true});
                     }
                     if (engine_toggles.auto_open_paused_file != nullptr) {
                         eng.Checkbox("Auto-Open Paused File", *engine_toggles.auto_open_paused_file, {.keepOpen = true});
                     }
-                    if (engine_toggles.console_auto_execute_paste != nullptr) {
-                        eng.Checkbox("Auto-Execute Console Paste", *engine_toggles.console_auto_execute_paste, {.keepOpen = true});
+                    if (engine_toggles.terminal_auto_execute_paste != nullptr) {
+                        eng.Checkbox("Auto-Execute Terminal Paste", *engine_toggles.terminal_auto_execute_paste, {.keepOpen = true});
                     }
                 }
                 eng.Separator();
@@ -193,17 +197,17 @@ void IdeToolbar::render(
             }
 
             if (auto view = mb.Menu("View")) {
-                if (view_toggles.show_files != nullptr) {
-                    view.Checkbox("Current Folder", *view_toggles.show_files, {.keepOpen = true});
+                if (view_toggles.show_filesystem != nullptr) {
+                    view.Checkbox("Filesystem", *view_toggles.show_filesystem, {.keepOpen = true});
                 }
                 if (view_toggles.show_workspace != nullptr) {
                     view.Checkbox("Workspace", *view_toggles.show_workspace, {.keepOpen = true});
                 }
                 if (view_toggles.show_figures != nullptr) {
-                    view.Checkbox("Figures Preview", *view_toggles.show_figures, {.keepOpen = true});
+                    view.Checkbox("Figures", *view_toggles.show_figures, {.keepOpen = true});
                 }
-                if (view_toggles.show_command != nullptr) {
-                    view.Checkbox("Command Window", *view_toggles.show_command, {.keepOpen = true});
+                if (view_toggles.show_terminal != nullptr) {
+                    view.Checkbox("Terminal", *view_toggles.show_terminal, {.keepOpen = true});
                 }
                 if (cb.on_toggle_left_sidebar || cb.on_toggle_bottom_panel || cb.on_toggle_right_sidebar) {
                     view.Separator();
@@ -227,7 +231,7 @@ void IdeToolbar::render(
                     }
                 }
                 view.Separator();
-                if (view.Item("Open Figure Window", {
+                if (view.Item("Open Figures", {
                     .icon = guikit::Icon::LineChart(),
                     .disabled = !session.isConnected()
                 })) {
@@ -235,37 +239,37 @@ void IdeToolbar::render(
                         cb.on_open_figures();
                     }
                 }
-                if (view.Item("Open Variable Inspector", {
+                if (view.Item("Open Workspace", {
                     .icon = guikit::Icon::Table(),
                     .disabled = !session.isConnected()
                 })) {
-                    if (cb.on_open_inspector) {
-                        cb.on_open_inspector();
+                    if (cb.on_open_workspace) {
+                        cb.on_open_workspace();
                     }
                 }
-                if (view.Item("Open Files Browser", {
+                if (view.Item("Open Filesystem", {
                     .icon = guikit::Icon::Folder()
                 })) {
-                    if (cb.on_open_files) {
-                        cb.on_open_files();
+                    if (cb.on_open_filesystem) {
+                        cb.on_open_filesystem();
                     }
                 }
-                if (view_toggles.inspect_mode != nullptr) {
-                    if (auto im = view.SubMenu("Inspect Mode")) {
-                        IdeSurfaceMode cur = *view_toggles.inspect_mode;
-                        bool changed = false;
-                        changed = im.Radio("Modal Dialog", cur, IdeSurfaceMode::ModalDialog, {.keepOpen = true}).changed || changed;
-                        changed = im.Radio("Separate Window", cur, IdeSurfaceMode::SeparateWindow, {.keepOpen = true}).changed || changed;
-                        if (changed) {
-                            *view_toggles.inspect_mode = cur;
-                            if (cb.on_select_inspect_mode) {
-                                cb.on_select_inspect_mode(cur);
-                            }
-                        }
+                if (view.Item("Open Terminal", {
+                    .icon = guikit::Icon::ChevronRight()
+                })) {
+                    if (cb.on_open_terminal) {
+                        cb.on_open_terminal();
                     }
                 }
-                if (view_toggles.figure_mode != nullptr || view_toggles.auto_open_figures != nullptr) {
-                    if (auto fm = view.SubMenu("Figure Mode")) {
+                if (view_toggles.figures_mode != nullptr ||
+                    view_toggles.auto_open_figures != nullptr ||
+                    view_toggles.workspace_mode != nullptr ||
+                    view_toggles.filesystem_mode != nullptr ||
+                    view_toggles.terminal_mode != nullptr) {
+                    view.Separator();
+                }
+                if (view_toggles.figures_mode != nullptr || view_toggles.auto_open_figures != nullptr) {
+                    if (auto fm = view.SubMenu("Figures Mode")) {
                         if (view_toggles.auto_open_figures != nullptr) {
                             bool auto_open = *view_toggles.auto_open_figures;
                             bool open_changed = false;
@@ -278,33 +282,61 @@ void IdeToolbar::render(
                                 }
                             }
                         }
-                        if (view_toggles.auto_open_figures != nullptr && view_toggles.figure_mode != nullptr) {
+                        if (view_toggles.auto_open_figures != nullptr && view_toggles.figures_mode != nullptr) {
                             fm.Separator();
                         }
-                        if (view_toggles.figure_mode != nullptr) {
-                            IdeSurfaceMode cur = *view_toggles.figure_mode;
+                        if (view_toggles.figures_mode != nullptr) {
+                            IdeSurfaceMode cur = *view_toggles.figures_mode;
                             bool mode_changed = false;
                             mode_changed = fm.Radio("Modal Dialog", cur, IdeSurfaceMode::ModalDialog, {.keepOpen = true}).changed || mode_changed;
                             mode_changed = fm.Radio("Separate Window", cur, IdeSurfaceMode::SeparateWindow, {.keepOpen = true}).changed || mode_changed;
                             if (mode_changed) {
-                                *view_toggles.figure_mode = cur;
-                                if (cb.on_select_figure_mode) {
-                                    cb.on_select_figure_mode(cur);
+                                *view_toggles.figures_mode = cur;
+                                if (cb.on_select_figures_mode) {
+                                    cb.on_select_figures_mode(cur);
                                 }
                             }
                         }
                     }
                 }
-                if (view_toggles.files_mode != nullptr) {
-                    if (auto flm = view.SubMenu("Files Mode")) {
-                        IdeSurfaceMode cur = *view_toggles.files_mode;
+                if (view_toggles.workspace_mode != nullptr) {
+                    if (auto wm = view.SubMenu("Workspace Mode")) {
+                        IdeSurfaceMode cur = *view_toggles.workspace_mode;
                         bool changed = false;
-                        changed = flm.Radio("Modal Dialog", cur, IdeSurfaceMode::ModalDialog, {.keepOpen = true}).changed || changed;
-                        changed = flm.Radio("Separate Window", cur, IdeSurfaceMode::SeparateWindow, {.keepOpen = true}).changed || changed;
+                        changed = wm.Radio("Modal Dialog", cur, IdeSurfaceMode::ModalDialog, {.keepOpen = true}).changed || changed;
+                        changed = wm.Radio("Separate Window", cur, IdeSurfaceMode::SeparateWindow, {.keepOpen = true}).changed || changed;
                         if (changed) {
-                            *view_toggles.files_mode = cur;
-                            if (cb.on_select_files_mode) {
-                                cb.on_select_files_mode(cur);
+                            *view_toggles.workspace_mode = cur;
+                            if (cb.on_select_workspace_mode) {
+                                cb.on_select_workspace_mode(cur);
+                            }
+                        }
+                    }
+                }
+                if (view_toggles.filesystem_mode != nullptr) {
+                    if (auto fsm = view.SubMenu("Filesystem Mode")) {
+                        IdeSurfaceMode cur = *view_toggles.filesystem_mode;
+                        bool changed = false;
+                        changed = fsm.Radio("Modal Dialog", cur, IdeSurfaceMode::ModalDialog, {.keepOpen = true}).changed || changed;
+                        changed = fsm.Radio("Separate Window", cur, IdeSurfaceMode::SeparateWindow, {.keepOpen = true}).changed || changed;
+                        if (changed) {
+                            *view_toggles.filesystem_mode = cur;
+                            if (cb.on_select_filesystem_mode) {
+                                cb.on_select_filesystem_mode(cur);
+                            }
+                        }
+                    }
+                }
+                if (view_toggles.terminal_mode != nullptr) {
+                    if (auto trm = view.SubMenu("Terminal Mode")) {
+                        IdeSurfaceMode cur = *view_toggles.terminal_mode;
+                        bool changed = false;
+                        changed = trm.Radio("Modal Dialog", cur, IdeSurfaceMode::ModalDialog, {.keepOpen = true}).changed || changed;
+                        changed = trm.Radio("Separate Window", cur, IdeSurfaceMode::SeparateWindow, {.keepOpen = true}).changed || changed;
+                        if (changed) {
+                            *view_toggles.terminal_mode = cur;
+                            if (cb.on_select_terminal_mode) {
+                                cb.on_select_terminal_mode(cur);
                             }
                         }
                     }
@@ -410,10 +442,10 @@ void IdeToolbar::render(
             ui.PushId("ide_window_launchers");
             const auto figs = session.figures();
             const keel::StringRef fig_tip = figs.empty()
-                ? keel::StringRef("Open Figure Window")
+                ? keel::StringRef("Open Figures")
                 : ((figs.size() == 1u)
-                    ? keel::StringRef("Open Figure Window (1 figure)")
-                    : ui.Format("Open Figure Window ({} figures)", figs.size()));
+                    ? keel::StringRef("Open Figures (1 figure)")
+                    : ui.Format("Open Figures ({} figures)", figs.size()));
             const guikit::Response fig_btn = guikit::Button(ui, {
                 .icon = guikit::Icon::LineChart(),
                 .square = true,
@@ -422,34 +454,46 @@ void IdeToolbar::render(
                 .size = guikit::UiSize::Sm,
                 .style = guikit::ButtonStyle::Ghost
             });
-            m_figureBtnId = fig_btn.id;
+            m_figuresBtnId = fig_btn.id;
             if (fig_btn && cb.on_open_figures) {
                 cb.on_open_figures();
             }
 
-            const guikit::Response insp_btn = guikit::Button(ui, {
+            const guikit::Response ws_btn = guikit::Button(ui, {
                 .icon = guikit::Icon::Table(),
                 .square = true,
-                .tooltip = "Open Variable Inspector",
+                .tooltip = "Open Workspace",
                 .disabled = !session.isConnected(),
                 .size = guikit::UiSize::Sm,
                 .style = guikit::ButtonStyle::Ghost
             });
-            m_inspectorBtnId = insp_btn.id;
-            if (insp_btn && cb.on_open_inspector) {
-                cb.on_open_inspector();
+            m_workspaceBtnId = ws_btn.id;
+            if (ws_btn && cb.on_open_workspace) {
+                cb.on_open_workspace();
             }
 
-            const guikit::Response files_btn = guikit::Button(ui, {
+            const guikit::Response fs_btn = guikit::Button(ui, {
                 .icon = guikit::Icon::Folder(),
                 .square = true,
-                .tooltip = "Open Files Browser",
+                .tooltip = "Open Filesystem",
                 .size = guikit::UiSize::Sm,
                 .style = guikit::ButtonStyle::Ghost
             });
-            m_filesBtnId = files_btn.id;
-            if (files_btn && cb.on_open_files) {
-                cb.on_open_files();
+            m_filesystemBtnId = fs_btn.id;
+            if (fs_btn && cb.on_open_filesystem) {
+                cb.on_open_filesystem();
+            }
+
+            const guikit::Response term_btn = guikit::Button(ui, {
+                .icon = guikit::Icon::ChevronRight(),
+                .square = true,
+                .tooltip = "Open Terminal",
+                .size = guikit::UiSize::Sm,
+                .style = guikit::ButtonStyle::Ghost
+            });
+            m_terminalBtnId = term_btn.id;
+            if (term_btn && cb.on_open_terminal) {
+                cb.on_open_terminal();
             }
             ui.PopId();
         }

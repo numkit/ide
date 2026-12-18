@@ -8,26 +8,26 @@
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
 #include <numkit/ide/ide_protocol.hpp>
-#include <numkit/ide/views/widgets/variable_inspector_view.hpp>
+#include <numkit/ide/views/widgets/workspace_view.hpp>
 
 namespace numkit::ide {
 
-/// Modal (~82% viewport, expandable to fullscreen, with one-click pop-out to standalone window)
-/// hosting the shared `VariableInspectorView`.
-class InspectorPanel {
+/// Modal (~82% viewport, expandable to fullscreen, with one-click pop-out to standalone `numkit_workspace` window)
+/// hosting the shared `WorkspaceView`.
+class WorkspaceModal {
 public:
     using PopOutCallback = keel::Function<void(keel::StringRef root_name, keel::ArrayRef<InspectStep> path)>;
 
-    /// Opens the Variable Inspector modal directly on the Workspace overview page.
+    /// Opens the Workspace modal directly on the root Workspace overview page.
     void openWorkspace();
 
-    /// Opens the Variable Inspector modal on `root_name` at the given optional drill-in `path`.
+    /// Opens the Workspace modal on `root_name` at the given optional drill-in `path`.
     void openVariable(keel::StringRef root_name, keel::ArrayRef<InspectStep> path = {});
 
     /// Closes the modal if the currently inspected variable matches `root_name` (e.g. after deletion).
     void closeVariable(keel::StringRef root_name) noexcept;
 
-    /// Closes the Variable Inspector modal and resets fullscreen state.
+    /// Closes the Workspace modal and resets fullscreen state.
     void close() noexcept;
 
     /// Renders the modal overlay when open.
@@ -53,11 +53,11 @@ public:
         return isOpen() ? m_view.activeDocument() : nullptr;
     }
 
-    [[nodiscard]] VariableInspectorView& view() noexcept { return m_view; }
-    [[nodiscard]] const VariableInspectorView& view() const noexcept { return m_view; }
+    [[nodiscard]] WorkspaceView& view() noexcept { return m_view; }
+    [[nodiscard]] const WorkspaceView& view() const noexcept { return m_view; }
 
 private:
-    VariableInspectorView m_view{};
+    WorkspaceView m_view{};
     bool m_open = false;
     bool m_fullscreen = false;
 };

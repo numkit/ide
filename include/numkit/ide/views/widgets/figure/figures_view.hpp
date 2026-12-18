@@ -17,8 +17,8 @@
 
 namespace numkit::ide {
 
-/// Host-supplied chrome and action callbacks for `FigureView` (shared between IDE modal & standalone `numkit_figure`).
-struct FigureViewOptions {
+/// Host-supplied chrome and action callbacks for `FiguresView` (shared between `FiguresModal` & `numkit_figures`).
+struct FiguresViewOptions {
     bool show_title_bar = true;
     bool bind_to_window = false;
     bool show_fig_switcher = true;
@@ -37,18 +37,18 @@ struct FigureViewOptions {
     keel::FunctionRef<void()> on_restart_engine{};
 };
 
-/// Shared interactive MATLAB Figure surface (zero host coupling: runs inside both `FigurePanel` modal and `numkit_figure`).
-class FigureView {
+/// Shared interactive MATLAB Figures surface (zero host coupling: runs inside both `FiguresModal` and `numkit_figures`).
+class FiguresView {
 public:
-    FigureView() = default;
-    ~FigureView() noexcept {
+    FiguresView() = default;
+    ~FiguresView() noexcept {
         if (m_alive) {
             *m_alive = false;
         }
     }
 
-    FigureView(const FigureView&) = delete;
-    FigureView& operator=(const FigureView&) = delete;
+    FiguresView(const FiguresView&) = delete;
+    FiguresView& operator=(const FiguresView&) = delete;
 
     /// Navigates to the root `Figures` gallery overview of all open engine figures.
     void openOverview() noexcept;
@@ -76,7 +76,7 @@ public:
     void render(
         guikit::Context& ui,
         EngineSession& session,
-        const FigureViewOptions& opts = {}
+        const FiguresViewOptions& opts = {}
     );
 
     [[nodiscard]] bool isOverview() const noexcept { return m_overviewActive; }

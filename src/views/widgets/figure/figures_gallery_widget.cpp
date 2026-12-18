@@ -20,7 +20,7 @@
 #include <keel/hash.h>
 #include <keel/math.h>
 #include <keel/utf8.h>
-#include <numkit/ide/views/widgets/figure/figure_view.hpp>
+#include <numkit/ide/views/widgets/figure/figures_view.hpp>
 
 namespace numkit::ide {
 
@@ -535,7 +535,7 @@ void FiguresGalleryWidget::render(
                                         }
 
                                         if (!restored) {
-                                            FigureView::renderPreview(canvas, bounds, entry->fig_data);
+                                            FiguresView::renderPreview(canvas, bounds, entry->fig_data);
                                             if (canvas.UsesCpuFramebuffer()) {
                                                 if (canvas.CaptureRegion(
                                                     bounds,

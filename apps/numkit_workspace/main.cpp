@@ -10,7 +10,7 @@
 #include <numkit/ide/ide_companion.hpp>
 #include <numkit/ide/ide_session_state.hpp>
 #include <numkit/ide/value_formatter.hpp>
-#include <numkit/ide/views/widgets/variable_inspector_view.hpp>
+#include <numkit/ide/views/widgets/workspace_view.hpp>
 
 int main(int argc, char* argv[]) {
     keel::String connect_endpoint;
@@ -73,8 +73,8 @@ int main(int argc, char* argv[]) {
         numkit::ide::decodeInspectPath(initial_path_raw.as_ref());
 
     keel::String init_title = initial_var.empty()
-        ? keel::String::from("Inspector Workspace")
-        : keel::format("Inspector {}", numkit::ide::formatInspectTargetTitle(initial_var.as_ref(), initial_path.as_ref()));
+        ? keel::String::from("NumKit Workspace")
+        : keel::format("NumKit — Workspace ({})", numkit::ide::formatInspectTargetTitle(initial_var.as_ref(), initial_path.as_ref()));
 
     guikit::MainWindow app({
         .title = init_title.as_ref(),
@@ -101,35 +101,35 @@ int main(int argc, char* argv[]) {
     if (!ide_endpoint.empty()) {
         keel::discard(companion.connect(
             ide_endpoint.as_ref(),
-            numkit::ide::IdeCompanionRole::Inspector,
+            numkit::ide::IdeCompanionRole::Workspace,
             [&app]() {
                 app.WakeUp();
             }
         ));
     }
 
-    numkit::ide::VariableInspectorView inspector;
+    numkit::ide::WorkspaceView workspace_view;
     if (has_saved_session) {
-        inspector.setCopySettings(saved_session.inspector_copy);
-        inspector.setStatsSettings(saved_session.inspector_stats);
-        inspector.setColumnWidthSettings(saved_session.inspector_col_widths);
-        inspector.setCellViewMode(saved_session.inspector_cell_view_mode);
-        inspector.setStructViewMode(saved_session.inspector_struct_view_mode);
-        inspector.setTableViewMode(saved_session.inspector_table_view_mode);
-        inspector.setListColumnsMask(saved_session.inspector_list_columns_mask);
+        workspace_view.setCopySettings(saved_session.inspector_copy);
+        workspace_view.setStatsSettings(saved_session.inspector_stats);
+        workspace_view.setColumnWidthSettings(saved_session.inspector_col_widths);
+        workspace_view.setCellViewMode(saved_session.inspector_cell_view_mode);
+        workspace_view.setStructViewMode(saved_session.inspector_struct_view_mode);
+        workspace_view.setTableViewMode(saved_session.inspector_table_view_mode);
+        workspace_view.setListColumnsMask(saved_session.inspector_list_columns_mask);
     }
     if (!initial_var.empty()) {
-        inspector.openVariable(initial_var.as_ref(), initial_path.as_ref());
+        workspace_view.openVariable(initial_var.as_ref(), initial_path.as_ref());
     } else {
-        inspector.openWorkspace();
+        workspace_view.openWorkspace();
     }
 
     const keel::String self_exe = (argc > 0 && argv[0] != nullptr)
         ? keel::String::from(argv[0])
-        : numkit::ide::EngineSession::discoverInspectorExecutable();
-    keel::Array<keel::ChildProcess> child_inspectors{};
+        : numkit::ide::EngineSession::discoverWorkspaceExecutable();
+    keel::Array<keel::ChildProcess> child_windows{};
 
-    auto spawnChildInspector = [&](keel::StringRef var_name) {
+    auto spawnChildWorkspace = [&](keel::StringRef var_name) {
         if (var_name.empty() || self_exe.empty() || active_engine_ep.empty()) {
             return;
         }
@@ -157,7 +157,7 @@ int main(int argc, char* argv[]) {
         app.AllowForegroundTransfer();
         auto child_res = keel::ChildProcess::spawn(spawn_argv.as_ref());
         if (child_res.is_ok()) {
-            child_inspectors.push_back(keel::move(child_res.value()));
+            child_windows.push_back(keel::move(child_res.value()));
         }
     };
 
@@ -165,10 +165,10 @@ int main(int argc, char* argv[]) {
 
     const keel::i32 rc = app.Run([&](guikit::Context& ui) {
         keel::usize ci = 0u;
-        while (ci < child_inspectors.size()) {
-            auto wr = child_inspectors[ci].try_wait();
+        while (ci < child_windows.size()) {
+            auto wr = child_windows[ci].try_wait();
             if (wr.is_err() || wr.value().has_value()) {
-                child_inspectors.swap_remove(ci);
+                child_windows.swap_remove(ci);
             } else {
                 ++ci;
             }
@@ -193,21 +193,21 @@ int main(int argc, char* argv[]) {
             .on_focus_window = [&]() {
                 app.Focus();
             },
-            .on_navigate_inspector = [&](keel::StringRef var_name, keel::StringRef encoded_path) {
+            .on_navigate_workspace = [&](keel::StringRef var_name, keel::StringRef encoded_path) {
                 if (var_name.empty()) {
-                    inspector.openWorkspace();
+                    workspace_view.openWorkspace();
                 } else {
                     const keel::Array<numkit::ide::InspectStep> decoded =
                         numkit::ide::decodeInspectPath(encoded_path);
-                    inspector.openVariable(var_name, decoded.as_ref());
+                    workspace_view.openVariable(var_name, decoded.as_ref());
                 }
             }
         });
 
-        session.setWorkspaceStatsScope(inspector.requiredWorkspaceStatsScope());
+        session.setWorkspaceStatsScope(workspace_view.requiredWorkspaceStatsScope());
         session.poll();
 
-        const keel::String cur_title = inspector.buildWindowTitle();
+        const keel::String cur_title = workspace_view.buildWindowTitle();
         if (cur_title != last_title) {
             last_title = cur_title.clone();
             app.SetTitle(last_title.as_ref());
@@ -218,20 +218,20 @@ int main(int argc, char* argv[]) {
         };
 
         const bool use_csd = app.IsCustomTitleBar();
-        numkit::ide::InspectorViewOptions opts;
+        numkit::ide::WorkspaceViewOptions opts;
         opts.show_title_bar = use_csd;
         opts.bind_to_window = use_csd;
         opts.show_var_switcher = true;
         opts.can_escape_close = false;
         if (!active_engine_ep.empty() && !self_exe.empty()) {
             opts.on_open_var_in_window = [&](keel::StringRef var_name) {
-                spawnChildInspector(var_name);
+                spawnChildWorkspace(var_name);
             };
         }
         if (companion.isConnected()) {
             opts.on_restart_engine = keel::FunctionRef<void()>(on_restart_fn);
         }
-        inspector.render(ui, session, opts);
+        workspace_view.render(ui, session, opts);
     });
 
     companion.disconnect();

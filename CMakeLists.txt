@@ -125,7 +125,8 @@ set(NUMKIT_IDE_CORE_SOURCES
     src/views/chrome/ide_status_bar.cpp
     src/views/widgets/folder_picker_dialog.cpp
     src/views/widgets/working_dir_bar.cpp
-    src/views/widgets/files_view.cpp
+    src/views/widgets/filesystem_tree_widget.cpp
+    src/views/widgets/filesystem_view.cpp
     src/views/widgets/run_controls_bar.cpp
     src/views/widgets/matrix_grid_model.cpp
     src/views/widgets/matrix_grid_chrome.cpp
@@ -133,7 +134,7 @@ set(NUMKIT_IDE_CORE_SOURCES
     src/views/widgets/var_table_columns.cpp
     src/views/widgets/workspace_table_widget.cpp
     src/views/widgets/struct_inspector_view.cpp
-    src/views/widgets/variable_inspector_view.cpp
+    src/views/widgets/workspace_view.cpp
     src/views/widgets/figure/tick_engine.cpp
     src/views/widgets/figure/axes_layout.cpp
     src/views/widgets/figure/marker_painter.cpp
@@ -144,15 +145,18 @@ set(NUMKIT_IDE_CORE_SOURCES
     src/views/widgets/figure/surface_3d_renderer.cpp
     src/views/widgets/figure/figure_toolbar.cpp
     src/views/widgets/figure/figures_gallery_widget.cpp
-    src/views/widgets/figure/figure_view.cpp
-    src/views/panels/current_folder_panel.cpp
-    src/views/panels/files_panel.cpp
+    src/views/widgets/figure/figures_view.cpp
+    src/views/widgets/terminal_console_widget.cpp
+    src/views/widgets/terminal_view.cpp
+    src/views/modals/filesystem_modal.cpp
+    src/views/modals/workspace_modal.cpp
+    src/views/modals/figures_modal.cpp
+    src/views/modals/terminal_modal.cpp
+    src/views/panels/filesystem_panel.cpp
     src/views/panels/workspace_panel.cpp
     src/views/panels/figures_panel.cpp
     src/views/panels/script_editor_panel.cpp
-    src/views/panels/inspector_panel.cpp
-    src/views/panels/figure_panel.cpp
-    src/views/panels/command_panel.cpp
+    src/views/panels/terminal_panel.cpp
     src/ide_app.cpp
 )
 
@@ -222,15 +226,15 @@ if(NUMKIT_IDE_BUILD_APP)
             "numkit/value/value.hpp"
     )
 
-    # ── 5b. Standalone Executable: numkit_inspector ─────────────────────────
-    add_executable(numkit_inspector apps/numkit_inspector/main.cpp)
-    target_link_libraries(numkit_inspector
+    # ── 5b. Standalone Executable: numkit_workspace ─────────────────────────
+    add_executable(numkit_workspace apps/numkit_workspace/main.cpp)
+    target_link_libraries(numkit_workspace
         PRIVATE
             numkit_ide_core
             guikit::native
             guikit::text
     )
-    guikit_enforce_guidelines(numkit_inspector
+    guikit_enforce_guidelines(numkit_workspace
         SCOPE ALL
         BAN_RAW_INTS ALL
         BAN_RAW_FLOATS ALL
@@ -249,15 +253,15 @@ if(NUMKIT_IDE_BUILD_APP)
             "numkit/value/value.hpp"
     )
 
-    # ── 5c. Standalone Executable: numkit_figure ────────────────────────────
-    add_executable(numkit_figure apps/numkit_figure/main.cpp)
-    target_link_libraries(numkit_figure
+    # ── 5c. Standalone Executable: numkit_figures ───────────────────────────
+    add_executable(numkit_figures apps/numkit_figures/main.cpp)
+    target_link_libraries(numkit_figures
         PRIVATE
             numkit_ide_core
             guikit::native
             guikit::text
     )
-    guikit_enforce_guidelines(numkit_figure
+    guikit_enforce_guidelines(numkit_figures
         SCOPE ALL
         BAN_RAW_INTS ALL
         BAN_RAW_FLOATS ALL
@@ -276,15 +280,42 @@ if(NUMKIT_IDE_BUILD_APP)
             "numkit/value/value.hpp"
     )
 
-    # ── 5d. Standalone Executable: numkit_files ─────────────────────────────
-    add_executable(numkit_files apps/numkit_files/main.cpp)
-    target_link_libraries(numkit_files
+    # ── 5d. Standalone Executable: numkit_filesystem ────────────────────────
+    add_executable(numkit_filesystem apps/numkit_filesystem/main.cpp)
+    target_link_libraries(numkit_filesystem
         PRIVATE
             numkit_ide_core
             guikit::native
             guikit::text
     )
-    guikit_enforce_guidelines(numkit_files
+    guikit_enforce_guidelines(numkit_filesystem
+        SCOPE ALL
+        BAN_RAW_INTS ALL
+        BAN_RAW_FLOATS ALL
+        BAN_PLATFORM_MACROS ALL
+        ALLOW_STDEXCEPT OFF
+        ALLOW_STDEXCEPT_IN_HEADERS OFF
+        WARNINGS ON
+        WARNINGS_AS_ERRORS ${NUMKIT_IDE_WARNINGS_AS_ERRORS}
+        ALLOWED_INCLUDE_ROOTS
+            "${CMAKE_CURRENT_SOURCE_DIR}/include"
+            "${NUMKIT_PROTOCOL_INCLUDE_DIR}"
+        ALLOWED_ANGLE_PREFIXES "keel/" "numkit/ide/" "guikit/"
+        FORBID_HEADERS
+            "numkit/core/engine.hpp"
+            "numkit/core/standard_engine.hpp"
+            "numkit/value/value.hpp"
+    )
+
+    # ── 5e. Standalone Executable: numkit_terminal ──────────────────────────
+    add_executable(numkit_terminal apps/numkit_terminal/main.cpp)
+    target_link_libraries(numkit_terminal
+        PRIVATE
+            numkit_ide_core
+            guikit::native
+            guikit::text
+    )
+    guikit_enforce_guidelines(numkit_terminal
         SCOPE ALL
         BAN_RAW_INTS ALL
         BAN_RAW_FLOATS ALL

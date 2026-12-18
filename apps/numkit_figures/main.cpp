@@ -6,7 +6,7 @@
 #include <numkit/ide/engine_session.hpp>
 #include <numkit/ide/ide_companion.hpp>
 #include <numkit/ide/ide_session_state.hpp>
-#include <numkit/ide/views/widgets/figure/figure_view.hpp>
+#include <numkit/ide/views/widgets/figure/figures_view.hpp>
 
 int main(int argc, char* argv[]) {
     keel::String connect_endpoint;
@@ -81,7 +81,7 @@ int main(int argc, char* argv[]) {
     }
 
     guikit::MainWindow app({
-        .title = "NumKit Figure",
+        .title = "NumKit Figures",
         .width = 1080,
         .height = 740,
         .customTitleBar = custom_title_bar,
@@ -101,21 +101,21 @@ int main(int argc, char* argv[]) {
     if (!ide_endpoint.empty()) {
         keel::discard(companion.connect(
             ide_endpoint.as_ref(),
-            numkit::ide::IdeCompanionRole::Figure,
+            numkit::ide::IdeCompanionRole::Figures,
             [&app]() {
                 app.WakeUp();
             }
         ));
     }
 
-    numkit::ide::FigureView fig_view;
+    numkit::ide::FiguresView fig_view;
     if (initial_overview) {
         fig_view.openOverview();
     } else {
         fig_view.openFigure(initial_fig, initial_axes);
     }
 
-    keel::String last_title = keel::String::from("NumKit Figure");
+    keel::String last_title = keel::String::from("NumKit Figures");
 
     const keel::i32 rc = app.Run([&](guikit::Context& ui) {
         companion.poll(numkit::ide::IdeCompanionClientCallbacks{
@@ -135,7 +135,7 @@ int main(int argc, char* argv[]) {
             .on_focus_window = [&]() {
                 app.Focus();
             },
-            .on_navigate_figure = [&](keel::i32 fid, keel::i32 aid, bool ov) {
+            .on_navigate_figures = [&](keel::i32 fid, keel::i32 aid, bool ov) {
                 if (ov) {
                     fig_view.openOverview();
                 } else {
@@ -157,7 +157,7 @@ int main(int argc, char* argv[]) {
         };
 
         const bool use_csd = app.IsCustomTitleBar();
-        numkit::ide::FigureViewOptions opts;
+        numkit::ide::FiguresViewOptions opts;
         opts.show_title_bar = use_csd;
         opts.bind_to_window = use_csd;
         opts.show_fig_switcher = true;

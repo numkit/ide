@@ -14,13 +14,14 @@
 #include <numkit/ide/views/chrome/ide_status_bar.hpp>
 #include <numkit/ide/views/chrome/ide_toolbar.hpp>
 #include <numkit/ide/views/chrome/title_bar.hpp>
-#include <numkit/ide/views/panels/command_panel.hpp>
-#include <numkit/ide/views/panels/current_folder_panel.hpp>
-#include <numkit/ide/views/panels/figure_panel.hpp>
+#include <numkit/ide/views/modals/figures_modal.hpp>
+#include <numkit/ide/views/modals/filesystem_modal.hpp>
+#include <numkit/ide/views/modals/terminal_modal.hpp>
+#include <numkit/ide/views/modals/workspace_modal.hpp>
 #include <numkit/ide/views/panels/figures_panel.hpp>
-#include <numkit/ide/views/panels/files_panel.hpp>
-#include <numkit/ide/views/panels/inspector_panel.hpp>
+#include <numkit/ide/views/panels/filesystem_panel.hpp>
 #include <numkit/ide/views/panels/script_editor_panel.hpp>
+#include <numkit/ide/views/panels/terminal_panel.hpp>
 #include <numkit/ide/views/panels/workspace_panel.hpp>
 #include <numkit/ide/views/widgets/folder_picker_dialog.hpp>
 
@@ -56,14 +57,15 @@ public:
 
     [[nodiscard]] IdeToolbar& toolbar() noexcept { return m_toolbar; }
     [[nodiscard]] const IdeToolbar& toolbar() const noexcept { return m_toolbar; }
-    [[nodiscard]] CurrentFolderPanel& folderPanel() noexcept { return m_folder; }
-    [[nodiscard]] FilesPanel& filesPanel() noexcept { return m_filesModal; }
+    [[nodiscard]] FilesystemPanel& filesystemPanel() noexcept { return m_filesystem; }
     [[nodiscard]] WorkspacePanel& workspacePanel() noexcept { return m_workspace; }
-    [[nodiscard]] FiguresPanel& figuresPanel() noexcept { return m_figuresPanel; }
+    [[nodiscard]] FiguresPanel& figuresPanel() noexcept { return m_figures; }
+    [[nodiscard]] TerminalPanel& terminalPanel() noexcept { return m_terminal; }
     [[nodiscard]] ScriptEditorPanel& editorPanel() noexcept { return m_editor; }
-    [[nodiscard]] InspectorPanel& inspectorPanel() noexcept { return m_inspector; }
-    [[nodiscard]] FigurePanel& figurePanel() noexcept { return m_figure; }
-    [[nodiscard]] CommandPanel& commandPanel() noexcept { return m_command; }
+    [[nodiscard]] FilesystemModal& filesystemModal() noexcept { return m_filesystemModal; }
+    [[nodiscard]] WorkspaceModal& workspaceModal() noexcept { return m_workspaceModal; }
+    [[nodiscard]] FiguresModal& figuresModal() noexcept { return m_figuresModal; }
+    [[nodiscard]] TerminalModal& terminalModal() noexcept { return m_terminalModal; }
     [[nodiscard]] FolderPickerDialog& folderPicker() noexcept { return m_folderPicker; }
     [[nodiscard]] guikit::DockLayout& dockLayout() noexcept { return m_layout; }
 
@@ -80,37 +82,50 @@ public:
     [[nodiscard]] bool autoOpenPausedFile() const noexcept { return m_autoOpenPausedFile; }
     void setAutoOpenPausedFile(bool enabled) noexcept { m_autoOpenPausedFile = enabled; }
 
+    [[nodiscard]] bool changeFolderOnRun() const noexcept { return m_editor.changeFolderOnRun(); }
+    void setChangeFolderOnRun(bool enabled) noexcept { m_editor.setChangeFolderOnRun(enabled); }
+
     [[nodiscard]] bool autoOpenFigures() const noexcept { return m_autoOpenFigures; }
     void setAutoOpenFigures(bool enabled) noexcept { m_autoOpenFigures = enabled; }
 
-    [[nodiscard]] IdeSurfaceMode inspectMode() const noexcept { return m_inspectMode; }
-    void setInspectMode(IdeSurfaceMode mode) noexcept { m_inspectMode = mode; }
+    [[nodiscard]] IdeSurfaceMode workspaceMode() const noexcept { return m_workspaceMode; }
+    void setWorkspaceMode(IdeSurfaceMode mode) noexcept { m_workspaceMode = mode; }
 
-    [[nodiscard]] IdeSurfaceMode figureMode() const noexcept { return m_figureMode; }
-    void setFigureMode(IdeSurfaceMode mode) noexcept { m_figureMode = mode; }
+    [[nodiscard]] IdeSurfaceMode figuresMode() const noexcept { return m_figuresMode; }
+    void setFiguresMode(IdeSurfaceMode mode) noexcept { m_figuresMode = mode; }
 
-    [[nodiscard]] IdeSurfaceMode filesMode() const noexcept { return m_filesMode; }
-    void setFilesMode(IdeSurfaceMode mode) noexcept { m_filesMode = mode; }
+    [[nodiscard]] IdeSurfaceMode filesystemMode() const noexcept { return m_filesystemMode; }
+    void setFilesystemMode(IdeSurfaceMode mode) noexcept { m_filesystemMode = mode; }
 
-    [[nodiscard]] bool inspectInSeparateWindow() const noexcept {
-        return m_inspectMode == IdeSurfaceMode::SeparateWindow;
+    [[nodiscard]] IdeSurfaceMode terminalMode() const noexcept { return m_terminalMode; }
+    void setTerminalMode(IdeSurfaceMode mode) noexcept { m_terminalMode = mode; }
+
+    [[nodiscard]] bool workspaceInSeparateWindow() const noexcept {
+        return m_workspaceMode == IdeSurfaceMode::SeparateWindow;
     }
-    void setInspectInSeparateWindow(bool enabled) noexcept {
-        setInspectMode(enabled ? IdeSurfaceMode::SeparateWindow : IdeSurfaceMode::ModalDialog);
+    void setWorkspaceInSeparateWindow(bool enabled) noexcept {
+        setWorkspaceMode(enabled ? IdeSurfaceMode::SeparateWindow : IdeSurfaceMode::ModalDialog);
     }
 
     [[nodiscard]] bool figuresInSeparateWindow() const noexcept {
-        return m_figureMode == IdeSurfaceMode::SeparateWindow;
+        return m_figuresMode == IdeSurfaceMode::SeparateWindow;
     }
     void setFiguresInSeparateWindow(bool enabled) noexcept {
-        setFigureMode(enabled ? IdeSurfaceMode::SeparateWindow : IdeSurfaceMode::ModalDialog);
+        setFiguresMode(enabled ? IdeSurfaceMode::SeparateWindow : IdeSurfaceMode::ModalDialog);
     }
 
-    [[nodiscard]] bool filesInSeparateWindow() const noexcept {
-        return m_filesMode == IdeSurfaceMode::SeparateWindow;
+    [[nodiscard]] bool filesystemInSeparateWindow() const noexcept {
+        return m_filesystemMode == IdeSurfaceMode::SeparateWindow;
     }
-    void setFilesInSeparateWindow(bool enabled) noexcept {
-        setFilesMode(enabled ? IdeSurfaceMode::SeparateWindow : IdeSurfaceMode::ModalDialog);
+    void setFilesystemInSeparateWindow(bool enabled) noexcept {
+        setFilesystemMode(enabled ? IdeSurfaceMode::SeparateWindow : IdeSurfaceMode::ModalDialog);
+    }
+
+    [[nodiscard]] bool terminalInSeparateWindow() const noexcept {
+        return m_terminalMode == IdeSurfaceMode::SeparateWindow;
+    }
+    void setTerminalInSeparateWindow(bool enabled) noexcept {
+        setTerminalMode(enabled ? IdeSurfaceMode::SeparateWindow : IdeSurfaceMode::ModalDialog);
     }
 
     [[nodiscard]] IdeCompanionServer& companionServer() noexcept { return m_companion; }
@@ -141,29 +156,36 @@ public:
     /// Atomically flushes the current `IdeSessionState` to `sessionFilePath()` (returns false if persistence is disabled).
     bool saveSessionState(const guikit::MainWindow* window = nullptr);
 
-    /// Opens `var_name` (or the root `Workspace` overview page when empty) using the active `Inspect Mode`.
-    void inspectVariable(keel::StringRef var_name = {}, keel::ArrayRef<InspectStep> path = {});
+    /// Opens `var_name` (or the root `Workspace` overview page when empty) using the active `Workspace Mode`.
+    void openWorkspace(keel::StringRef var_name = {}, keel::ArrayRef<InspectStep> path = {});
 
-    /// Launches (or reuses an already-open when `allow_reuse` is true) standalone `numkit_inspector` window.
+    /// Launches (or reuses an already-open when `allow_reuse` is true) standalone `numkit_workspace` window.
     /// Falls back to the in-IDE modal if the standalone binary cannot be located.
-    bool openInspectorWindow(
+    bool openWorkspaceWindow(
         keel::StringRef var_name = {},
         keel::ArrayRef<InspectStep> path = {},
         bool allow_reuse = true
     );
 
-    /// Opens `fig_id` (`-1` = active `gcf` or root `Figures` overview when no figures exist) and optional `axes_id` using `Figure Mode`.
-    void openFigure(keel::i32 fig_id = -1, keel::i32 axes_id = -1);
+    /// Opens `fig_id` (`-1` = active `gcf` or root `Figures` overview when no figures exist) and optional `axes_id` using `Figures Mode`.
+    void openFigures(keel::i32 fig_id = -1, keel::i32 axes_id = -1);
 
-    /// Opens the root `Figures` gallery overview using the user's active `Figure Mode`.
+    /// Opens the root `Figures` gallery overview using the user's active `Figures Mode`.
     void openFiguresOverview();
 
-    /// Opens the full-featured Files Browser using the user's active `Files Mode` (`Modal Dialog` or `Separate Window`).
-    void openFiles(keel::StringRef reveal_path = {}, keel::StringRef await_root_dir = {});
+    /// Opens the full-featured `Filesystem` viewer using the user's active `Filesystem Mode` (`Modal Dialog` or `Separate Window`).
+    void openFilesystem(keel::StringRef reveal_path = {}, keel::StringRef await_root_dir = {});
 
-    /// Launches (or focuses an already-open when `allow_reuse` is true) standalone `numkit_files` OS window.
-    /// Falls back to the in-IDE `FilesPanel` modal if the standalone binary cannot be located.
-    bool openFilesWindow(
+    /// Opens the full-featured `Terminal` surface using the user's active `Terminal Mode` (`Modal Dialog` or `Separate Window`).
+    void openTerminal();
+
+    /// Launches (or focuses an already-open when `allow_reuse` is true) standalone `numkit_terminal` OS window.
+    /// Falls back to the in-IDE `TerminalModal` if the standalone binary cannot be located.
+    bool openTerminalWindow(bool allow_reuse = true);
+
+    /// Launches (or focuses an already-open when `allow_reuse` is true) standalone `numkit_filesystem` OS window.
+    /// Falls back to the in-IDE `FilesystemModal` if the standalone binary cannot be located.
+    bool openFilesystemWindow(
         keel::StringRef initial_dir = {},
         keel::StringRef reveal_path = {},
         bool allow_reuse = true
@@ -172,15 +194,15 @@ public:
     /// Opens or focuses `file` in a dedicated editor tab and jumps to 1-based `(line, col)`.
     bool openScriptLocation(keel::StringRef file, keel::u32 line = 0u, keel::u32 col = 1u);
 
-    /// Reveals `file_path` in the docked `Current Folder` panel (or opens the `Files` modal when collapsed/hidden).
-    void revealFileInCurrentFolder(keel::StringRef file_path);
+    /// Reveals `file_path` in the docked `Filesystem` panel (or opens `Filesystem` modal/window when collapsed/hidden).
+    void revealFileInFilesystem(keel::StringRef file_path);
 
     /// Returns true when the unsaved-changes confirmation modal is open for a dirty script tab close request.
     [[nodiscard]] bool isCloseConfirmOpen() const noexcept { return m_closeConfirmOpen; }
 
-    /// Launches (or reuses an already-open when `allow_reuse` is true) standalone `numkit_figure` window.
+    /// Launches (or reuses an already-open when `allow_reuse` is true) standalone `numkit_figures` window.
     /// Falls back to the in-IDE modal if the standalone binary cannot be located.
-    bool openFigureWindow(
+    bool openFiguresWindow(
         keel::i32 fig_id = -1,
         keel::i32 axes_id = -1,
         bool overview = false,
@@ -195,7 +217,7 @@ private:
         CloseToRight,
         CloseSaved,
         CloseAll,
-        RevealInCurrentFolder,
+        RevealInFilesystem,
         SetFolderAsCwd
     };
 
@@ -213,26 +235,35 @@ private:
     void pollCompanionServer(guikit::Context& ui, guikit::MainWindow* window);
     [[nodiscard]] IdeCompanionSyncSnapshot buildCompanionSnapshot(keel::StringRef engine_ep) const;
     void pushCompanionStateToClient(keel::u64 client_id);
-    void spawnInspectorWithEndpoint(
-        keel::StringRef inspector_exe,
+    void spawnWorkspaceWithEndpoint(
+        keel::StringRef workspace_exe,
         keel::StringRef endpoint,
         keel::StringRef var_name,
         keel::ArrayRef<InspectStep> path
     );
-    void spawnFigureWithEndpoint(
-        keel::StringRef figure_exe,
+    void spawnFiguresWithEndpoint(
+        keel::StringRef figures_exe,
         keel::StringRef endpoint,
         keel::i32 fig_id,
         keel::i32 axes_id,
         bool overview
     );
-    void spawnFilesWithEndpoint(
-        keel::StringRef files_exe,
+    void spawnFilesystemWithEndpoint(
+        keel::StringRef filesystem_exe,
         keel::StringRef engine_endpoint,
         keel::StringRef initial_dir,
         keel::StringRef reveal_path
     );
-    void reapFinishedInspectors() noexcept;
+    void spawnTerminalWithEndpoint(
+        keel::StringRef terminal_exe,
+        keel::StringRef engine_endpoint,
+        keel::StringRef initial_dir
+    );
+    void syncObservedCwdChanges();
+    void syncCompanionTerminals();
+    void pushTerminalFullSnapshotToClient(keel::u64 client_id);
+    void setTerminalAutoExecuteOnPaste(bool enabled, keel::u64 exclude_client_id = 0u);
+    void reapFinishedCompanions() noexcept;
     void autoOpenNewFigures();
     void syncDocumentTabsToLayout();
     void syncWorkspaceStatsScope() noexcept;
@@ -244,22 +275,33 @@ private:
     IdeCompanionServer m_companion{};
     EngineSession::WakeFn m_savedWake{};
     keel::String m_exeHint{};
-    keel::Array<keel::ChildProcess> m_inspectorChildren{};
-    keel::Array<keel::ChildProcess> m_figureChildren{};
-    keel::Array<keel::ChildProcess> m_filesChildren{};
+    keel::Array<keel::ChildProcess> m_workspaceChildren{};
+    keel::Array<keel::ChildProcess> m_figuresChildren{};
+    keel::Array<keel::ChildProcess> m_filesystemChildren{};
+    keel::Array<keel::ChildProcess> m_terminalChildren{};
     guikit::MainWindow* m_activeWindow = nullptr;
+    keel::u64 m_lastObservedCwdRev = 0u;
     keel::u64 m_lastBroadcastRecentDirsRev = 0u;
     keel::u64 m_lastBroadcastSearchPathsRev = 0u;
-    bool m_hasPendingFilesNav = false;
-    keel::String m_pendingFilesRevealPath{};
-    keel::String m_pendingFilesRevealDir{};
-    bool m_hasPendingFigureNav = false;
+    bool m_termSyncInitialized = false;
+    keel::u64 m_termSyncedRevision = 0u;
+    keel::u64 m_termSyncedClearEpoch = 0u;
+    keel::u64 m_termSyncedEndOrdinal = 0u;
+    keel::usize m_termSyncedHistorySize = 0u;
+    bool m_termLastTailOpenStream = false;
+    bool m_termSyncedBusy = false;
+    bool m_termSyncedDebugPaused = false;
+    keel::f32 m_termSyncedZoom = 1.0f;
+    bool m_hasPendingFilesystemNav = false;
+    keel::String m_pendingFilesystemRevealPath{};
+    keel::String m_pendingFilesystemRevealDir{};
+    bool m_hasPendingFiguresNav = false;
     keel::i32 m_pendingFigId = -1;
     keel::i32 m_pendingAxesId = -1;
     bool m_pendingFigOverview = false;
-    bool m_hasPendingInspectorNav = false;
-    keel::String m_pendingInspectorVar{};
-    keel::String m_pendingInspectorPath{};
+    bool m_hasPendingWorkspaceNav = false;
+    keel::String m_pendingWorkspaceVar{};
+    keel::String m_pendingWorkspacePath{};
 
     guikit::DockLayout m_layout{};
     keel::Array<keel::String> m_trackedDocIds{};
@@ -270,14 +312,15 @@ private:
     bool m_pendingConfirmedClose = false;
     keel::Array<keel::String> m_closeConfirmCandidateIds{};
     keel::String m_closeConfirmAnchorId{};
-    bool m_showFiles = true;
+    bool m_showFilesystem = true;
     bool m_showWorkspace = true;
     bool m_showFigures = true;
-    bool m_showCommand = true;
+    bool m_showTerminal = true;
     bool m_autoOpenFigures = false;
-    IdeSurfaceMode m_inspectMode = IdeSurfaceMode::ModalDialog;
-    IdeSurfaceMode m_figureMode = IdeSurfaceMode::ModalDialog;
-    IdeSurfaceMode m_filesMode = IdeSurfaceMode::ModalDialog;
+    IdeSurfaceMode m_workspaceMode = IdeSurfaceMode::ModalDialog;
+    IdeSurfaceMode m_figuresMode = IdeSurfaceMode::ModalDialog;
+    IdeSurfaceMode m_filesystemMode = IdeSurfaceMode::ModalDialog;
+    IdeSurfaceMode m_terminalMode = IdeSurfaceMode::ModalDialog;
     guikit::ThemePreset m_themePreset = guikit::ThemePreset::Dark;
     guikit::SyntaxPreset m_syntaxPreset = guikit::SyntaxPreset::Auto;
     bool m_themeInitialized = false;
@@ -304,14 +347,15 @@ private:
     IdeStatusBar m_statusBar{};
     FolderPickerDialog m_folderPicker{};
 
-    CurrentFolderPanel m_folder{};
-    FilesPanel m_filesModal{};
+    FilesystemPanel m_filesystem{};
     WorkspacePanel m_workspace{};
-    FiguresPanel m_figuresPanel{};
+    FiguresPanel m_figures{};
+    TerminalPanel m_terminal{};
     ScriptEditorPanel m_editor{};
-    InspectorPanel m_inspector{};
-    FigurePanel m_figure{};
-    CommandPanel m_command{};
+    FilesystemModal m_filesystemModal{};
+    WorkspaceModal m_workspaceModal{};
+    FiguresModal m_figuresModal{};
+    TerminalModal m_terminalModal{};
 };
 
 } // namespace numkit::ide

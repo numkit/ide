@@ -30,6 +30,8 @@ public:
     using FigureInteractCallback = keel::Function<void(keel::u32 req_id, FigureInteractResponse)>;
     using FigureExportCallback = keel::Function<void(keel::u32 req_id, FigureExportResponse)>;
     using SearchPathMutateDelegate = keel::Function<bool(keel::StringRef dir, bool is_add, bool include_subfolders)>;
+    using TerminalSubmitDelegate = keel::Function<bool(keel::StringRef code)>;
+    using TerminalActionDelegate = keel::Function<bool()>;
 
     EngineSession() = default;
     ~EngineSession();
@@ -40,14 +42,24 @@ public:
     /// Locates the `numkit` executable via explicit hint, `NUMKIT_EXE`, `<exe_dir>/numkit`, or sibling build paths.
     [[nodiscard]] static keel::String discoverNumkitExecutable(keel::StringRef explicit_hint = {});
 
-    /// Locates the standalone `numkit_inspector` executable via explicit hint, `NUMKIT_INSPECTOR_EXE`, or `<exe_dir>`.
-    [[nodiscard]] static keel::String discoverInspectorExecutable(keel::StringRef explicit_hint = {});
+    /// Locates the standalone `numkit_workspace` executable via explicit hint, `NUMKIT_WORKSPACE_EXE`,
+    /// `NUMKIT_INSPECTOR_EXE`, or `<exe_dir>`.
+    [[nodiscard]] static keel::String discoverWorkspaceExecutable(keel::StringRef explicit_hint = {});
 
-    /// Locates the standalone `numkit_figure` executable via explicit hint, `NUMKIT_FIGURE_EXE`, or `<exe_dir>`.
-    [[nodiscard]] static keel::String discoverFigureExecutable(keel::StringRef explicit_hint = {});
+    /// Locates the standalone `numkit_figures` executable via explicit hint, `NUMKIT_FIGURES_EXE`,
+    /// `NUMKIT_FIGURE_EXE`, or `<exe_dir>`.
+    [[nodiscard]] static keel::String discoverFiguresExecutable(keel::StringRef explicit_hint = {});
 
-    /// Locates the standalone `numkit_files` executable via explicit hint, `NUMKIT_FILES_EXE`, or `<exe_dir>`.
-    [[nodiscard]] static keel::String discoverFilesExecutable(keel::StringRef explicit_hint = {});
+    /// Locates the standalone `numkit_filesystem` executable via explicit hint, `NUMKIT_FILESYSTEM_EXE`,
+    /// `NUMKIT_FILES_EXE`, or `<exe_dir>`.
+    [[nodiscard]] static keel::String discoverFilesystemExecutable(keel::StringRef explicit_hint = {});
+
+    /// Locates the standalone `numkit_terminal` executable via explicit hint, `NUMKIT_TERMINAL_EXE`, or `<exe_dir>`.
+    [[nodiscard]] static keel::String discoverTerminalExecutable(keel::StringRef explicit_hint = {});
+
+    /// Resolves the effective working directory for running a disk-backed `.m` file:
+    /// takes `path_dirname(normalize(script_file))` and walks upward above any `+package`, `@Class`, or `private` directories.
+    [[nodiscard]] static keel::String resolveScriptRunDirectory(keel::StringRef script_file);
 
     /// Spawns a separate `numkit --ide-connect <endpoint>` child process and connects over binary IPC.
     [[nodiscard]] keel::Result<void> start(keel::StringRef numkit_exe_path = {}, WakeFn ui_wake = {});
@@ -90,12 +102,28 @@ public:
     /// Pre-seeds the initial working directory (applied immediately to `cwd()` and sent on `start()` if still valid).
     void setInitialCwd(keel::StringRef path);
 
+    /// Synchronizes only the mirrored local `cwd()` (normalizing `path` and bumping `cwdRevision()` only when changed, without sending `SetCwdReq`).
+    void syncCwdLocal(keel::StringRef path);
+
     /// Replaces the persisted user search-path list and applies it to the running engine when connected.
     void setConfiguredSearchPaths(keel::ArrayRef<keel::String> paths);
     /// Synchronizes only the mirrored persisted search-path list (without sending `ModifySearchPathReq`).
     void syncConfiguredSearchPathsLocal(keel::ArrayRef<keel::String> paths);
-    /// Optional delegate intercepting `addSearchPath` / `removeSearchPath` (used by `numkit_files` companion).
+    /// Optional delegate intercepting `addSearchPath` / `removeSearchPath` (used by `numkit_filesystem` companion).
     void setSearchPathMutateDelegate(SearchPathMutateDelegate fn) { m_searchPathMutateDelegate = keel::move(fn); }
+
+    /// Optional delegates intercepting Terminal REPL submit/interrupt/clear actions (used by `numkit_terminal` companion).
+    void setTerminalReplDelegates(
+        TerminalSubmitDelegate on_submit,
+        TerminalActionDelegate on_interrupt,
+        TerminalActionDelegate on_clear
+    );
+    [[nodiscard]] bool hasTerminalReplDelegate() const noexcept { return static_cast<bool>(m_terminalSubmitDelegate); }
+    void setExternalExecState(bool busy, bool debug_paused) noexcept;
+    void clearExternalExecState() noexcept;
+    void submitTerminalCommand(keel::StringRef code);
+    void interruptTerminalExecution();
+    void clearTerminalTranscript();
     [[nodiscard]] keel::ArrayRef<keel::String> configuredSearchPaths() const noexcept { return m_userSearchPaths.as_ref(); }
     [[nodiscard]] keel::u64 configuredSearchPathRevision() const noexcept { return m_userSearchPathRev; }
     [[nodiscard]] keel::ArrayRef<keel::String> searchPaths() const noexcept { return m_searchPaths.as_ref(); }
@@ -119,8 +147,10 @@ public:
 
     // ── Session State Queries (UI thread) ───────────────────────────────────
     [[nodiscard]] bool isConnected() const noexcept { return m_connected; }
-    [[nodiscard]] bool isBusy() const noexcept { return m_busy; }
-    [[nodiscard]] bool isDebugPaused() const noexcept { return m_connected && m_debugState.paused; }
+    [[nodiscard]] bool isBusy() const noexcept { return m_busy || (m_externalExecOverride && m_externalBusy); }
+    [[nodiscard]] bool isDebugPaused() const noexcept {
+        return m_connected && (m_debugState.paused || (m_externalExecOverride && m_externalDebugPaused));
+    }
     [[nodiscard]] keel::u64 workspaceGeneration() const noexcept { return m_workspaceGen; }
     [[nodiscard]] keel::u64 transcriptRevision() const noexcept { return m_console.Revision(); }
     [[nodiscard]] keel::u64 cwdRevision() const noexcept { return m_cwdRev; }
@@ -214,6 +244,9 @@ private:
     bool m_hasStartedOnce = false;
     bool m_connected = false;
     bool m_busy = false;
+    bool m_externalExecOverride = false;
+    bool m_externalBusy = false;
+    bool m_externalDebugPaused = false;
     keel::u32 m_nextReqId = 1u;
     keel::u32 m_activeEvalReqId = 0u;
     keel::u64 m_workspaceGen = 0u;
@@ -235,6 +268,9 @@ private:
     keel::Array<keel::String> m_userSearchPaths{};
     keel::Array<keel::String> m_searchPaths{};
     SearchPathMutateDelegate m_searchPathMutateDelegate{};
+    TerminalSubmitDelegate m_terminalSubmitDelegate{};
+    TerminalActionDelegate m_terminalInterruptDelegate{};
+    TerminalActionDelegate m_terminalClearDelegate{};
     keel::String m_lastError{};
     keel::String m_pendingEvalScriptFile{};
     keel::String m_lastEvalScriptFile{};

@@ -85,37 +85,37 @@ namespace {
     return fallback;
 }
 
-[[nodiscard]] keel::StringRef folderSortKeyName(FolderSortKey k) noexcept {
+[[nodiscard]] keel::StringRef filesystemSortKeyName(FilesystemSortKey k) noexcept {
     switch (k) {
-        case FolderSortKey::DateModified: return "DateModified";
-        case FolderSortKey::Type:         return "Type";
-        case FolderSortKey::Size:         return "Size";
-        case FolderSortKey::Name:
-        default:                          return "Name";
+        case FilesystemSortKey::DateModified: return "DateModified";
+        case FilesystemSortKey::Type:         return "Type";
+        case FilesystemSortKey::Size:         return "Size";
+        case FilesystemSortKey::Name:
+        default:                              return "Name";
     }
 }
 
-[[nodiscard]] FolderSortKey parseFolderSortKeyName(keel::StringRef key, FolderSortKey fallback) noexcept {
-    if (keel::ascii_equals_ignore_case(key, "DateModified")) return FolderSortKey::DateModified;
-    if (keel::ascii_equals_ignore_case(key, "Type"))         return FolderSortKey::Type;
-    if (keel::ascii_equals_ignore_case(key, "Size"))         return FolderSortKey::Size;
-    if (keel::ascii_equals_ignore_case(key, "Name"))         return FolderSortKey::Name;
+[[nodiscard]] FilesystemSortKey parseFilesystemSortKeyName(keel::StringRef key, FilesystemSortKey fallback) noexcept {
+    if (keel::ascii_equals_ignore_case(key, "DateModified")) return FilesystemSortKey::DateModified;
+    if (keel::ascii_equals_ignore_case(key, "Type"))         return FilesystemSortKey::Type;
+    if (keel::ascii_equals_ignore_case(key, "Size"))         return FilesystemSortKey::Size;
+    if (keel::ascii_equals_ignore_case(key, "Name"))         return FilesystemSortKey::Name;
     return fallback;
 }
 
-[[nodiscard]] keel::StringRef folderGroupModeName(FolderGroupMode m) noexcept {
+[[nodiscard]] keel::StringRef filesystemGroupModeName(FilesystemGroupMode m) noexcept {
     switch (m) {
-        case FolderGroupMode::Type: return "Type";
-        case FolderGroupMode::Size: return "Size";
-        case FolderGroupMode::None:
-        default:                    return "None";
+        case FilesystemGroupMode::Type: return "Type";
+        case FilesystemGroupMode::Size: return "Size";
+        case FilesystemGroupMode::None:
+        default:                        return "None";
     }
 }
 
-[[nodiscard]] FolderGroupMode parseFolderGroupModeName(keel::StringRef key, FolderGroupMode fallback) noexcept {
-    if (keel::ascii_equals_ignore_case(key, "Type")) return FolderGroupMode::Type;
-    if (keel::ascii_equals_ignore_case(key, "Size")) return FolderGroupMode::Size;
-    if (keel::ascii_equals_ignore_case(key, "None")) return FolderGroupMode::None;
+[[nodiscard]] FilesystemGroupMode parseFilesystemGroupModeName(keel::StringRef key, FilesystemGroupMode fallback) noexcept {
+    if (keel::ascii_equals_ignore_case(key, "Type")) return FilesystemGroupMode::Type;
+    if (keel::ascii_equals_ignore_case(key, "Size")) return FilesystemGroupMode::Size;
+    if (keel::ascii_equals_ignore_case(key, "None")) return FilesystemGroupMode::None;
     return fallback;
 }
 
@@ -233,6 +233,36 @@ keel::String defaultIdeSessionFilePath() {
     return keel::String::from("ide_session.json");
 }
 
+keel::String migrateIdeDockLayoutTokens(keel::StringRef raw) {
+    keel::String out;
+    out.reserve(raw.size() + 32u);
+    auto isDelimiter = [](char c) noexcept -> bool {
+        return c == '(' || c == ')' || c == ';' || c == ',';
+    };
+    keel::usize pos = 0u;
+    while (pos < raw.size()) {
+        if (isDelimiter(raw[pos])) {
+            out.push_back(raw[pos]);
+            ++pos;
+            continue;
+        }
+        keel::usize end = pos;
+        while (end < raw.size() && !isDelimiter(raw[end])) {
+            ++end;
+        }
+        const keel::StringRef tok = raw.substr(pos, end - pos);
+        if (tok == "files") {
+            out.append("filesystem");
+        } else if (tok == "command") {
+            out.append("terminal");
+        } else {
+            out.append(tok);
+        }
+        pos = end;
+    }
+    return out;
+}
+
 keel::String serializeIdeSessionJson(const IdeSessionState& state) {
     keel::String out;
     out.reserve(1024u);
@@ -252,21 +282,23 @@ keel::String serializeIdeSessionJson(const IdeSessionState& state) {
     w.field("syntaxPreset", syntaxPresetKey(state.syntax_preset));
     w.field("editorScrollbarMode", editorScrollbarModeKey(state.editor_scrollbar_mode));
     w.field("editorZoom", keel::clamp(state.editor_zoom, 0.5f, 3.0f));
-    w.field("consoleZoom", keel::clamp(state.console_zoom, 0.5f, 3.0f));
+    w.field("terminalZoom", keel::clamp(state.terminal_zoom, 0.5f, 3.0f));
 
     w.key("view");
     w.begin_object();
-    w.field("inspectMode", surfaceModeKey(state.inspect_mode));
-    w.field("figureMode", surfaceModeKey(state.figure_mode));
-    w.field("filesMode", surfaceModeKey(state.files_mode));
+    w.field("workspaceMode", surfaceModeKey(state.workspace_mode));
+    w.field("figuresMode", surfaceModeKey(state.figures_mode));
+    w.field("filesystemMode", surfaceModeKey(state.filesystem_mode));
+    w.field("terminalMode", surfaceModeKey(state.terminal_mode));
     w.field("autoOpenFigures", state.auto_open_figures);
     w.field("autoOpenPausedFile", state.auto_open_paused_file);
     w.field("stopOnError", state.stop_on_error);
-    w.field("consoleAutoExecutePaste", state.console_auto_execute_paste);
-    w.field("showFiles", state.show_files);
+    w.field("changeFolderOnRun", state.change_folder_on_run);
+    w.field("terminalAutoExecutePaste", state.terminal_auto_execute_paste);
+    w.field("showFilesystem", state.show_filesystem);
     w.field("showWorkspace", state.show_workspace);
     w.field("showFigures", state.show_figures);
-    w.field("showCommand", state.show_command);
+    w.field("showTerminal", state.show_terminal);
     w.end_object();
 
     w.key("inspectorCopy");
@@ -311,15 +343,15 @@ keel::String serializeIdeSessionJson(const IdeSessionState& state) {
     writeVarTableColArray(w, "workspaceColumns", state.workspace_columns_mask & kAllVarTableColMask);
     writeVarTableColArray(w, "inspectorListColumns", state.inspector_list_columns_mask & kAllVarTableColMask);
 
-    w.key("filesBrowser");
+    w.key("filesystem");
     w.begin_object();
-    w.field("showDateModified", state.files_browser.show_date_modified);
-    w.field("showType", state.files_browser.show_type);
-    w.field("showSize", state.files_browser.show_size);
-    w.field("showHiddenFiles", state.files_browser.show_hidden_files);
-    w.field("sortKey", folderSortKeyName(state.files_browser.sort_key));
-    w.field("sortAscending", state.files_browser.sort_ascending);
-    w.field("groupMode", folderGroupModeName(state.files_browser.group_mode));
+    w.field("showDateModified", state.filesystem_settings.show_date_modified);
+    w.field("showType", state.filesystem_settings.show_type);
+    w.field("showSize", state.filesystem_settings.show_size);
+    w.field("showHiddenFiles", state.filesystem_settings.show_hidden_files);
+    w.field("sortKey", filesystemSortKeyName(state.filesystem_settings.sort_key));
+    w.field("sortAscending", state.filesystem_settings.sort_ascending);
+    w.field("groupMode", filesystemGroupModeName(state.filesystem_settings.group_mode));
     w.end_object();
 
     w.field("workingDirectory", state.working_directory.as_ref());
@@ -417,31 +449,58 @@ bool parseIdeSessionJson(keel::StringRef json_text, IdeSessionState& out_state) 
             st.editor_zoom = keel::clamp(ez, 0.5f, 3.0f);
         }
     }
-    if (root["consoleZoom"].is_number()) {
+    if (root["terminalZoom"].is_number()) {
+        const keel::f32 tz = root["terminalZoom"].f32_or(1.0f);
+        if (keel::is_finite(keel::as<keel::f64>(tz))) {
+            st.terminal_zoom = keel::clamp(tz, 0.5f, 3.0f);
+        }
+    } else if (root["consoleZoom"].is_number()) {
         const keel::f32 cz = root["consoleZoom"].f32_or(1.0f);
         if (keel::is_finite(keel::as<keel::f64>(cz))) {
-            st.console_zoom = keel::clamp(cz, 0.5f, 3.0f);
+            st.terminal_zoom = keel::clamp(cz, 0.5f, 3.0f);
         }
     }
 
     if (const keel::json::ValueView view = root["view"]; view.is_object()) {
-        if (const auto im = view["inspectMode"].as_str(); im.has_value()) {
-            st.inspect_mode = parseSurfaceModeKey(*im, st.inspect_mode);
+        if (const auto wm = view["workspaceMode"].as_str(); wm.has_value()) {
+            st.workspace_mode = parseSurfaceModeKey(*wm, st.workspace_mode);
+        } else if (const auto im = view["inspectMode"].as_str(); im.has_value()) {
+            st.workspace_mode = parseSurfaceModeKey(*im, st.workspace_mode);
         }
-        if (const auto fm = view["figureMode"].as_str(); fm.has_value()) {
-            st.figure_mode = parseSurfaceModeKey(*fm, st.figure_mode);
+        if (const auto fm = view["figuresMode"].as_str(); fm.has_value()) {
+            st.figures_mode = parseSurfaceModeKey(*fm, st.figures_mode);
+        } else if (const auto legacy_fm = view["figureMode"].as_str(); legacy_fm.has_value()) {
+            st.figures_mode = parseSurfaceModeKey(*legacy_fm, st.figures_mode);
         }
-        if (const auto flm = view["filesMode"].as_str(); flm.has_value()) {
-            st.files_mode = parseSurfaceModeKey(*flm, st.files_mode);
+        if (const auto fsm = view["filesystemMode"].as_str(); fsm.has_value()) {
+            st.filesystem_mode = parseSurfaceModeKey(*fsm, st.filesystem_mode);
+        } else if (const auto flm = view["filesMode"].as_str(); flm.has_value()) {
+            st.filesystem_mode = parseSurfaceModeKey(*flm, st.filesystem_mode);
+        }
+        if (const auto tm = view["terminalMode"].as_str(); tm.has_value()) {
+            st.terminal_mode = parseSurfaceModeKey(*tm, st.terminal_mode);
         }
         st.auto_open_figures = view["autoOpenFigures"].bool_or(st.auto_open_figures);
         st.auto_open_paused_file = view["autoOpenPausedFile"].bool_or(st.auto_open_paused_file);
         st.stop_on_error = view["stopOnError"].bool_or(st.stop_on_error);
-        st.console_auto_execute_paste = view["consoleAutoExecutePaste"].bool_or(st.console_auto_execute_paste);
-        st.show_files = view["showFiles"].bool_or(st.show_files);
+        st.change_folder_on_run = view["changeFolderOnRun"].bool_or(st.change_folder_on_run);
+        if (view["terminalAutoExecutePaste"].is_bool()) {
+            st.terminal_auto_execute_paste = view["terminalAutoExecutePaste"].bool_or(st.terminal_auto_execute_paste);
+        } else {
+            st.terminal_auto_execute_paste = view["consoleAutoExecutePaste"].bool_or(st.terminal_auto_execute_paste);
+        }
+        if (view["showFilesystem"].is_bool()) {
+            st.show_filesystem = view["showFilesystem"].bool_or(st.show_filesystem);
+        } else {
+            st.show_filesystem = view["showFiles"].bool_or(st.show_filesystem);
+        }
         st.show_workspace = view["showWorkspace"].bool_or(st.show_workspace);
         st.show_figures = view["showFigures"].bool_or(st.show_figures);
-        st.show_command = view["showCommand"].bool_or(st.show_command);
+        if (view["showTerminal"].is_bool()) {
+            st.show_terminal = view["showTerminal"].bool_or(st.show_terminal);
+        } else {
+            st.show_terminal = view["showCommand"].bool_or(st.show_terminal);
+        }
     }
 
     if (const keel::json::ValueView icopy = root["inspectorCopy"]; icopy.is_object()) {
@@ -507,17 +566,20 @@ bool parseIdeSessionJson(keel::StringRef json_text, IdeSessionState& out_state) 
     parseVarTableColArray(root["workspaceColumns"], st.workspace_columns_mask);
     parseVarTableColArray(root["inspectorListColumns"], st.inspector_list_columns_mask);
 
-    if (const keel::json::ValueView fb = root["filesBrowser"]; fb.is_object()) {
-        st.files_browser.show_date_modified = fb["showDateModified"].bool_or(st.files_browser.show_date_modified);
-        st.files_browser.show_type = fb["showType"].bool_or(st.files_browser.show_type);
-        st.files_browser.show_size = fb["showSize"].bool_or(st.files_browser.show_size);
-        st.files_browser.show_hidden_files = fb["showHiddenFiles"].bool_or(st.files_browser.show_hidden_files);
-        if (const auto sk = fb["sortKey"].as_str(); sk.has_value()) {
-            st.files_browser.sort_key = parseFolderSortKeyName(*sk, st.files_browser.sort_key);
+    const keel::json::ValueView fs_obj = root["filesystem"].is_object()
+        ? root["filesystem"]
+        : root["filesBrowser"];
+    if (fs_obj.is_object()) {
+        st.filesystem_settings.show_date_modified = fs_obj["showDateModified"].bool_or(st.filesystem_settings.show_date_modified);
+        st.filesystem_settings.show_type = fs_obj["showType"].bool_or(st.filesystem_settings.show_type);
+        st.filesystem_settings.show_size = fs_obj["showSize"].bool_or(st.filesystem_settings.show_size);
+        st.filesystem_settings.show_hidden_files = fs_obj["showHiddenFiles"].bool_or(st.filesystem_settings.show_hidden_files);
+        if (const auto sk = fs_obj["sortKey"].as_str(); sk.has_value()) {
+            st.filesystem_settings.sort_key = parseFilesystemSortKeyName(*sk, st.filesystem_settings.sort_key);
         }
-        st.files_browser.sort_ascending = fb["sortAscending"].bool_or(st.files_browser.sort_ascending);
-        if (const auto gm = fb["groupMode"].as_str(); gm.has_value()) {
-            st.files_browser.group_mode = parseFolderGroupModeName(*gm, st.files_browser.group_mode);
+        st.filesystem_settings.sort_ascending = fs_obj["sortAscending"].bool_or(st.filesystem_settings.sort_ascending);
+        if (const auto gm = fs_obj["groupMode"].as_str(); gm.has_value()) {
+            st.filesystem_settings.group_mode = parseFilesystemGroupModeName(*gm, st.filesystem_settings.group_mode);
         }
     }
 
@@ -557,7 +619,7 @@ bool parseIdeSessionJson(keel::StringRef json_text, IdeSessionState& out_state) 
         st.active_file = keel::path_normalize(*af);
     }
     if (const auto dl = root["dockLayout"].as_str(); dl.has_value()) {
-        st.dock_layout = keel::String::from(*dl);
+        st.dock_layout = migrateIdeDockLayoutTokens(*dl);
     }
 
     if (const keel::json::ValueView files = root["openFiles"]; files.is_array()) {

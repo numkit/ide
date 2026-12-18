@@ -14,7 +14,7 @@
 #include <keel/utf8.h>
 #include <numkit/ide/ide_app.hpp>
 #include <numkit/ide/views/widgets/figure/figure_types.hpp>
-#include <numkit/ide/views/widgets/figure/figure_view.hpp>
+#include <numkit/ide/views/widgets/figure/figures_view.hpp>
 #include <numkit/ide/views/widgets/figure/tick_engine.hpp>
 
 using namespace numkit::ide;
@@ -268,30 +268,30 @@ int main() {
         };
         // 1st open: double-click in leftmost Name column (x ~ 40, outside the centered 82% modal card!)
         dblClickWorkspace(m_name_r.Center());
-        CHECK(app.inspectorPanel().isOpen());
-        CHECK(app.inspectorPanel().activeDocument() != nullptr);
-        if (app.inspectorPanel().activeDocument() != nullptr) {
-            CHECK(app.inspectorPanel().activeDocument()->root_name == "M");
+        CHECK(app.workspaceModal().isOpen());
+        CHECK(app.workspaceModal().activeDocument() != nullptr);
+        if (app.workspaceModal().activeDocument() != nullptr) {
+            CHECK(app.workspaceModal().activeDocument()->root_name == "M");
         }
         // Close via Escape
         drv.GetContext().OnKeyDown(guikit::Key::Escape);
         drv.Settle(2u);
-        CHECK(!app.inspectorPanel().isOpen());
+        CHECK(!app.workspaceModal().isOpen());
 
         // 2nd open: double-click AGAIN in leftmost Name column -> MUST NOT self-dismiss on opening click!
         dblClickWorkspace(m_name_r.Center());
-        CHECK(app.inspectorPanel().isOpen());
+        CHECK(app.workspaceModal().isOpen());
         // Close via backdrop click (top-left corner {8, 50}, outside the 82% modal card)
         drv.Click({8.0f, 50.0f});
         drv.Settle(2u);
-        CHECK(!app.inspectorPanel().isOpen());
+        CHECK(!app.workspaceModal().isOpen());
 
         // 3rd open: double-click in Size column ("100x50") -> close via Escape
         dblClickWorkspace(m_size_r.Center());
-        CHECK(app.inspectorPanel().isOpen());
+        CHECK(app.workspaceModal().isOpen());
         drv.GetContext().OnKeyDown(guikit::Key::Escape);
         drv.Settle(2u);
-        CHECK(!app.inspectorPanel().isOpen());
+        CHECK(!app.workspaceModal().isOpen());
 
         // 4th open: double-click in Value column (between Name and Size) at normal ~0.40s Windows cadence
         const guikit::Vec2 value_col_pt{(m_name_r.Right() + m_size_r.x) * 0.5f, m_name_r.Center().y};
@@ -307,19 +307,18 @@ int main() {
         drv.StepFrame();
         drv.GetContext().OnMouseUp(guikit::MouseButton::Left);
         drv.StepFrame();
-        CHECK(app.inspectorPanel().isOpen());
-        app.inspectorPanel().close();
+        CHECK(app.workspaceModal().isOpen());
+        app.workspaceModal().close();
         drv.Settle(1u);
     }
 
     // ── Test 2: MatrixGrid tile streaming, notation/precision, heatmap, plot stub & inline edit ──
-    app.inspectorPanel().openVariable("M");
+    app.workspaceModal().openVariable("M");
     CHECK(pumpUntil(drv, app, [&]() {
-        const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+        const InspectorDocument* doc = app.workspaceModal().activeDocument();
         return doc && doc->has_data && drv.Exists("1.0000") && drv.Exists("101.0000");
     }));
-    CHECK(drv.ContainsText("Inspector"));
-    CHECK(drv.ContainsText("Workspace"));
+    CHECK(drv.CountText("Workspace") >= 2u);
     CHECK(drv.ContainsText("NOTATION"));
     CHECK(drv.ContainsText("PRECISION"));
     CHECK(drv.ContainsText("(1,1) = 1"));
@@ -327,11 +326,11 @@ int main() {
     CHECK(drv.ContainsText("39.1 KB"));
     // Statistics bar is OFF by default; clicking left zone of Σ SplitButton toggles it ON/OFF
     // while preserving the selected metric bitmask.
-    CHECK(!app.inspectorPanel().view().statsSettings().visible);
+    CHECK(!app.workspaceModal().view().statsSettings().visible);
     CHECK(!drv.Exists("min"));
     CHECK(drv.Click("\xCE\xA3"));
     drv.Settle(2u);
-    CHECK(app.inspectorPanel().view().statsSettings().visible);
+    CHECK(app.workspaceModal().view().statsSettings().visible);
     CHECK(drv.ContainsText("min"));
     CHECK(drv.ContainsText("max"));
     CHECK(drv.ContainsText("mean"));
@@ -340,32 +339,40 @@ int main() {
     {
         const keel::u32 custom_mask =
             keel::to_underlying(StatBarFlag::Median) | keel::to_underlying(StatBarFlag::Std);
-        app.inspectorPanel().view().setStatsSettings({true, custom_mask});
+        app.workspaceModal().view().setStatsSettings({true, custom_mask});
         drv.Settle(2u);
         CHECK(drv.Exists("median") && drv.Exists("std") && !drv.Exists("min"));
         CHECK(drv.Click("\xCE\xA3")); // OFF
         drv.Settle(2u);
-        CHECK(!app.inspectorPanel().view().statsSettings().visible);
+        CHECK(!app.workspaceModal().view().statsSettings().visible);
         CHECK(!drv.Exists("median"));
         CHECK(drv.Click("\xCE\xA3")); // ON again -> restores custom mask
         drv.Settle(2u);
-        CHECK(app.inspectorPanel().view().statsSettings().visible);
-        CHECK(app.inspectorPanel().view().statsSettings().mask == custom_mask);
+        CHECK(app.workspaceModal().view().statsSettings().visible);
+        CHECK(app.workspaceModal().view().statsSettings().mask == custom_mask);
         CHECK(drv.Exists("median") && drv.Exists("std"));
-        app.inspectorPanel().view().setStatsSettings({true, kDefaultStatBarMask});
+        app.workspaceModal().view().setStatsSettings({true, kDefaultStatBarMask});
         drv.Settle(2u);
     }
-    // Verify clean layered inspector chrome:
-    // Row 1: TitleBar ("Inspector") -> Row 2: Workspace AddressBar ("Workspace > M")
+    // Verify clean layered Workspace modal chrome:
+    // Row 1: TitleBar ("Workspace") -> Row 2: AddressBar ("Workspace > M")
     // -> Row 3: Matrix Tools Toolbar ("NOTATION" + "PRECISION") -> Row 4: Recessed Sunken Stats ("min" .. "n").
     {
-        const guikit::Rect title_r = drv.GetBounds("Inspector");
         const guikit::Rect not_r = drv.GetBounds("NOTATION");
         const guikit::Rect prec_r = drv.GetBounds("PRECISION");
         const guikit::Rect fix_r = drv.GetBounds("fixed");
         const guikit::Rect auto_r = drv.GetBounds("auto");
+        guikit::Rect title_r{};
         guikit::Rect ws_crumb_r{};
         const keel::usize ws_hits = drv.CountText("Workspace");
+        for (keel::usize i = 0u; i < ws_hits; ++i) {
+            const guikit::Rect cand = drv.GetBounds("Workspace", i);
+            if (cand.Bottom() < not_r.y && cand.y < 140.0f) {
+                if (title_r.w <= 0.0f || cand.y < title_r.y) {
+                    title_r = cand;
+                }
+            }
+        }
         for (keel::usize i = 0u; i < ws_hits; ++i) {
             const guikit::Rect cand = drv.GetBounds("Workspace", i);
             if (cand.y > title_r.Bottom() && cand.Bottom() < not_r.y) {
@@ -390,7 +397,7 @@ int main() {
 
     // Switch notation to exp & auto + change precision
     {
-        InspectorDocument* doc = app.inspectorPanel().activeDocument();
+        InspectorDocument* doc = app.workspaceModal().activeDocument();
         CHECK(doc != nullptr);
         if (doc) {
             doc->matrix_view.setNotation(NotationMode::Exp);
@@ -400,7 +407,7 @@ int main() {
     drv.Settle(2u);
     CHECK(drv.Exists("1.00e+00"));
     {
-        InspectorDocument* doc = app.inspectorPanel().activeDocument();
+        InspectorDocument* doc = app.workspaceModal().activeDocument();
         if (doc) {
             doc->matrix_view.setNotation(NotationMode::Auto);
             doc->matrix_view.setPrecision(4);
@@ -411,7 +418,7 @@ int main() {
 
     // Toggle Inline Plot stub split pane on and back off
     {
-        InspectorDocument* doc = app.inspectorPanel().activeDocument();
+        InspectorDocument* doc = app.workspaceModal().activeDocument();
         if (doc) {
             doc->matrix_view.setShowPlot(true);
         }
@@ -420,7 +427,7 @@ int main() {
     CHECK(drv.ContainsText("INLINE PLOT"));
     CHECK(drv.ContainsText("Stub"));
     {
-        InspectorDocument* doc = app.inspectorPanel().activeDocument();
+        InspectorDocument* doc = app.workspaceModal().activeDocument();
         if (doc) {
             doc->matrix_view.setShowPlot(false);
             doc->matrix_view.setNotation(NotationMode::Fixed);
@@ -432,7 +439,7 @@ int main() {
 
     // Scroll MatrixGridView to bottom-right around row 92..100, col 47..50 -> M(100, 50) = 5000.0000
     {
-        InspectorDocument* doc = app.inspectorPanel().activeDocument();
+        InspectorDocument* doc = app.workspaceModal().activeDocument();
         CHECK(doc != nullptr);
         if (doc) {
             doc->matrix_view.setScrollRow(92.0);
@@ -447,7 +454,7 @@ int main() {
     // Scroll back to origin, test inline cell edit cancel via Escape (MUST NOT dismiss modal),
     // then mutate M(1,1) = 777
     {
-        InspectorDocument* doc = app.inspectorPanel().activeDocument();
+        InspectorDocument* doc = app.workspaceModal().activeDocument();
         if (doc) {
             doc->matrix_view.setScrollRow(0.0);
             doc->matrix_view.setScrollCol(0.0);
@@ -457,14 +464,14 @@ int main() {
     drv.Settle(2u);
     drv.PressKey(guikit::Key::F2);
     drv.Settle(2u);
-    CHECK(app.inspectorPanel().isOpen());
-    if (const InspectorDocument* doc = app.inspectorPanel().activeDocument()) {
+    CHECK(app.workspaceModal().isOpen());
+    if (const InspectorDocument* doc = app.workspaceModal().activeDocument()) {
         CHECK(doc->matrix_view.isEditingCell());
     }
     drv.PressKey(guikit::Key::Escape);
     drv.Settle(2u);
-    CHECK(app.inspectorPanel().isOpen());
-    if (const InspectorDocument* doc = app.inspectorPanel().activeDocument()) {
+    CHECK(app.workspaceModal().isOpen());
+    if (const InspectorDocument* doc = app.workspaceModal().activeDocument()) {
         CHECK(!doc->matrix_view.isEditingCell());
     }
 
@@ -474,7 +481,7 @@ int main() {
     drv.TypeText("777");
     drv.PressKey(guikit::Key::Enter);
     CHECK(pumpUntil(drv, app, [&]() {
-        const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+        const InspectorDocument* doc = app.workspaceModal().activeDocument();
         return doc && !doc->matrix_view.isEditingCell() && drv.Exists("777.0000");
     }));
 
@@ -498,7 +505,7 @@ int main() {
         const guikit::Rect c101 = drv.GetBounds("101.0000");
         CHECK(c101.w > 1.0f);
         realDoubleClick(c101.Center());
-        if (const InspectorDocument* doc = app.inspectorPanel().activeDocument()) {
+        if (const InspectorDocument* doc = app.workspaceModal().activeDocument()) {
             CHECK(doc->matrix_view.isEditingCell());
         }
         // Bottom status bar must remain pinned at bottom of modal, NEVER pulled into the Popover scope!
@@ -509,7 +516,7 @@ int main() {
         drv.TypeText("202");
         drv.PressKey(guikit::Key::Enter);
         CHECK(pumpUntil(drv, app, [&]() {
-            const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            const InspectorDocument* doc = app.workspaceModal().activeDocument();
             return doc && !doc->matrix_view.isEditingCell() && drv.Exists("202.0000");
         }));
 
@@ -517,13 +524,13 @@ int main() {
         const guikit::Rect c202 = drv.GetBounds("202.0000");
         CHECK(c202.w > 1.0f);
         realDoubleClick(c202.Center());
-        if (const InspectorDocument* doc = app.inspectorPanel().activeDocument()) {
+        if (const InspectorDocument* doc = app.workspaceModal().activeDocument()) {
             CHECK(doc->matrix_view.isEditingCell());
         }
         drv.TypeText("100 + 1");
         drv.PressKey(guikit::Key::Enter);
         CHECK(pumpUntil(drv, app, [&]() {
-            const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            const InspectorDocument* doc = app.workspaceModal().activeDocument();
             return doc && !doc->matrix_view.isEditingCell() && drv.Exists("101.0000");
         }));
 
@@ -542,9 +549,9 @@ int main() {
         }));
 
         // 1x1 uint8 scalar: double-click -> "300" -> saturates to 255 and remains class `uint8`!
-        app.inspectorPanel().openVariable("u_ed");
+        app.workspaceModal().openVariable("u_ed");
         CHECK(pumpUntil(drv, app, [&]() {
-            const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            const InspectorDocument* doc = app.workspaceModal().activeDocument();
             return doc && doc->root_name == "u_ed" && doc->has_data && drv.ContainsText("(1,1) = 42");
         }));
         {
@@ -561,58 +568,58 @@ int main() {
             CHECK(cell42.w > 1.0f);
             realDoubleClick(cell42.Center());
         }
-        if (const InspectorDocument* doc = app.inspectorPanel().activeDocument()) {
+        if (const InspectorDocument* doc = app.workspaceModal().activeDocument()) {
             CHECK(doc->matrix_view.isEditingCell());
         }
         drv.TypeText("300");
         drv.PressKey(guikit::Key::Enter);
         CHECK(pumpUntil(drv, app, [&]() {
-            const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            const InspectorDocument* doc = app.workspaceModal().activeDocument();
             return doc && !doc->matrix_view.isEditingCell() &&
                    doc->inspect_data.self_meta.class_name == "uint8" &&
                    drv.Exists("255");
         }));
 
         // 1x1 single scalar: double-click -> "12.5" -> remains class `single`!
-        app.inspectorPanel().openVariable("s_ed");
+        app.workspaceModal().openVariable("s_ed");
         CHECK(pumpUntil(drv, app, [&]() {
-            const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            const InspectorDocument* doc = app.workspaceModal().activeDocument();
             return doc && doc->root_name == "s_ed" && doc->has_data && drv.Exists("5.0000");
         }));
         realDoubleClick(drv.GetBounds("5.0000").Center());
-        if (const InspectorDocument* doc = app.inspectorPanel().activeDocument()) {
+        if (const InspectorDocument* doc = app.workspaceModal().activeDocument()) {
             CHECK(doc->matrix_view.isEditingCell());
         }
         drv.TypeText("12.5");
         drv.PressKey(guikit::Key::Enter);
         CHECK(pumpUntil(drv, app, [&]() {
-            const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            const InspectorDocument* doc = app.workspaceModal().activeDocument();
             return doc && !doc->matrix_view.isEditingCell() &&
                    doc->inspect_data.self_meta.class_name == "single" &&
                    drv.Exists("12.5000");
         }));
 
         // Complex matrix: double-click cell (1,1) -> "3-4i" -> updates cleanly
-        app.inspectorPanel().openVariable("z_ed");
+        app.workspaceModal().openVariable("z_ed");
         CHECK(pumpUntil(drv, app, [&]() {
-            const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            const InspectorDocument* doc = app.workspaceModal().activeDocument();
             return doc && doc->root_name == "z_ed" && doc->has_data && drv.ContainsText("1.0000+2.0000i");
         }));
         realDoubleClick(drv.GetBounds("1.0000+2.0000i").Center());
-        if (const InspectorDocument* doc = app.inspectorPanel().activeDocument()) {
+        if (const InspectorDocument* doc = app.workspaceModal().activeDocument()) {
             CHECK(doc->matrix_view.isEditingCell());
         }
         drv.TypeText("3-4i");
         drv.PressKey(guikit::Key::Enter);
         CHECK(pumpUntil(drv, app, [&]() {
-            const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            const InspectorDocument* doc = app.workspaceModal().activeDocument();
             return doc && !doc->matrix_view.isEditingCell() && drv.ContainsText("3.0000-4.0000i");
         }));
 
         // Reopen `M` for Copy SplitButton & Export tests below
-        app.inspectorPanel().openVariable("M");
+        app.workspaceModal().openVariable("M");
         CHECK(pumpUntil(drv, app, [&]() {
-            const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            const InspectorDocument* doc = app.workspaceModal().activeDocument();
             return doc && doc->root_name == "M" && doc->has_data && drv.Exists("777.0000");
         }));
     }
@@ -702,16 +709,16 @@ int main() {
             }
             return false;
         }));
-        app.inspectorPanel().openVariable("P_copy");
+        app.workspaceModal().openVariable("P_copy");
         CHECK(pumpUntil(drv, app, [&]() {
-            const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            const InspectorDocument* doc = app.workspaceModal().activeDocument();
             return doc && doc->root_name == "P_copy" && doc->has_data && drv.Exists("3.1416");
         }));
-        CHECK(app.inspectorPanel().view().copySettings().format == MatrixCopyFormat::Json);
-        CHECK(app.inspectorPanel().view().copySettings().precision_mode == MatrixCopyPrecisionMode::Display);
+        CHECK(app.workspaceModal().view().copySettings().format == MatrixCopyFormat::Json);
+        CHECK(app.workspaceModal().view().copySettings().precision_mode == MatrixCopyPrecisionMode::Display);
 
         // Custom 2-digit CSV on P_copy -> "3.14,0.33"
-        app.inspectorPanel().view().setCopySettings({MatrixCopyFormat::Csv, MatrixCopyPrecisionMode::Custom, 2});
+        app.workspaceModal().view().setCopySettings({MatrixCopyFormat::Csv, MatrixCopyPrecisionMode::Custom, 2});
         drv.Settle(2u);
         drv.GetContext().SetClipboardText("");
         CHECK(drv.Click("CSV"));
@@ -721,7 +728,7 @@ int main() {
         CHECK(drv.GetContext().GetClipboardText() == "3.14,0.33");
 
         // Full lossless TSV on P_copy -> "3.14159265358979\t0.333333333333333"
-        app.inspectorPanel().view().setCopySettings({MatrixCopyFormat::Tsv, MatrixCopyPrecisionMode::Full, 6});
+        app.workspaceModal().view().setCopySettings({MatrixCopyFormat::Tsv, MatrixCopyPrecisionMode::Full, 6});
         drv.Settle(2u);
         drv.GetContext().SetClipboardText("");
         CHECK(drv.Click("TSV"));
@@ -731,7 +738,7 @@ int main() {
         CHECK(drv.GetContext().GetClipboardText().as_ref().starts_with("3.14159265358979\t0.333333333333333"));
 
         // 4. Copy as Code (NumKit/MATLAB literal): 1x2 vector, 2x3 real matrix, and 2x2 complex matrix + engine eval round-trip!
-        app.inspectorPanel().view().setCopySettings({MatrixCopyFormat::Code, MatrixCopyPrecisionMode::Custom, 2});
+        app.workspaceModal().view().setCopySettings({MatrixCopyFormat::Code, MatrixCopyPrecisionMode::Custom, 2});
         drv.Settle(2u);
         drv.GetContext().SetClipboardText("");
         CHECK(drv.Click("Code"));
@@ -756,10 +763,10 @@ int main() {
             return has_c && has_z;
         }));
 
-        app.inspectorPanel().view().setCopySettings({MatrixCopyFormat::Code, MatrixCopyPrecisionMode::Full, 6});
-        app.inspectorPanel().openVariable("C_code");
+        app.workspaceModal().view().setCopySettings({MatrixCopyFormat::Code, MatrixCopyPrecisionMode::Full, 6});
+        app.workspaceModal().openVariable("C_code");
         CHECK(pumpUntil(drv, app, [&]() {
-            const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            const InspectorDocument* doc = app.workspaceModal().activeDocument();
             return doc && doc->root_name == "C_code" && doc->has_data && drv.Exists("6.0000");
         }));
         drv.GetContext().SetClipboardText("");
@@ -826,9 +833,9 @@ int main() {
             ) == "[0, 1.5]");
         }
 
-        app.inspectorPanel().openVariable("Z_code");
+        app.workspaceModal().openVariable("Z_code");
         CHECK(pumpUntil(drv, app, [&]() {
-            const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            const InspectorDocument* doc = app.workspaceModal().activeDocument();
             return doc && doc->root_name == "Z_code" && doc->has_data && drv.ContainsText("1.0000+0.0000i");
         }));
         drv.GetContext().SetClipboardText("");
@@ -855,10 +862,10 @@ int main() {
         }
 
         // Restore default copy settings and reopen `M` for export test below
-        app.inspectorPanel().view().setCopySettings({MatrixCopyFormat::Csv, MatrixCopyPrecisionMode::Full, 6});
-        app.inspectorPanel().openVariable("M");
+        app.workspaceModal().view().setCopySettings({MatrixCopyFormat::Csv, MatrixCopyPrecisionMode::Full, 6});
+        app.workspaceModal().openVariable("M");
         CHECK(pumpUntil(drv, app, [&]() {
-            const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            const InspectorDocument* doc = app.workspaceModal().activeDocument();
             return doc && doc->root_name == "M" && doc->has_data && drv.Exists("777.0000");
         }));
     }
@@ -871,7 +878,7 @@ int main() {
             const keel::String exp_dir = keel::path_normalize(exp_dir_res.value());
             const keel::String csv_path = keel::path_join(exp_dir.as_ref(), "M.csv");
             const keel::String npy_path = keel::path_join(exp_dir.as_ref(), "M.npy");
-            InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            InspectorDocument* doc = app.workspaceModal().activeDocument();
             CHECK(doc != nullptr);
             if (doc) {
                 CHECK(doc->matrix_view.requestExportToFile(
@@ -899,19 +906,19 @@ int main() {
     }
 
     // ── Test 3: 3D Array Slice Pager & Per-Page Stats ───────────────────────
-    app.inspectorPanel().openVariable("V3");
+    app.workspaceModal().openVariable("V3");
     CHECK(pumpUntil(drv, app, [&]() {
-        const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+        const InspectorDocument* doc = app.workspaceModal().activeDocument();
         return doc && doc->has_data && doc->inspect_data.self_meta.dims.size() == 3u;
     }));
     {
-        InspectorDocument* doc = app.inspectorPanel().activeDocument();
+        InspectorDocument* doc = app.workspaceModal().activeDocument();
         if (doc) {
             doc->matrix_view.setCurrentPage(1u); // Slice 2 -> 21..40
         }
     }
     CHECK(pumpUntil(drv, app, [&]() {
-        const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+        const InspectorDocument* doc = app.workspaceModal().activeDocument();
         return doc && doc->matrix_view.statsFetchedPage() == 1u &&
                drv.ContainsText("Slice:") &&
                drv.ContainsText("/3") &&
@@ -954,7 +961,7 @@ int main() {
 
         // Switch V3 (4x5x3) to slice `(:, 2, :)` (row_dim = 0, col_dim = 2, d2 = 1 -> 1-based 2):
         // Values: col 1 = [5,6,7,8], col 2 = [25,26,27,28], col 3 = [45,46,47,48], min=5, max=48, n=12.
-        if (InspectorDocument* doc = app.inspectorPanel().activeDocument()) {
+        if (InspectorDocument* doc = app.workspaceModal().activeDocument()) {
             SliceSpec sp;
             sp.row_dim = 0u;
             sp.col_dim = 2u;
@@ -990,7 +997,7 @@ int main() {
         CHECK(row_ax_r.w > 1.0f && col_ax_r.w > 1.0f && col_ax_r.x > row_ax_r.Right());
         drv.Click({col_ax_r.x - 24.0f, col_ax_r.Center().y});
         CHECK(pumpUntil(drv, app, [&]() {
-            const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            const InspectorDocument* doc = app.workspaceModal().activeDocument();
             return doc && doc->matrix_view.sliceSpec().row_dim == 2u &&
                    doc->matrix_view.sliceSpec().col_dim == 0u &&
                    drv.ContainsText("(:, 2, :)'") &&
@@ -1009,7 +1016,7 @@ int main() {
         drv.PressKey(guikit::Key::Enter);
         drv.Settle(3u);
         {
-            const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+            const InspectorDocument* doc = app.workspaceModal().activeDocument();
             CHECK(doc && doc->matrix_view.isEditingCell());
         }
         drv.TypeText("999");
@@ -1023,7 +1030,7 @@ int main() {
         CHECK(drv.Exists("48.0000"));
     }
 
-    // ── Test 3b: Multi-client standalone EngineSession::connect + VariableInspectorView ─
+    // ── Test 3b: Multi-client standalone EngineSession::connect + WorkspaceView ─
     {
         bool ep_done = false;
         bool ep_ok = false;
@@ -1044,7 +1051,7 @@ int main() {
             auto conn_res = aux_session.connect(client_ep.as_ref());
             CHECK(conn_res.is_ok());
 
-            VariableInspectorView aux_view;
+            WorkspaceView aux_view;
             aux_view.openVariable("M");
             bool aux_minimized = false;
             bool aux_maximized = false;
@@ -1052,7 +1059,7 @@ int main() {
             guikit::TestDriver aux_drv({1040.0f, 640.0f});
             {
                 guikit::WindowHostService aux_host{};
-                aux_host.getTitle = []() { return keel::String::from("Inspector M"); };
+                aux_host.getTitle = []() { return keel::String::from("NumKit — Workspace (M)"); };
                 aux_host.isCustomTitleBar = []() { return true; };
                 aux_host.supportsCustomTitleBar = []() { return true; };
                 aux_host.isMaximized = [&aux_maximized]() { return aux_maximized; };
@@ -1088,15 +1095,15 @@ int main() {
             CHECK(aux_loaded);
 
             // Standalone CSD window shares exact same TitleBar -> Unified Toolbar -> Sunken Stats layout as modal,
-            // with fixed left "Inspector" brand (never duplicated "Inspector M") and working OS window controls.
-            CHECK(aux_drv.Exists("Inspector"));
-            CHECK(!aux_drv.Exists("Inspector M"));
+            // with fixed left "Workspace" brand (never duplicated "NumKit — Workspace (M)") and working OS window controls.
+            CHECK(aux_drv.Exists("Workspace"));
+            CHECK(!aux_drv.Exists("NumKit \xE2\x80\x94 Workspace (M)"));
             CHECK(!aux_drv.Exists("min"));
             CHECK(aux_drv.Click("\xCE\xA3"));
             aux_drv.Settle(2u);
             {
-                const guikit::Rect aux_title_r = aux_drv.GetBounds("Inspector");
-                const guikit::Rect aux_ws_r = aux_drv.GetBounds("Workspace");
+                const guikit::Rect aux_title_r = aux_drv.GetBounds("Workspace", 0u);
+                const guikit::Rect aux_ws_r = aux_drv.GetBounds("Workspace", 1u);
                 const guikit::Rect aux_not_r = aux_drv.GetBounds("NOTATION");
                 const guikit::Rect aux_prec_r = aux_drv.GetBounds("PRECISION");
                 const guikit::Rect aux_min_r = aux_drv.GetBounds("min");
@@ -1143,9 +1150,9 @@ int main() {
     }
 
     // ── Test 4: Struct Drill-In + Breadcrumb + StructAddField Mutation ──────
-    app.inspectorPanel().openVariable("s");
+    app.workspaceModal().openVariable("s");
     CHECK(pumpUntil(drv, app, [&]() {
-        const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+        const InspectorDocument* doc = app.workspaceModal().activeDocument();
         return doc && doc->has_data && doc->inspect_data.node_kind == InspectNodeKind::StructScalar;
     }));
     CHECK(drv.ContainsText("meta"));
@@ -1158,9 +1165,9 @@ int main() {
     drill_path[1].index = 1u; // (2)
     drill_path[2].kind = StepKind::Field;
     drill_path[2].field_name = keel::String::from("mat");
-    app.inspectorPanel().openVariable("s", keel::ArrayRef<InspectStep>(drill_path, 3u));
+    app.workspaceModal().openVariable("s", keel::ArrayRef<InspectStep>(drill_path, 3u));
     CHECK(pumpUntil(drv, app, [&]() {
-        const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+        const InspectorDocument* doc = app.workspaceModal().activeDocument();
         return doc && doc->has_data && doc->inspect_data.node_kind == InspectNodeKind::MatrixOrScalar &&
                drv.Exists("101.0000") && drv.Exists("109.0000");
     }));
@@ -1181,7 +1188,7 @@ int main() {
     }
     CHECK(clicked_s_crumb);
     CHECK(pumpUntil(drv, app, [&]() {
-        const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+        const InspectorDocument* doc = app.workspaceModal().activeDocument();
         return doc && doc->has_data && doc->path.empty() &&
                doc->inspect_data.node_kind == InspectNodeKind::StructScalar;
     }));
@@ -1203,35 +1210,45 @@ int main() {
 
     // Verify Variable Inspector runs as an ~82% modal (never merged into Current Folder or DockLayout),
     // supports fullscreen toggle, and dismisses cleanly on Escape
-    CHECK(app.inspectorPanel().isOpen());
+    CHECK(app.workspaceModal().isOpen());
     {
-        const keel::u32 files_node = app.dockLayout().FindPanelNode("files");
+        const keel::u32 files_node = app.dockLayout().FindPanelNode("filesystem");
         CHECK(files_node != guikit::kDockInvalidNode);
         CHECK(app.dockLayout().Nodes()[files_node].panelIds.size() == 1u);
     }
     // Double-clicking the embedded modal title bar toggles fullscreen on and back off
-    CHECK(!app.inspectorPanel().isFullscreen());
+    CHECK(!app.workspaceModal().isFullscreen());
     {
-        const guikit::Rect hdr_r = drv.GetBounds("Inspector");
+        auto findModalHdr = [&]() -> guikit::Rect {
+            const keel::usize n = drv.CountText("Workspace");
+            for (keel::usize i = 0u; i < n; ++i) {
+                const guikit::Rect cand = drv.GetBounds("Workspace", i);
+                if (cand.y < 140.0f) {
+                    return cand;
+                }
+            }
+            return {};
+        };
+        const guikit::Rect hdr_r = findModalHdr();
         CHECK(hdr_r.w > 1.0f);
         drv.DoubleClick(hdr_r.Center());
         drv.Settle(2u);
-        CHECK(app.inspectorPanel().isFullscreen());
+        CHECK(app.workspaceModal().isFullscreen());
 
-        const guikit::Rect hdr_fs_r = drv.GetBounds("Inspector");
+        const guikit::Rect hdr_fs_r = findModalHdr();
         CHECK(hdr_fs_r.w > 1.0f && hdr_fs_r.y < 34.0f);
         drv.DoubleClick(hdr_fs_r.Center());
         drv.Settle(2u);
-        CHECK(!app.inspectorPanel().isFullscreen());
+        CHECK(!app.workspaceModal().isFullscreen());
     }
-    app.inspectorPanel().setFullscreen(true);
+    app.workspaceModal().setFullscreen(true);
     drv.Settle(1u);
-    CHECK(app.inspectorPanel().isFullscreen());
-    app.inspectorPanel().setFullscreen(false);
+    CHECK(app.workspaceModal().isFullscreen());
+    app.workspaceModal().setFullscreen(false);
     drv.Settle(1u);
     drv.GetContext().OnKeyDown(guikit::Key::Escape);
     drv.Settle(2u);
-    CHECK(!app.inspectorPanel().isOpen());
+    CHECK(!app.workspaceModal().isOpen());
 
     // ── Test 5: Live Cancel of Infinite Loop & Clean Recovery ───────────────
     keel::discard(app.session().eval("while true; end"));
@@ -1347,7 +1364,7 @@ int main() {
         CHECK(!drv.Exists("Run"));
         CHECK(!drv.Exists("Stop on Error"));
         CHECK(app.toolbar().runControls().stopButtonId().IsValid());
-        const guikit::Id console_id = app.commandPanel().consoleId();
+        const guikit::Id console_id = app.terminalPanel().terminalId();
         CHECK(console_id.IsValid());
         const guikit::Rect console_rect = drv.GetBounds(console_id);
         CHECK(console_rect.w > 40.0f && console_rect.h > 40.0f);
@@ -1379,14 +1396,14 @@ int main() {
         keel::discard(app.session().eval("for k_scr = 1:40, disp(k_scr); end"));
         CHECK(pumpUntil(drv, app, [&]() {
             return !app.session().isBusy() &&
-                   app.commandPanel().consoleScrollY() > 0.0f;
+                   app.terminalPanel().terminalScrollY() > 0.0f;
         }));
 
         // Command Window Zoom (`Ctrl + Wheel`, `Ctrl + =/-`, 2D horizontal auto-scroll, floating `%` reset badge)
-        CHECK(keel::abs(app.commandPanel().consoleZoom() - 1.0f) < 1e-4f);
-        CHECK(app.commandPanel().zoomBadgeRect().w <= 0.0f);
+        CHECK(keel::abs(app.terminalPanel().terminalZoom() - 1.0f) < 1e-4f);
+        CHECK(app.terminalPanel().zoomBadgeRect().w <= 0.0f);
         {
-            const keel::f32 scroll_before_zoom = app.commandPanel().consoleScrollY();
+            const keel::f32 scroll_before_zoom = app.terminalPanel().terminalScrollY();
             drv.GetContext().OnMouseMove(console_rect.Center());
             drv.StepFrame();
             drv.GetContext().SetKeyModifiers({.ctrl = true});
@@ -1396,41 +1413,41 @@ int main() {
             drv.StepFrame();
             drv.GetContext().SetKeyModifiers({});
             drv.Settle(2u);
-            CHECK(keel::abs(app.commandPanel().consoleZoom() - 1.20f) < 1e-3f);
-            CHECK(app.commandPanel().consoleScrollY() > scroll_before_zoom);
+            CHECK(keel::abs(app.terminalPanel().terminalZoom() - 1.20f) < 1e-3f);
+            CHECK(app.terminalPanel().terminalScrollY() > scroll_before_zoom);
             CHECK(drv.Exists("120%"));
-            CHECK(app.commandPanel().zoomBadgeRect().w > 10.0f);
+            CHECK(app.terminalPanel().zoomBadgeRect().w > 10.0f);
 
             // Keyboard `Ctrl + =` zooms to 130%, `Ctrl + -` zooms back to 120%
             drv.GetContext().OnKeyDown(guikit::Key::Equal, {.ctrl = true});
             drv.GetContext().OnKeyUp(guikit::Key::Equal, {});
             drv.Settle(2u);
-            CHECK(keel::abs(app.commandPanel().consoleZoom() - 1.30f) < 1e-3f);
+            CHECK(keel::abs(app.terminalPanel().terminalZoom() - 1.30f) < 1e-3f);
             CHECK(drv.Exists("130%"));
 
             drv.GetContext().OnKeyDown(guikit::Key::Minus, {.ctrl = true});
             drv.GetContext().OnKeyUp(guikit::Key::Minus, {});
             drv.Settle(2u);
-            CHECK(keel::abs(app.commandPanel().consoleZoom() - 1.20f) < 1e-3f);
+            CHECK(keel::abs(app.terminalPanel().terminalZoom() - 1.20f) < 1e-3f);
 
             // At 250% zoom, typing a long prompt expression auto-scrolls horizontally (`scrollX > 0`)
-            app.commandPanel().setConsoleZoom(2.50f);
+            app.terminalPanel().setTerminalZoom(2.50f);
             drv.Settle(2u);
             CHECK(drv.Exists("250%"));
             drv.TypeText("long_zoomed_expression = 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 10 + 11 + 12 + 13 + 14;");
             drv.Settle(2u);
-            CHECK(app.commandPanel().consoleScrollX() > 0.0f);
+            CHECK(app.terminalPanel().terminalScrollX() > 0.0f);
             drv.PressKey(guikit::Key::Escape);
             drv.Settle(2u);
-            CHECK(keel::abs(app.commandPanel().consoleScrollX()) < 1e-3f);
+            CHECK(keel::abs(app.terminalPanel().terminalScrollX()) < 1e-3f);
 
             // Clicking the floating `250%` badge resets Command Window zoom cleanly back to 100%
-            const guikit::Rect badge_r = app.commandPanel().zoomBadgeRect();
+            const guikit::Rect badge_r = app.terminalPanel().zoomBadgeRect();
             CHECK(badge_r.w > 10.0f);
             drv.Click(badge_r.Center());
             drv.Settle(2u);
-            CHECK(keel::abs(app.commandPanel().consoleZoom() - 1.0f) < 1e-4f);
-            CHECK(app.commandPanel().zoomBadgeRect().w <= 0.0f);
+            CHECK(keel::abs(app.terminalPanel().terminalZoom() - 1.0f) < 1e-4f);
+            CHECK(app.terminalPanel().zoomBadgeRect().w <= 0.0f);
             CHECK(!drv.Exists("250%"));
         }
 
@@ -1585,29 +1602,29 @@ int main() {
         CHECK(!drv.Exists("Figures in Separate Window"));
         CHECK(!drv.Exists("Dark Theme"));
         CHECK(!drv.Exists("Custom Title Bar"));
-        CHECK(drv.Exists("Figures Preview"));
-        CHECK(drv.Exists("Inspect Mode"));
-        CHECK(drv.Exists("Figure Mode"));
+        CHECK(drv.Exists("Figures"));
+        CHECK(drv.Exists("Workspace Mode"));
+        CHECK(drv.Exists("Figures Mode"));
         CHECK(drv.Exists("Theme"));
         CHECK(drv.Exists("Editor Theme"));
 
         // Inspect Mode nested submenu (Modal Dialog / Separate Window)
-        CHECK(drv.MoveTo("Inspect Mode"));
+        CHECK(drv.MoveTo("Workspace Mode"));
         drv.GetContext().AdvanceTime(0.30);
         drv.Settle(2u);
         CHECK(drv.Exists("Modal Dialog"));
         CHECK(drv.Exists("Separate Window"));
         CHECK(!drv.Exists("Docked Tab"));
-        CHECK(app.inspectMode() == IdeSurfaceMode::ModalDialog);
+        CHECK(app.workspaceMode() == IdeSurfaceMode::ModalDialog);
         CHECK(drv.Click("Separate Window"));
-        CHECK(app.inspectMode() == IdeSurfaceMode::SeparateWindow);
-        CHECK(app.inspectInSeparateWindow());
+        CHECK(app.workspaceMode() == IdeSurfaceMode::SeparateWindow);
+        CHECK(app.workspaceInSeparateWindow());
         CHECK(drv.Click("Modal Dialog"));
-        CHECK(app.inspectMode() == IdeSurfaceMode::ModalDialog);
-        CHECK(!app.inspectInSeparateWindow());
+        CHECK(app.workspaceMode() == IdeSurfaceMode::ModalDialog);
+        CHECK(!app.workspaceInSeparateWindow());
 
         // Figure Mode nested submenu (Don't Open Window / Open Window + Modal Dialog / Separate Window)
-        CHECK(drv.MoveTo("Figure Mode"));
+        CHECK(drv.MoveTo("Figures Mode"));
         drv.GetContext().AdvanceTime(0.30);
         drv.Settle(2u);
         CHECK(drv.Exists("Don't Open Window"));
@@ -1616,15 +1633,30 @@ int main() {
         CHECK(drv.Exists("Separate Window"));
         CHECK(!drv.Exists("Docked Tab"));
         CHECK(!app.autoOpenFigures());
-        CHECK(app.figureMode() == IdeSurfaceMode::ModalDialog);
+        CHECK(app.figuresMode() == IdeSurfaceMode::ModalDialog);
         CHECK(drv.Click("Open Window"));
         CHECK(app.autoOpenFigures());
         CHECK(drv.Click("Don't Open Window"));
         CHECK(!app.autoOpenFigures());
         CHECK(drv.Click("Separate Window"));
-        CHECK(app.figureMode() == IdeSurfaceMode::SeparateWindow);
+        CHECK(app.figuresMode() == IdeSurfaceMode::SeparateWindow);
         CHECK(drv.Click("Modal Dialog"));
-        CHECK(app.figureMode() == IdeSurfaceMode::ModalDialog);
+        CHECK(app.figuresMode() == IdeSurfaceMode::ModalDialog);
+
+        // Terminal Mode nested submenu (Modal Dialog / Separate Window)
+        CHECK(drv.Exists("Open Terminal"));
+        CHECK(drv.MoveTo("Terminal Mode"));
+        drv.GetContext().AdvanceTime(0.30);
+        drv.Settle(2u);
+        CHECK(drv.Exists("Modal Dialog"));
+        CHECK(drv.Exists("Separate Window"));
+        CHECK(app.terminalMode() == IdeSurfaceMode::ModalDialog);
+        CHECK(drv.Click("Separate Window"));
+        CHECK(app.terminalMode() == IdeSurfaceMode::SeparateWindow);
+        CHECK(app.terminalInSeparateWindow());
+        CHECK(drv.Click("Modal Dialog"));
+        CHECK(app.terminalMode() == IdeSurfaceMode::ModalDialog);
+        CHECK(!app.terminalInSeparateWindow());
 
         // Theme nested submenu (all 14 GuiKit presets)
         CHECK(drv.MoveTo("Theme"));
@@ -1834,7 +1866,7 @@ int main() {
             // Attempting to drag a script tab onto Workspace tab strip must be rejected
             const guikit::Rect doc_tab_r = drv.GetBounds(docs[docs.size() - 1u]->title.as_ref());
             const guikit::Rect ws_tab_r = drv.GetBounds("Workspace");
-            const guikit::Rect files_tab_r = drv.GetBounds("Current Folder");
+            const guikit::Rect files_tab_r = drv.GetBounds("Filesystem");
             CHECK(doc_tab_r.w > 1.0f && ws_tab_r.w > 1.0f && files_tab_r.w > 1.0f);
 
             drv.Drag(doc_tab_r.Center(), ws_tab_r.Center());
@@ -1845,7 +1877,7 @@ int main() {
             // Attempting to drag Workspace as a tab onto Current Folder tab strip must be rejected
             drv.Drag(ws_tab_r.Center(), files_tab_r.Center());
             drv.Settle(2u);
-            CHECK(app.dockLayout().FindPanelNode("workspace") != app.dockLayout().FindPanelNode("files"));
+            CHECK(app.dockLayout().FindPanelNode("workspace") != app.dockLayout().FindPanelNode("filesystem"));
 
             // Creating another script always lands as a tab in the scripts dock
             app.editorPanel().newUntitled("% third script\nz = 3;\n");
@@ -1869,7 +1901,7 @@ int main() {
         // Evaluating a 1,000,000-point signal populates Figures Preview without popping up a modal;
         // single-clicking the preview card opens the interactive FigurePanel modal!
         CHECK(!app.autoOpenFigures());
-        CHECK(app.figureMode() == IdeSurfaceMode::ModalDialog);
+        CHECK(app.figuresMode() == IdeSurfaceMode::ModalDialog);
         keel::discard(app.session().eval(
             "close all;\n"
             "N_big = 1000000;\n"
@@ -1889,19 +1921,19 @@ int main() {
                    app.figuresPanel().cardRect(fid).w > 40.0f &&
                    drv.ContainsText("Figure 1:");
         }, 8000ULL));
-        CHECK(!app.figurePanel().isOpen());
+        CHECK(!app.figuresModal().isOpen());
 
         // Single click on the preview card inside `Figures Preview` opens the modal FigurePanel
         const keel::i32 first_fid = app.session().figures()[0u].node_id;
         drv.Click(app.figuresPanel().cardRect(first_fid).Center());
         CHECK(pumpUntil(drv, app, [&]() {
-            return app.figurePanel().isOpen() &&
-                   app.figurePanel().view().hasFigure() &&
-                   !app.figurePanel().view().figureData().axes.empty() &&
-                   !app.figurePanel().view().layoutBoxes().empty();
+            return app.figuresModal().isOpen() &&
+                   app.figuresModal().view().hasFigure() &&
+                   !app.figuresModal().view().figureData().axes.empty() &&
+                   !app.figuresModal().view().layoutBoxes().empty();
         }, 8000ULL));
 
-        FigureView& fv = app.figurePanel().view();
+        FiguresView& fv = app.figuresModal().view();
         CHECK(drv.ContainsText("Figure 1: Million Signal"));
         CHECK(drv.ContainsText("Big Signal Title"));
         CHECK(drv.ContainsText("Time (s)"));
@@ -1912,7 +1944,17 @@ int main() {
         {
             const guikit::Rect pan_r = drv.GetBounds("Pan");
             const guikit::Rect exp_r = drv.GetBounds("Export");
-            const guikit::Rect figs_seg_r = drv.GetBounds("Figures");
+            guikit::Rect figs_seg_r{};
+            {
+                const keel::usize n = drv.CountText("Figures");
+                for (keel::usize i = 0u; i < n; ++i) {
+                    const guikit::Rect cand = drv.GetBounds("Figures", i);
+                    if (cand.y > 60.0f && cand.Bottom() <= pan_r.y + 4.0f &&
+                        (figs_seg_r.w <= 0.0f || cand.y > figs_seg_r.y)) {
+                        figs_seg_r = cand;
+                    }
+                }
+            }
             CHECK(pan_r.w > 1.0f && exp_r.w > 1.0f && figs_seg_r.w > 1.0f);
             CHECK(keel::abs(pan_r.Center().y - exp_r.Center().y) < 8.0f);
             CHECK(exp_r.x > pan_r.Right());
@@ -2104,9 +2146,9 @@ int main() {
         }));
 
         // Close FigurePanel modal and verify multi-column grid in Figures Preview
-        app.figurePanel().close();
+        app.figuresModal().close();
         drv.Settle(2u);
-        CHECK(!app.figurePanel().isOpen());
+        CHECK(!app.figuresModal().isOpen());
         CHECK(drv.Exists("1x"));
         CHECK(drv.Exists("16:9"));
 
@@ -2125,7 +2167,7 @@ int main() {
                    app.figuresPanel().cardRect(f1).w > 30.0f;
         }));
         drv.Settle(2u);
-        CHECK(!app.figurePanel().isOpen());
+        CHECK(!app.figuresModal().isOpen());
         CHECK(drv.Exists("2x"));
         CHECK(drv.Exists("4:3"));
         {
@@ -2145,7 +2187,7 @@ int main() {
         CHECK(pumpUntil(drv, app, [&]() {
             return !app.session().isBusy() &&
                    app.session().figures().size() == 3u &&
-                   app.figurePanel().isOpen() &&
+                   app.figuresModal().isOpen() &&
                    drv.ContainsText("Figure 3: Auto Modal");
         }));
 
@@ -2154,14 +2196,14 @@ int main() {
         keel::discard(app.session().requestFigureList());
         CHECK(pumpUntil(drv, app, [&]() {
             return app.session().figures().empty() &&
-                   app.figurePanel().isOpen() &&
-                   app.figurePanel().view().isOverview() &&
+                   app.figuresModal().isOpen() &&
+                   app.figuresModal().view().isOverview() &&
                    app.figuresPanel().cachedPreviewCount() == 0u;
         }));
-        app.figurePanel().close();
+        app.figuresModal().close();
         app.setAutoOpenFigures(false);
         drv.Settle(2u);
-        CHECK(!app.figurePanel().isOpen());
+        CHECK(!app.figuresModal().isOpen());
 
         // ── Current Folder: unified toolbar, `..` parent row, New File/Folder, Show/Sort/Group & RMB menu ──
         if (auto tmp_res = keel::fs_create_temp_dir("nk_cf_"); tmp_res.is_ok()) {
@@ -2172,27 +2214,27 @@ int main() {
 
             keel::discard(app.session().setCwd(tmp_root.as_ref()));
             CHECK(pumpUntil(drv, app, [&]() {
-                return app.folderPanel().displayedPath() == tmp_root.as_ref() &&
+                return app.filesystemPanel().displayedPath() == tmp_root.as_ref() &&
                        drv.Exists("alpha.m") &&
                        drv.Exists("..");
             }));
 
             // Unified single-row toolbar: no separate "+ New Script" row; Filter + action icons share one y-band
             CHECK(!drv.Exists("New Script"));
-            CHECK(app.folderPanel().newFileButtonId().IsValid());
-            CHECK(app.folderPanel().newFolderButtonId().IsValid());
-            CHECK(app.folderPanel().refreshButtonId().IsValid());
+            CHECK(app.filesystemPanel().newFileButtonId().IsValid());
+            CHECK(app.filesystemPanel().newFolderButtonId().IsValid());
+            CHECK(app.filesystemPanel().refreshButtonId().IsValid());
             {
                 const guikit::Rect ff_r = drv.GetBounds("Filter files...");
-                const guikit::Rect nf_r = drv.GetBounds(app.folderPanel().newFileButtonId());
-                const guikit::Rect nd_r = drv.GetBounds(app.folderPanel().newFolderButtonId());
+                const guikit::Rect nf_r = drv.GetBounds(app.filesystemPanel().newFileButtonId());
+                const guikit::Rect nd_r = drv.GetBounds(app.filesystemPanel().newFolderButtonId());
                 CHECK(ff_r.w > 1.0f && nf_r.w > 1.0f && nd_r.w > 1.0f);
                 CHECK(keel::abs(ff_r.Center().y - nf_r.Center().y) < 6.0f);
                 CHECK(keel::abs(ff_r.Center().y - nd_r.Center().y) < 6.0f);
             }
 
             // Create New Folder via toolbar button -> "sub_work" appears below pinned ".."
-            drv.Click(drv.GetBounds(app.folderPanel().newFolderButtonId()).Center());
+            drv.Click(drv.GetBounds(app.filesystemPanel().newFolderButtonId()).Center());
             drv.Settle(2u);
             CHECK(drv.Exists("Create New Folder"));
             drv.PressKey(guikit::Key::Backspace);
@@ -2207,12 +2249,12 @@ int main() {
             drv.GetContext().AdvanceTime(0.6);
             drv.DoubleClick(drv.GetBounds("sub_work").Center());
             CHECK(pumpUntil(drv, app, [&]() {
-                return app.folderPanel().displayedPath() == sub_dir.as_ref() &&
+                return app.filesystemPanel().displayedPath() == sub_dir.as_ref() &&
                        !drv.Exists("alpha.m") &&
                        drv.Exists("..");
             }));
 
-            drv.Click(drv.GetBounds(app.folderPanel().newFileButtonId()).Center());
+            drv.Click(drv.GetBounds(app.filesystemPanel().newFileButtonId()).Center());
             drv.Settle(2u);
             CHECK(drv.Exists("Create New File"));
             drv.PressKey(guikit::Key::Backspace);
@@ -2225,30 +2267,30 @@ int main() {
             drv.GetContext().AdvanceTime(0.6);
             drv.DoubleClick(drv.GetBounds("..").Center());
             CHECK(pumpUntil(drv, app, [&]() {
-                return app.folderPanel().displayedPath() == tmp_root.as_ref() &&
+                return app.filesystemPanel().displayedPath() == tmp_root.as_ref() &&
                        drv.Exists("alpha.m") &&
                        drv.Exists("sub_work");
             }));
 
             // Persistent "Name" sticky header is always visible at the top of Current Folder:
             // LMB click toggles sort direction; RMB click opens Show / Sort / Group By header menu
-            const guikit::Rect tb = app.folderPanel().treeBounds();
+            const guikit::Rect tb = app.filesystemPanel().treeBounds();
             CHECK(tb.w > 40.0f && tb.h > 80.0f);
             const guikit::Vec2 cf_hdr_pt{tb.x + 40.0f, tb.y + 12.0f};
-            CHECK(app.folderPanel().sortAscending());
+            CHECK(app.filesystemPanel().sortAscending());
             drv.Click(cf_hdr_pt);
             drv.Settle(2u);
-            CHECK(!app.folderPanel().sortAscending());
+            CHECK(!app.filesystemPanel().sortAscending());
             drv.Click(cf_hdr_pt);
             drv.Settle(2u);
-            CHECK(app.folderPanel().sortAscending());
+            CHECK(app.filesystemPanel().sortAscending());
 
             drv.RightClick(cf_hdr_pt);
             drv.Settle(2u);
             CHECK(drv.Exists("Show"));
             CHECK(drv.Exists("Sort"));
             CHECK(drv.Exists("Group By"));
-            CHECK(!drv.Exists("Open Current Folder in Explorer"));
+            CHECK(!drv.Exists("Open Working Directory in Explorer"));
             CHECK(!drv.Exists("Indicate Files Not on Path"));
             CHECK(!drv.Exists("Source Control"));
 
@@ -2265,8 +2307,8 @@ int main() {
             CHECK(drv.Click("Type"));
             CHECK(drv.CountText("Size") >= 2u);
             drv.Click(drv.GetBounds("Size", drv.CountText("Size") - 1u).Center());
-            CHECK(app.folderPanel().showType());
-            CHECK(app.folderPanel().showSize());
+            CHECK(app.filesystemPanel().showType());
+            CHECK(app.filesystemPanel().showSize());
             drv.PressKey(guikit::Key::Escape);
             drv.Settle(2u);
             if (drv.GetContext().GetOpenPopupId().IsValid()) {
@@ -2277,7 +2319,7 @@ int main() {
             // Right-clicking empty body space below files opens full folder menu (Explorer, New File/Folder, Show, Sort By, Group By)
             drv.RightClick({tb.x + tb.w * 0.5f, tb.Bottom() - 16.0f});
             drv.Settle(2u);
-            CHECK(drv.Exists("Open Current Folder in Explorer"));
+            CHECK(drv.Exists("Open Working Directory in Explorer"));
             CHECK(drv.Exists("New File..."));
             CHECK(drv.Exists("New Folder..."));
             CHECK(drv.Exists("Show"));
@@ -2292,19 +2334,19 @@ int main() {
             // Multi-column cells render Type & Size, and Group By -> Type keeps ".." pinned above groups
             CHECK(drv.Exists("Folder"));
             CHECK(drv.Exists("M Script"));
-            app.folderPanel().setGroupMode(FolderGroupMode::Type);
+            app.filesystemPanel().setGroupMode(FilesystemGroupMode::Type);
             drv.Settle(2u);
             CHECK(drv.Exists("Folders"));
             CHECK(drv.Exists("Scripts"));
             CHECK(drv.GetBounds("..").y < drv.GetBounds("Folders").y);
 
-            app.folderPanel().setGroupMode(FolderGroupMode::None);
-            app.folderPanel().setShowType(false);
-            app.folderPanel().setShowSize(false);
+            app.filesystemPanel().setGroupMode(FilesystemGroupMode::None);
+            app.filesystemPanel().setShowType(false);
+            app.filesystemPanel().setShowSize(false);
             if (!orig_cwd.empty()) {
                 keel::discard(app.session().setCwd(orig_cwd.as_ref()));
                 keel::discard(pumpUntil(drv, app, [&]() {
-                    return app.folderPanel().displayedPath() == orig_cwd.as_ref();
+                    return app.filesystemPanel().displayedPath() == orig_cwd.as_ref();
                 }));
             }
             keel::discard(keel::fs_remove_all(tmp_root.as_ref()));
@@ -2313,7 +2355,7 @@ int main() {
         // Empty `Enter` in Command Window commits a new `>> ` line without busy IPC eval,
         // and interactive command submission echoes once (no duplicate echo).
         {
-            const guikit::Rect cw_rect = drv.GetBounds(app.commandPanel().consoleId());
+            const guikit::Rect cw_rect = drv.GetBounds(app.terminalPanel().terminalId());
             CHECK(cw_rect.w > 20.0f && cw_rect.h > 20.0f);
             drv.Click({cw_rect.x + 36.0f, cw_rect.y + 24.0f});
             const keel::usize lines_before = app.session().consoleBuffer().LineCount();
@@ -2345,6 +2387,7 @@ int main() {
             CHECK(err_dir_res.is_ok());
             if (err_dir_res.is_ok()) {
                 const keel::String err_dir = err_dir_res.value().clone();
+                const keel::String prev_cwd_restore = keel::String::from(app.session().cwd());
                 const keel::String callee_p = keel::path_join(err_dir.as_ref(), "e2e_callee_fn.m");
                 const keel::String caller_p = keel::path_join(err_dir.as_ref(), "e2e_caller_main.m");
                 CHECK(keel::fs_write_text(
@@ -2416,9 +2459,9 @@ int main() {
                 // Clicking the abbreviated header `Error: e2e_callee_fn.m (line 4, ...)` in Command Window
                 // un-expands a maximized Command Window, opens `e2e_callee_fn.m` in its own dedicated tab, and jumps to line 4!
                 const keel::usize docs_before_click = app.editorPanel().documentCount();
-                keel::discard(app.dockLayout().ExpandPanel("command"));
+                keel::discard(app.dockLayout().ExpandPanel("terminal"));
                 drv.Settle(2u);
-                CHECK(app.dockLayout().IsPanelExpanded("command"));
+                CHECK(app.dockLayout().IsPanelExpanded("terminal"));
 
                 guikit::Rect err_hdr_rect{};
                 for (const guikit::FoundText& ft : drv.RenderedTexts()) {
@@ -2516,10 +2559,27 @@ int main() {
                         const guikit::ThemePreset saved_preset = app.themePreset();
                         app.setThemePreset(guikit::ThemePreset::Light);
                         drv.Settle(2u);
-                        const auto call_tok_rect = drv.FindContainingText("e2e_callee_fn");
-                        CHECK(call_tok_rect.has_value());
-                        if (call_tok_rect.has_value()) {
-                            drv.MoveTo(call_tok_rect->Center());
+                        guikit::Rect call_tok_rect{};
+                        for (const guikit::FoundText& ft : drv.RenderedTexts()) {
+                            if (ft.Text().find("e2e_callee_fn(k,") != keel::StringRef::npos) {
+                                call_tok_rect = ft.bounds;
+                                break;
+                            }
+                        }
+                        if (call_tok_rect.w <= 1.0f) {
+                            for (const guikit::FoundText& ft : drv.RenderedTexts()) {
+                                if (ft.Text() == "e2e_callee_fn") {
+                                    call_tok_rect = ft.bounds;
+                                    break;
+                                }
+                            }
+                        }
+                        CHECK(call_tok_rect.w > 1.0f);
+                        if (call_tok_rect.w > 1.0f) {
+                            const keel::f32 hover_x = (call_tok_rect.w > 90.0f)
+                                ? (call_tok_rect.x + 60.0f)
+                                : call_tok_rect.Center().x;
+                            drv.MoveTo({hover_x, call_tok_rect.Center().y});
                             drv.Settle(2u);
                             CHECK(drv.ContainsText("[CallSite]"));
                         }
@@ -2549,6 +2609,12 @@ int main() {
                 }
                 guikit::ClearToasts(drv.GetContext());
 
+                if (!prev_cwd_restore.empty() && keel::fs_is_dir(prev_cwd_restore.as_ref())) {
+                    keel::discard(app.session().setCwd(prev_cwd_restore.as_ref()));
+                    CHECK(pumpUntil(drv, app, [&]() {
+                        return keel::fs_same_file(app.session().cwd(), prev_cwd_restore.as_ref());
+                    }));
+                }
                 keel::discard(keel::fs_remove_all(err_dir.as_ref()));
             }
         }
@@ -2622,7 +2688,7 @@ int main() {
 
         // Command Window (Console) Find AnchoredOverlay: Ctrl+F -> Ctrl+V paste searches transcript without polluting REPL prompt
         {
-            const guikit::Rect cw_rect = drv.GetBounds(app.commandPanel().consoleId());
+            const guikit::Rect cw_rect = drv.GetBounds(app.terminalPanel().terminalId());
             CHECK(cw_rect.w > 20.0f && cw_rect.h > 20.0f);
             drv.Click({cw_rect.x + 36.0f, cw_rect.y + 24.0f});
             drv.Settle(2u);
@@ -2751,18 +2817,18 @@ int main() {
                     CHECK(keel::abs(app1.editorPanel().editorZoom() - 1.30f) < 0.01f);
                     CHECK(keel::abs(docs1[0u]->controller.Zoom() - 1.30f) < 0.01f);
                     CHECK(keel::abs(docs1[1u]->controller.Zoom() - 1.30f) < 0.01f);
-                    CHECK(keel::abs(app1.commandPanel().consoleZoom() - 1.00f) < 0.01f);
+                    CHECK(keel::abs(app1.terminalPanel().terminalZoom() - 1.00f) < 0.01f);
 
-                    app1.commandPanel().setConsoleZoom(1.45f);
+                    app1.terminalPanel().setTerminalZoom(1.45f);
                     drv1.Settle(2u);
-                    CHECK(keel::abs(app1.commandPanel().consoleZoom() - 1.45f) < 0.01f);
+                    CHECK(keel::abs(app1.terminalPanel().terminalZoom() - 1.45f) < 0.01f);
                     CHECK(keel::abs(app1.editorPanel().editorZoom() - 1.30f) < 0.01f);
 
                     app1.setThemePreset(guikit::ThemePreset::Nord);
                     app1.setSyntaxPreset(guikit::SyntaxPreset::MatlabClassic);
-                    app1.setInspectMode(IdeSurfaceMode::SeparateWindow);
+                    app1.setWorkspaceMode(IdeSurfaceMode::SeparateWindow);
                     app1.editorPanel().setStopOnError(true);
-                    app1.inspectorPanel().view().setCopySettings({
+                    app1.workspaceModal().view().setCopySettings({
                         MatrixCopyFormat::Code,
                         MatrixCopyPrecisionMode::Custom,
                         3
@@ -2771,7 +2837,7 @@ int main() {
                         keel::to_underlying(StatBarFlag::Min) |
                         keel::to_underlying(StatBarFlag::Median) |
                         keel::to_underlying(StatBarFlag::Std);
-                    app1.inspectorPanel().view().setStatsSettings({true, saved_stats_mask});
+                    app1.workspaceModal().view().setStatsSettings({true, saved_stats_mask});
                     drv1.Settle(2u);
 
                     IdeSessionState snap = app1.captureSessionState(nullptr);
@@ -2799,14 +2865,14 @@ int main() {
                     CHECK(app2.themePreset() == guikit::ThemePreset::Nord);
                     CHECK(app2.syntaxPreset() == guikit::SyntaxPreset::MatlabClassic);
                     CHECK(keel::abs(app2.editorPanel().editorZoom() - 1.30f) < 0.01f);
-                    CHECK(keel::abs(app2.commandPanel().consoleZoom() - 1.45f) < 0.01f);
-                    CHECK(app2.inspectMode() == IdeSurfaceMode::SeparateWindow);
+                    CHECK(keel::abs(app2.terminalPanel().terminalZoom() - 1.45f) < 0.01f);
+                    CHECK(app2.workspaceMode() == IdeSurfaceMode::SeparateWindow);
                     CHECK(app2.editorPanel().stopOnError());
-                    CHECK(app2.inspectorPanel().view().copySettings().format == MatrixCopyFormat::Code);
-                    CHECK(app2.inspectorPanel().view().copySettings().precision_mode == MatrixCopyPrecisionMode::Custom);
-                    CHECK(app2.inspectorPanel().view().copySettings().custom_precision == 3);
-                    CHECK(app2.inspectorPanel().view().statsSettings().visible);
-                    CHECK(app2.inspectorPanel().view().statsSettings().mask ==
+                    CHECK(app2.workspaceModal().view().copySettings().format == MatrixCopyFormat::Code);
+                    CHECK(app2.workspaceModal().view().copySettings().precision_mode == MatrixCopyPrecisionMode::Custom);
+                    CHECK(app2.workspaceModal().view().copySettings().custom_precision == 3);
+                    CHECK(app2.workspaceModal().view().statsSettings().visible);
+                    CHECK(app2.workspaceModal().view().statsSettings().mask ==
                           (keel::to_underlying(StatBarFlag::Min) |
                            keel::to_underlying(StatBarFlag::Median) |
                            keel::to_underlying(StatBarFlag::Std)));
@@ -2852,6 +2918,26 @@ int main() {
                     }));
                     CHECK(drv2.GetContext().GetTheme().preset == guikit::ThemePreset::Nord);
                     CHECK(drv2.GetContext().GetTheme().syntaxPreset == guikit::SyntaxPreset::MatlabClassic);
+
+                    // Toggling scrollbar mode & terminal auto-execute paste triggers debounced auto-save
+                    app2.setEditorScrollbarMode(guikit::EditorScrollbarMode::Minimap);
+                    drv2.StepFrame();
+                    drv2.GetContext().AdvanceTime(0.50);
+                    drv2.StepFrame();
+                    {
+                        IdeSessionState debounced1{};
+                        CHECK(loadIdeSessionFromFile(session_json.as_ref(), debounced1));
+                        CHECK(debounced1.editor_scrollbar_mode == guikit::EditorScrollbarMode::Minimap);
+                    }
+                    app2.terminalPanel().setAutoExecuteOnPaste(true);
+                    drv2.StepFrame();
+                    drv2.GetContext().AdvanceTime(0.50);
+                    drv2.StepFrame();
+                    {
+                        IdeSessionState debounced2{};
+                        CHECK(loadIdeSessionFromFile(session_json.as_ref(), debounced2));
+                        CHECK(debounced2.terminal_auto_execute_paste);
+                    }
 
                     // Mutate theme right before exit (without waiting 0.4s debounce) -> ~IdeApp() flushes atomically!
                     app2.setThemePreset(guikit::ThemePreset::Pulse);
@@ -3030,9 +3116,9 @@ int main() {
                 return has_a && has_b;
             }));
 
-            app.inspectorPanel().openVariable("b_nav");
+            app.workspaceModal().openVariable("b_nav");
             CHECK(pumpUntil(drv, app, [&]() {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
                 return doc && doc->has_data && doc->path.empty() &&
                        doc->inspect_data.node_kind == InspectNodeKind::StructScalar;
             }));
@@ -3040,8 +3126,17 @@ int main() {
             CHECK(!drv.ContainsText("Variable:"));
             CHECK(!drv.Exists("NOTATION"));
 
-            // Find Inspector AddressBar row (`Workspace > b_nav`) below Inspector TitleBar
-            const guikit::Rect insp_title_r = drv.GetBounds("Inspector");
+            // Find Workspace AddressBar row (`Workspace > b_nav`) below Workspace modal HeaderBar
+            guikit::Rect insp_title_r{};
+            {
+                const keel::usize ws_hits = drv.CountText("Workspace");
+                for (keel::usize i = 0u; i < ws_hits; ++i) {
+                    const guikit::Rect cand = drv.GetBounds("Workspace", i);
+                    if (cand.y < 140.0f && (insp_title_r.w <= 0.0f || cand.y < insp_title_r.y)) {
+                        insp_title_r = cand;
+                    }
+                }
+            }
             guikit::Rect ws_seg_r{};
             const keel::usize ws_hits = drv.CountText("Workspace");
             for (keel::usize i = 0u; i < ws_hits; ++i) {
@@ -3073,7 +3168,7 @@ int main() {
             CHECK(a_nav_pop_r.w > 1.0f);
             drv.Click(a_nav_pop_r.Center());
             CHECK(pumpUntil(drv, app, [&]() {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
                 return doc && doc->has_data && doc->root_name == "a_nav" &&
                        doc->inspect_data.node_kind == InspectNodeKind::MatrixOrScalar &&
                        drv.Exists("7.0000") && drv.Exists("NOTATION");
@@ -3086,7 +3181,7 @@ int main() {
             CHECK(b_nav_pop_r.w > 1.0f);
             drv.Click(b_nav_pop_r.Center());
             CHECK(pumpUntil(drv, app, [&]() {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
                 return doc && doc->has_data && doc->root_name == "b_nav" &&
                        doc->inspect_data.node_kind == InspectNodeKind::StructScalar;
             }));
@@ -3107,7 +3202,7 @@ int main() {
             CHECK(drv.Exists(".arr"));
             CHECK(drv.Click(".arr"));
             CHECK(pumpUntil(drv, app, [&]() {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
                 return doc && doc->has_data && doc->path.size() == 1u &&
                        doc->path[0u].kind == StepKind::Field && doc->path[0u].field_name == "arr" &&
                        doc->inspect_data.node_kind == InspectNodeKind::StructArray;
@@ -3119,12 +3214,12 @@ int main() {
             drv.TypeText("b_nav.arr(2).mat");
             drv.PressKey(guikit::Key::Enter);
             CHECK(pumpUntil(drv, app, [&]() {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
                 return doc && doc->has_data && doc->path.size() == 3u &&
                        doc->inspect_data.node_kind == InspectNodeKind::MatrixOrScalar &&
                        drv.Exists("101.0000");
             }));
-            CHECK(app.inspectorPanel().view().canHistoryBack());
+            CHECK(app.workspaceModal().view().canHistoryBack());
 
             // Click Back button in Inspector nav bar (left of `Workspace`) -> returns to `b_nav.arr`
             const keel::f32 insp_btn_h = drv.GetContext().GetTheme().GetMetrics(guikit::UiSize::Sm).defaultHeight;
@@ -3134,13 +3229,13 @@ int main() {
             const keel::f32 insp_back_cx = insp_fwd_cx - 4.0f - insp_btn_h;
             drv.Click({insp_back_cx, ws_seg_r.Center().y});
             CHECK(pumpUntil(drv, app, [&]() {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
                 return doc && doc->has_data && doc->path.size() == 1u &&
                        doc->inspect_data.node_kind == InspectNodeKind::StructArray;
             }));
 
             // Direct deep open (fresh InspectorDocument) auto-prefetches ancestor depth caches (`0..2`)
-            app.inspectorPanel().close();
+            app.workspaceModal().close();
             drv.Settle(2u);
             InspectStep direct_path[3];
             direct_path[0u].kind = StepKind::Field;
@@ -3149,9 +3244,9 @@ int main() {
             direct_path[1u].index = 1u;
             direct_path[2u].kind = StepKind::Field;
             direct_path[2u].field_name = keel::String::from("mat");
-            app.inspectorPanel().openVariable("b_nav", keel::ArrayRef<InspectStep>(direct_path, 3u));
+            app.workspaceModal().openVariable("b_nav", keel::ArrayRef<InspectStep>(direct_path, 3u));
             CHECK(pumpUntil(drv, app, [&]() {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
                 return doc && doc->has_data && doc->path.size() == 3u &&
                        doc->depth_cache.size() >= 3u &&
                        !doc->depth_cache[0u].children.empty() &&
@@ -3161,9 +3256,9 @@ int main() {
 
             // Async Inspector AddressBar autocomplete: open `a_nav`, type `b_nav.ar` -> wait for async popup ->
             // Tab expands `b_nav.arr(` -> Down x2 + Enter jumps straight to `b_nav.arr(2)`!
-            app.inspectorPanel().openVariable("a_nav");
+            app.workspaceModal().openVariable("a_nav");
             CHECK(pumpUntil(drv, app, [&]() {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
                 return doc && doc->has_data && doc->root_name == "a_nav";
             }));
             drv.Click({s_seg_r.Right() + 180.0f, ws_seg_r.Center().y});
@@ -3180,13 +3275,13 @@ int main() {
             drv.PressKey(guikit::Key::Down);
             drv.PressKey(guikit::Key::Enter);
             CHECK(pumpUntil(drv, app, [&]() {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
                 return doc && doc->has_data && doc->root_name == "b_nav" &&
                        doc->path.size() == 2u &&
                        doc->path[1u].kind == StepKind::StructElem && doc->path[1u].index == 1u &&
                        doc->inspect_data.node_kind == InspectNodeKind::StructScalar;
             }));
-            app.inspectorPanel().close();
+            app.workspaceModal().close();
             drv.Settle(2u);
         }
 
@@ -3250,10 +3345,10 @@ int main() {
                 return has_c && has_m;
             }));
 
-            app.inspectorPanel().view().setColumnWidthSettings({kDefaultNumericColChars, kDefaultCellColChars});
-            app.inspectorPanel().openVariable("c_tb");
+            app.workspaceModal().view().setColumnWidthSettings({kDefaultNumericColChars, kDefaultCellColChars});
+            app.workspaceModal().openVariable("c_tb");
             CHECK(pumpUntil(drv, app, [&]() {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
                 return doc && doc->has_data && doc->root_name == "c_tb" &&
                        doc->inspect_data.node_kind == InspectNodeKind::CellArray &&
                        drv.Exists("Grid") && drv.Exists("List") &&
@@ -3270,7 +3365,7 @@ int main() {
             // and in `Grid` mode NO child statistics are computed on the engine!
             keel::f32 default_cell_px = 0.0f;
             {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
                 CHECK(doc != nullptr);
                 if (doc != nullptr) {
                     default_cell_px = doc->matrix_view.columnWidthFor(0u);
@@ -3287,7 +3382,7 @@ int main() {
             CHECK(drv.Click("Fit"));
             drv.Settle(2u);
             {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
                 CHECK(doc != nullptr);
                 if (doc != nullptr) {
                     const keel::f32 w0 = doc->matrix_view.columnWidthFor(0u);
@@ -3295,8 +3390,8 @@ int main() {
                     CHECK(w1 > w0 + 40.0f);
                     CHECK(w1 > default_cell_px);
                 }
-                CHECK(app.inspectorPanel().view().columnWidthSettings().cell_chars == kDefaultCellColChars);
-                CHECK(app.inspectorPanel().view().columnWidthSettings().numeric_chars == kDefaultNumericColChars);
+                CHECK(app.workspaceModal().view().columnWidthSettings().cell_chars == kDefaultCellColChars);
+                CHECK(app.workspaceModal().view().columnWidthSettings().numeric_chars == kDefaultNumericColChars);
             }
 
             // Switch to `List` via toolbar segmented control -> shows Element List columns, hides `Fit` and info badge.
@@ -3305,7 +3400,7 @@ int main() {
             drv.Settle(2u);
             CHECK(drv.Exists("Index") && drv.Exists("Class") && drv.Exists("Bytes") && !drv.Exists("Fit"));
             {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
                 CHECK(doc != nullptr && doc->inspect_data.children.size() == 4u);
                 if (doc != nullptr && doc->inspect_data.children.size() == 4u) {
                     CHECK(doc->synced_child_stats_scope == VarStatsScope::None);
@@ -3357,9 +3452,9 @@ int main() {
                 // Click left body of `Statistics` SplitButton -> toggles default stats ON (BasicOnly lazy fetch!)
                 drv.Click(tb_stats_r.Center());
                 CHECK(pumpUntil(drv, app, [&]() {
-                    const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                    const InspectorDocument* doc = app.workspaceModal().activeDocument();
                     return doc && doc->synced_child_stats_scope == VarStatsScope::BasicOnly &&
-                           (app.inspectorPanel().view().listColumnsMask() & kVarTableStatsColMask) != 0u &&
+                           (app.workspaceModal().view().listColumnsMask() & kVarTableStatsColMask) != 0u &&
                            doc->inspect_data.children.size() == 4u &&
                            doc->inspect_data.children[0u].stats.has_basic &&
                            !doc->inspect_data.children[2u].stats.has_order;
@@ -3373,7 +3468,7 @@ int main() {
                 // Click Statistics toggle again -> turns stats OFF and resets hidden sort column back to `Index`
                 drv.Click(tb_stats_r.Center());
                 drv.Settle(2u);
-                CHECK((app.inspectorPanel().view().listColumnsMask() & kVarTableStatsColMask) == 0u);
+                CHECK((app.workspaceModal().view().listColumnsMask() & kVarTableStatsColMask) == 0u);
                 CHECK(drv.Exists("Sort: Index"));
 
                 // Picking a hidden column in `Sort: Index` (`Statistics -> Median`) auto-enables it and keeps sort active!
@@ -3395,15 +3490,15 @@ int main() {
                 }
                 CHECK(drv.Click("Median"));
                 CHECK(pumpUntil(drv, app, [&]() {
-                    const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                    const InspectorDocument* doc = app.workspaceModal().activeDocument();
                     return doc && doc->synced_child_stats_scope == VarStatsScope::Full &&
-                           (app.inspectorPanel().view().listColumnsMask() & keel::to_underlying(VarTableColFlag::Median)) != 0u &&
+                           (app.workspaceModal().view().listColumnsMask() & keel::to_underlying(VarTableColFlag::Median)) != 0u &&
                            drv.Exists("Sort: Median");
                 }));
                 // Toggle Statistics OFF again -> turns Median off and resets sort cleanly back to `Sort: Index`
                 drv.Click(tb_stats_r.Center());
                 drv.Settle(2u);
-                CHECK((app.inspectorPanel().view().listColumnsMask() & kVarTableStatsColMask) == 0u);
+                CHECK((app.workspaceModal().view().listColumnsMask() & kVarTableStatsColMask) == 0u);
                 CHECK(drv.Exists("Sort: Index"));
             }
 
@@ -3431,14 +3526,14 @@ int main() {
             CHECK(drv.Exists("Select all") && drv.Exists("Clear all"));
             CHECK(drv.Click("Select all"));
             CHECK(pumpUntil(drv, app, [&]() {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
                 return doc && doc->synced_child_stats_scope == VarStatsScope::Full &&
                        doc->inspect_data.children.size() == 4u &&
                        doc->inspect_data.children[0u].stats.has_basic &&
                        doc->inspect_data.children[2u].stats.has_order;
             }));
             {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
                 CHECK(doc != nullptr && doc->inspect_data.children.size() == 4u);
                 if (doc != nullptr && doc->inspect_data.children.size() == 4u) {
                     const WorkspaceVarEntry& e0 = doc->inspect_data.children[0u]; // {1,1} = 1
@@ -3446,12 +3541,12 @@ int main() {
                     CHECK(keel::abs(e0.stats.min_val - 1.0) < 1e-9 && keel::abs(e0.stats.max_val - 1.0) < 1e-9);
                     CHECK(e2.stats.finite_count == 408u && keel::abs(e2.stats.mean_val - 1.0) < 1e-9);
                 }
-                CHECK((app.inspectorPanel().view().listColumnsMask() & kVarTableStatsColMask) == kVarTableStatsColMask);
+                CHECK((app.workspaceModal().view().listColumnsMask() & kVarTableStatsColMask) == kVarTableStatsColMask);
             }
             CHECK(drv.Click("Clear all"));
             drv.Settle(2u);
-            CHECK((app.inspectorPanel().view().listColumnsMask() & kVarTableStatsColMask) == 0u);
-            CHECK((app.inspectorPanel().view().listColumnsMask() & keel::to_underlying(VarTableColFlag::Bytes)) != 0u);
+            CHECK((app.workspaceModal().view().listColumnsMask() & kVarTableStatsColMask) == 0u);
+            CHECK((app.workspaceModal().view().listColumnsMask() & keel::to_underlying(VarTableColFlag::Bytes)) != 0u);
             {
                 // Click `Bytes` checkbox inside the overlay context menu (below the header row)
                 guikit::Rect bytes_item{};
@@ -3467,18 +3562,18 @@ int main() {
                 drv.Click(bytes_item.Center());
                 drv.Settle(2u);
             }
-            CHECK((app.inspectorPanel().view().listColumnsMask() & keel::to_underlying(VarTableColFlag::Bytes)) == 0u);
+            CHECK((app.workspaceModal().view().listColumnsMask() & keel::to_underlying(VarTableColFlag::Bytes)) == 0u);
             CHECK(drv.Click("Reset Default Columns"));
             drv.Settle(2u);
-            CHECK(app.inspectorPanel().view().listColumnsMask() == kDefaultInspectorListColMask);
+            CHECK(app.workspaceModal().view().listColumnsMask() == kDefaultInspectorListColMask);
 
             // `Grid | List` selection persists across closing/reopening inspector and switching variables!
-            CHECK(app.inspectorPanel().view().cellViewMode() == InspectorCellViewMode::List);
-            app.inspectorPanel().close();
+            CHECK(app.workspaceModal().view().cellViewMode() == InspectorCellViewMode::List);
+            app.workspaceModal().close();
             drv.Settle(2u);
-            app.inspectorPanel().openVariable("c_tb");
+            app.workspaceModal().openVariable("c_tb");
             CHECK(pumpUntil(drv, app, [&]() {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
                 return doc && doc->has_data && doc->root_name == "c_tb" &&
                        drv.Exists("Index") && drv.Exists("Columns") && !drv.Exists("Fit");
             }));
@@ -3488,20 +3583,20 @@ int main() {
             CHECK(drv.Click("Grid"));
             drv.Settle(2u);
             CHECK(drv.Exists("Fit"));
-            CHECK(app.inspectorPanel().view().cellViewMode() == InspectorCellViewMode::Grid);
+            CHECK(app.workspaceModal().view().cellViewMode() == InspectorCellViewMode::Grid);
 
             // 13c. Numeric matrix uses independent `numeric_chars` bucket, lazy stats (OFF = zero VarStatsReq), & transient `Fit`
-            app.inspectorPanel().view().setStatsSettings({false, kDefaultStatBarMask});
-            app.inspectorPanel().view().setColumnWidthSettings({14, 22});
-            app.inspectorPanel().openVariable("m_tb");
+            app.workspaceModal().view().setStatsSettings({false, kDefaultStatBarMask});
+            app.workspaceModal().view().setColumnWidthSettings({14, 22});
+            app.workspaceModal().openVariable("m_tb");
             CHECK(pumpUntil(drv, app, [&]() {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
                 return doc && doc->has_data && doc->root_name == "m_tb" &&
                        doc->inspect_data.node_kind == InspectNodeKind::MatrixOrScalar &&
                        drv.Exists("1.2500") && drv.Exists("Fit");
             }));
             {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
                 CHECK(doc != nullptr);
                 if (doc != nullptr) {
                     const keel::f32 w0_14 = doc->matrix_view.columnWidthFor(0u);
@@ -3513,31 +3608,31 @@ int main() {
             // Clicking Σ ON triggers on-demand BasicOnly stats fetch (`min/max/mean/n`)
             CHECK(drv.Click("\xCE\xA3"));
             CHECK(pumpUntil(drv, app, [&]() {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
                 return doc && doc->matrix_view.statsFetchedScope() == VarStatsScope::BasicOnly && drv.Exists("min");
             }));
-            app.inspectorPanel().view().setStatsSettings({false, kDefaultStatBarMask});
+            app.workspaceModal().view().setStatsSettings({false, kDefaultStatBarMask});
             drv.Settle(2u);
             CHECK(drv.Click("Fit"));
             drv.Settle(2u);
             {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
                 CHECK(doc != nullptr);
                 if (doc != nullptr) {
                     CHECK(doc->matrix_view.columnWidthFor(1u) > doc->matrix_view.columnWidthFor(0u));
                 }
                 // Persisted slider settings remain untouched by Auto-Fit!
-                CHECK(app.inspectorPanel().view().columnWidthSettings().numeric_chars == 14);
-                CHECK(app.inspectorPanel().view().columnWidthSettings().cell_chars == 22);
+                CHECK(app.workspaceModal().view().columnWidthSettings().numeric_chars == 14);
+                CHECK(app.workspaceModal().view().columnWidthSettings().cell_chars == 22);
             }
 
             // 13d. StructArray unified toolbar has `[ Grid | List ]`, `#`, `Index`, `Fit`, & header RMB field toggles
             InspectStep arr_step[1];
             arr_step[0u].kind = StepKind::Field;
             arr_step[0u].field_name = keel::String::from("arr");
-            app.inspectorPanel().openVariable("b_nav", keel::ArrayRef<InspectStep>(arr_step, 1u));
+            app.workspaceModal().openVariable("b_nav", keel::ArrayRef<InspectStep>(arr_step, 1u));
             CHECK(pumpUntil(drv, app, [&]() {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
                 return doc && doc->has_data && doc->inspect_data.node_kind == InspectNodeKind::StructArray &&
                        drv.Exists("Grid") && drv.Exists("List") &&
                        drv.Exists("#") && drv.Exists("Index") && drv.Exists("Fit") && drv.Exists("mat");
@@ -3545,7 +3640,7 @@ int main() {
             CHECK(!drv.ContainsText("elems,"));
             CHECK(drv.Click("Fit"));
             drv.Settle(2u);
-            CHECK(app.inspectorPanel().view().columnWidthSettings().cell_chars == 22);
+            CHECK(app.workspaceModal().view().columnWidthSettings().cell_chars == 22);
 
             // Right-click StructArray `Index` header -> uncheck `mat` field -> click `Show All Fields`
             const guikit::Rect idx_hdr = drv.GetBounds("Index");
@@ -3576,9 +3671,9 @@ int main() {
             CHECK(drv.Exists("Columns"));
 
             // StructScalar toolbar has `Columns`, `Statistics`, `Sort: Field` (no `Add Field` and no `1x1 struct` badge)
-            app.inspectorPanel().openVariable("b_nav");
+            app.workspaceModal().openVariable("b_nav");
             CHECK(pumpUntil(drv, app, [&]() {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
                 return doc && doc->has_data && doc->inspect_data.node_kind == InspectNodeKind::StructScalar &&
                        drv.Exists("Columns") && drv.Exists("Statistics") && drv.Exists("Sort: Field") &&
                        drv.Exists("Field");
@@ -3598,7 +3693,7 @@ int main() {
             app.workspacePanel().setColumnsMask(
                 keel::to_underlying(VarTableColFlag::Value) | keel::to_underlying(VarTableColFlag::Bytes)
             );
-            app.inspectorPanel().view().setListColumnsMask(
+            app.workspaceModal().view().setListColumnsMask(
                 keel::to_underlying(VarTableColFlag::Value) | keel::to_underlying(VarTableColFlag::Mean)
             );
             CHECK(pumpUntil(drv, app, [&]() {
@@ -3619,7 +3714,7 @@ int main() {
             CHECK(snap.inspector_list_columns_mask ==
                   (keel::to_underlying(VarTableColFlag::Value) | keel::to_underlying(VarTableColFlag::Mean)));
             app.workspacePanel().resetDefaultColumns();
-            app.inspectorPanel().view().setListColumnsMask(kDefaultInspectorListColMask);
+            app.workspaceModal().view().setListColumnsMask(kDefaultInspectorListColMask);
             CHECK(pumpUntil(drv, app, [&]() {
                 if (app.session().workspaceStatsScope() != VarStatsScope::BasicOnly) return false;
                 const auto ws = app.session().workspace();
@@ -3631,7 +3726,7 @@ int main() {
                 return false;
             }));
 
-            app.inspectorPanel().close();
+            app.workspaceModal().close();
             drv.Settle(2u);
         }
 
@@ -3645,7 +3740,7 @@ int main() {
             app.toggleLeftSidebar();
             drv.Settle(4u);
             CHECK(!app.isLeftSidebarOpen());
-            CHECK(app.dockLayout().IsPanelCollapsed("files"));
+            CHECK(app.dockLayout().IsPanelCollapsed("filesystem"));
             CHECK(app.dockLayout().IsPanelCollapsed("workspace"));
             // Collapsing Workspace pauses background workspace stats scope cleanly
             CHECK(app.session().workspaceStatsScope() == VarStatsScope::None);
@@ -3656,7 +3751,7 @@ int main() {
             app.toggleLeftSidebar();
             drv.Settle(3u);
             CHECK(app.isLeftSidebarOpen());
-            CHECK(!app.dockLayout().IsPanelCollapsed("files"));
+            CHECK(!app.dockLayout().IsPanelCollapsed("filesystem"));
             CHECK(!app.dockLayout().IsPanelCollapsed("workspace"));
             CHECK(app.session().workspaceStatsScope() == VarStatsScope::BasicOnly);
 
@@ -3669,7 +3764,7 @@ int main() {
             CHECK(!app.isLeftSidebarOpen());
             app.toggleLeftSidebar();
             drv.Settle(3u);
-            CHECK(!app.dockLayout().IsPanelCollapsed("files"));
+            CHECK(!app.dockLayout().IsPanelCollapsed("filesystem"));
             CHECK(app.dockLayout().IsPanelCollapsed("workspace"));
 
             // Bottom & Right 1-click toolbar toggles
@@ -3834,16 +3929,16 @@ int main() {
             CHECK(keel::abs(sp_stats.mode_val - 0.0) < 1e-12);
 
             // Inspect sp_mat: verify CSC tile shows real nonzero values (not all zeros)
-            app.inspectorPanel().openVariable("sp_mat");
+            app.workspaceModal().openVariable("sp_mat");
             CHECK(pumpUntil(drv, app, [&]() {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
                 return doc && doc->has_data && drv.Exists("10.0000") && drv.Exists("40.0000");
             }));
 
             // Inspect str_miss: verify missing element renders as "<missing>"
-            app.inspectorPanel().openVariable("str_miss");
+            app.workspaceModal().openVariable("str_miss");
             CHECK(pumpUntil(drv, app, [&]() {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
                 return doc && doc->has_data && drv.Exists("present") && drv.Exists("<missing>");
             }));
 
@@ -3852,15 +3947,15 @@ int main() {
             // 2) Element (3).data = [1+1i, 2-2i] preview must keep imaginary parts ("complex double" + "1+1i" + "2-2i").
             // 3) List mode shows both `#` (linear) and `Index` (`(1,1)`..`(1,4)`), while Grid mode renders compact field
             //    summaries (`id=1, name='A', ...`) and persists `inspector_struct_view_mode` in IdeSessionState.
-            app.inspectorPanel().openVariable("sa_test");
+            app.workspaceModal().openVariable("sa_test");
             CHECK(pumpUntil(drv, app, [&]() {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
                 return doc && doc->has_data &&
                        doc->inspect_data.node_kind == InspectNodeKind::StructArray &&
                        !doc->depth_cache.empty() &&
                        drv.Exists("#") && drv.Exists("Index") && drv.Exists("(1,1)") && drv.Exists("(1,4)");
             }));
-            const InspectorDocument* sa_doc = app.inspectorPanel().activeDocument();
+            const InspectorDocument* sa_doc = app.workspaceModal().activeDocument();
             CHECK(sa_doc != nullptr);
             if (sa_doc != nullptr && !sa_doc->depth_cache.empty()) {
                 const auto& opts = sa_doc->depth_cache[0u].children;
@@ -3883,7 +3978,7 @@ int main() {
             // Switch StructArray to Grid mode -> compact field summary renders and persists in IdeSessionState
             CHECK(drv.Click("Grid"));
             CHECK(pumpUntil(drv, app, [&]() {
-                return app.inspectorPanel().view().structViewMode() == InspectorArrayViewMode::Grid &&
+                return app.workspaceModal().view().structViewMode() == InspectorArrayViewMode::Grid &&
                        drv.ContainsText("id=1, name='A'");
             }));
             {
@@ -3896,9 +3991,9 @@ int main() {
             }
             CHECK(drv.Click("List"));
             drv.Settle(2u);
-            CHECK(app.inspectorPanel().view().structViewMode() == InspectorArrayViewMode::List);
+            CHECK(app.workspaceModal().view().structViewMode() == InspectorArrayViewMode::List);
 
-            app.inspectorPanel().close();
+            app.workspaceModal().close();
             drv.Settle(2u);
         }
 
@@ -3957,17 +4052,17 @@ int main() {
             }
 
             // Open t_data in default Data mode -> verify Table metadata, breadcrumbs, RowNames, and zero lazy stats
-            app.inspectorPanel().view().setTableViewMode(InspectorTableViewMode::Data);
-            app.inspectorPanel().openVariable("t_data");
+            app.workspaceModal().view().setTableViewMode(InspectorTableViewMode::Data);
+            app.workspaceModal().openVariable("t_data");
             CHECK(pumpUntil(drv, app, [&]() {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
                 return doc && doc->has_data &&
                        doc->inspect_data.node_kind == InspectNodeKind::Table &&
                        doc->matrix_view.isTableMode() &&
                        drv.Exists("Data") && drv.Exists("Columns") &&
                        drv.Exists("Reading") && drv.Exists("Site_A");
             }));
-            const InspectorDocument* tdoc = app.inspectorPanel().activeDocument();
+            const InspectorDocument* tdoc = app.workspaceModal().activeDocument();
             CHECK(tdoc != nullptr);
             if (tdoc != nullptr) {
                 CHECK(!tdoc->inspect_data.is_timetable);
@@ -4073,21 +4168,21 @@ int main() {
             }
 
             // Switch to Columns mode -> verify persistence and lazy statistics fetch for numeric columns
-            const keel::u32 prev_list_cols = app.inspectorPanel().view().listColumnsMask();
-            app.inspectorPanel().view().setListColumnsMask(
+            const keel::u32 prev_list_cols = app.workspaceModal().view().listColumnsMask();
+            app.workspaceModal().view().setListColumnsMask(
                 prev_list_cols |
                 keel::to_underlying(VarTableColFlag::Min) |
                 keel::to_underlying(VarTableColFlag::Max)
             );
             CHECK(drv.Click("Columns"));
             CHECK(pumpUntil(drv, app, [&]() {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
-                return app.inspectorPanel().view().tableViewMode() == InspectorTableViewMode::Columns &&
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
+                return app.workspaceModal().view().tableViewMode() == InspectorTableViewMode::Columns &&
                        doc != nullptr && doc->has_data &&
                        doc->inspect_data.children.size() == 7u &&
                        doc->inspect_data.children[2u].stats.has_basic;
             }));
-            const InspectorDocument* tcols_doc = app.inspectorPanel().activeDocument();
+            const InspectorDocument* tcols_doc = app.workspaceModal().activeDocument();
             if (tcols_doc != nullptr && tcols_doc->inspect_data.children.size() == 7u) {
                 CHECK(keel::abs(tcols_doc->inspect_data.children[2u].stats.min_val - (-4.1)) < 1e-9);
                 CHECK(keel::abs(tcols_doc->inspect_data.children[2u].stats.max_val - 99.9) < 1e-9);
@@ -4102,8 +4197,8 @@ int main() {
             }
             CHECK(drv.Click("Data"));
             drv.Settle(2u);
-            CHECK(app.inspectorPanel().view().tableViewMode() == InspectorTableViewMode::Data);
-            app.inspectorPanel().view().setListColumnsMask(prev_list_cols);
+            CHECK(app.workspaceModal().view().tableViewMode() == InspectorTableViewMode::Data);
+            app.workspaceModal().view().setListColumnsMask(prev_list_cols);
 
             // Inline mutation on table numeric cell (Reading(2) = 42.5) and cell column (Name{2} = 'Beta2')
             {
@@ -4153,9 +4248,9 @@ int main() {
             // Drill-in paths: t_data.Reading, t_data.Payload{1}, t_data.Properties
             {
                 InspectStep s_col{StepKind::Field, 0u, keel::String::from("Reading")};
-                app.inspectorPanel().view().openVariable("t_data", keel::ArrayRef<InspectStep>(&s_col, 1u));
+                app.workspaceModal().view().openVariable("t_data", keel::ArrayRef<InspectStep>(&s_col, 1u));
                 CHECK(pumpUntil(drv, app, [&]() {
-                    const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                    const InspectorDocument* doc = app.workspaceModal().activeDocument();
                     return doc && doc->has_data &&
                            doc->inspect_data.node_kind == InspectNodeKind::MatrixOrScalar &&
                            doc->inspect_data.self_meta.dtype == WireDType::Float64 &&
@@ -4166,9 +4261,9 @@ int main() {
                     InspectStep{StepKind::Field, 0u, keel::String::from("Payload")},
                     InspectStep{StepKind::CellElem, 0u, {}}
                 };
-                app.inspectorPanel().view().openVariable("t_data", keel::ArrayRef<InspectStep>(s_cell, 2u));
+                app.workspaceModal().view().openVariable("t_data", keel::ArrayRef<InspectStep>(s_cell, 2u));
                 CHECK(pumpUntil(drv, app, [&]() {
-                    const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                    const InspectorDocument* doc = app.workspaceModal().activeDocument();
                     return doc && doc->has_data &&
                            doc->inspect_data.node_kind == InspectNodeKind::MatrixOrScalar &&
                            doc->inspect_data.self_meta.dims.size() == 2u &&
@@ -4177,9 +4272,9 @@ int main() {
                 }));
 
                 InspectStep s_props{StepKind::Field, 0u, keel::String::from("Properties")};
-                app.inspectorPanel().view().openVariable("t_data", keel::ArrayRef<InspectStep>(&s_props, 1u));
+                app.workspaceModal().view().openVariable("t_data", keel::ArrayRef<InspectStep>(&s_props, 1u));
                 CHECK(pumpUntil(drv, app, [&]() {
-                    const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                    const InspectorDocument* doc = app.workspaceModal().activeDocument();
                     return doc && doc->has_data &&
                            doc->inspect_data.node_kind == InspectNodeKind::StructScalar &&
                            drv.Exists("VariableNames") && drv.Exists("VariableUnits");
@@ -4187,16 +4282,16 @@ int main() {
             }
 
             // Timetable inspection: leading Time column with real formatted datetimes (not <datetime>)
-            app.inspectorPanel().openVariable("tt_data");
+            app.workspaceModal().openVariable("tt_data");
             CHECK(pumpUntil(drv, app, [&]() {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
                 return doc && doc->has_data &&
                        doc->inspect_data.node_kind == InspectNodeKind::Table &&
                        doc->inspect_data.is_timetable &&
                        doc->inspect_data.table_columns.size() == 3u &&
                        drv.Exists("Time") && drv.Exists("TempC") && drv.Exists("14-Dec-2026");
             }));
-            const InspectorDocument* tt_doc = app.inspectorPanel().activeDocument();
+            const InspectorDocument* tt_doc = app.workspaceModal().activeDocument();
             if (tt_doc != nullptr && tt_doc->inspect_data.table_columns.size() == 3u) {
                 CHECK(tt_doc->inspect_data.table_columns[0u].is_time_col);
                 CHECK(!tt_doc->inspect_data.table_columns[0u].is_editable);
@@ -4223,7 +4318,7 @@ int main() {
                 CHECK(tt_tile.string_cells[1u * 4u + 0u] == "21.4");
             }
 
-            app.inspectorPanel().close();
+            app.workspaceModal().close();
             drv.Settle(2u);
         }
 
@@ -4334,14 +4429,14 @@ int main() {
                     }
                 }
 
-                app.inspectorPanel().openVariable("t09_struct_scalar");
+                app.workspaceModal().openVariable("t09_struct_scalar");
                 CHECK(pumpUntil(drv, app, [&]() {
-                    const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                    const InspectorDocument* doc = app.workspaceModal().activeDocument();
                     return doc && doc->has_data &&
                            doc->inspect_data.node_kind == InspectNodeKind::StructScalar &&
                            !doc->depth_cache.empty();
                 }));
-                if (const InspectorDocument* st_doc = app.inspectorPanel().activeDocument();
+                if (const InspectorDocument* st_doc = app.workspaceModal().activeDocument();
                     st_doc != nullptr && !st_doc->depth_cache.empty()) {
                     bool found_cplx_opt = false;
                     for (keel::usize i = 0u; i < st_doc->depth_cache[0u].children.size(); ++i) {
@@ -4355,7 +4450,7 @@ int main() {
                     }
                     CHECK(found_cplx_opt);
                 }
-                app.inspectorPanel().close();
+                app.workspaceModal().close();
                 drv.Settle(2u);
             }
 
@@ -4366,9 +4461,9 @@ int main() {
 
             // 17a. Disconnect while Variable Inspector modal is open -> modal shows
             //      "Engine disconnected" + "Restart Engine" button; clicking it reconnects!
-            app.inspectorPanel().openVariable("t11_obj_table");
+            app.workspaceModal().openVariable("t11_obj_table");
             CHECK(pumpUntil(drv, app, [&]() {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
                 return doc && doc->has_data && doc->inspect_data.node_kind == InspectNodeKind::Table;
             }));
             app.session().stop();
@@ -4386,7 +4481,7 @@ int main() {
             CHECK(pumpUntil(drv, app, [&]() {
                 return app.session().isConnected();
             }, 8000ULL));
-            app.inspectorPanel().close();
+            app.workspaceModal().close();
             drv.Settle(2u);
 
             // 17b. Disconnect with main workspace visible -> Toolbar shows "Restart",
@@ -4436,7 +4531,7 @@ int main() {
         // ── Test 18: Multi-Line Command Window (`...` continuation, `for..end`,
         //             configurable `InsertBlock` vs `ExecuteCompleteBlocks` paste) ───
         {
-            const guikit::Id cmd_id = app.commandPanel().consoleId();
+            const guikit::Id cmd_id = app.terminalPanel().terminalId();
             CHECK(cmd_id.IsValid());
             const guikit::Rect cmd_rect = drv.GetBounds(cmd_id);
             CHECK(cmd_rect.w > 40.0f && cmd_rect.h > 40.0f);
@@ -4458,7 +4553,7 @@ int main() {
             };
 
             // 18a. Interactive `...` continuation
-            CHECK(!app.commandPanel().autoExecuteOnPaste());
+            CHECK(!app.terminalPanel().autoExecuteOnPaste());
             const keel::u64 gen0 = app.session().workspaceGeneration();
             drv.TypeText("ml_a = 10 + ...");
             drv.PressKey(guikit::Key::Enter);
@@ -4504,14 +4599,14 @@ int main() {
             }));
 
             // 18d. Configurable `console_auto_execute_paste = true`: persisted in IdeSessionState & executes complete multi-line blocks
-            app.commandPanel().setAutoExecuteOnPaste(true);
+            app.terminalPanel().setAutoExecuteOnPaste(true);
             {
                 const IdeSessionState snap = app.captureSessionState(nullptr);
-                CHECK(snap.console_auto_execute_paste);
+                CHECK(snap.terminal_auto_execute_paste);
                 const keel::String json = serializeIdeSessionJson(snap);
                 IdeSessionState parsed{};
                 CHECK(parseIdeSessionJson(json.as_ref(), parsed));
-                CHECK(parsed.console_auto_execute_paste);
+                CHECK(parsed.terminal_auto_execute_paste);
             }
             drv.Settle(1u);
             const keel::u64 gen3 = app.session().workspaceGeneration();
@@ -4524,12 +4619,12 @@ int main() {
                 return e1.has_value() && e1->preview == "5" && e2.has_value() && e2->preview == "7";
             }));
             CHECK(app.session().consoleBuffer().Input().empty());
-            app.commandPanel().setAutoExecuteOnPaste(false);
+            app.terminalPanel().setAutoExecuteOnPaste(false);
         }
 
         // ── Test 19: `clc` / `home` Clear Command Window (normal eval, mid-command, & debug `K>>`) ──
         {
-            const guikit::Id cmd_id = app.commandPanel().consoleId();
+            const guikit::Id cmd_id = app.terminalPanel().terminalId();
             CHECK(cmd_id.IsValid());
             const guikit::Rect cmd_rect = drv.GetBounds(cmd_id);
             CHECK(cmd_rect.w > 40.0f && cmd_rect.h > 40.0f);
@@ -4605,7 +4700,7 @@ int main() {
             }));
 
             // 19d. Expanded Command Window modal preserves direct console focus (`IsFocused` / `IsFocusWithin`)
-            CHECK(app.dockLayout().ExpandPanel("command", false));
+            CHECK(app.dockLayout().ExpandPanel("terminal", false));
             drv.Settle(2u);
             CHECK(app.dockLayout().HasExpandedPanel());
             const guikit::Rect exp_cmd_rect = drv.GetBounds(cmd_id);
@@ -4632,6 +4727,7 @@ int main() {
             CHECK(fn_dir_res.is_ok());
             if (fn_dir_res.is_ok()) {
                 const keel::String fn_dir = fn_dir_res.value().clone();
+                const keel::String prev_cwd_restore = keel::String::from(app.session().cwd());
                 const keel::String req_fn_path = keel::path_join(fn_dir.as_ref(), "sim_req_args.m");
                 const keel::String zero_fn_path = keel::path_join(fn_dir.as_ref(), "sim_zero_args.m");
                 CHECK(keel::fs_write_text(
@@ -4681,6 +4777,12 @@ int main() {
                 CHECK(tx_zero.contains(">> sim_zero_args"));
                 CHECK(tx_zero.contains("zero_fn_executed"));
 
+                if (!prev_cwd_restore.empty() && keel::fs_is_dir(prev_cwd_restore.as_ref())) {
+                    keel::discard(app.session().setCwd(prev_cwd_restore.as_ref()));
+                    CHECK(pumpUntil(drv, app, [&]() {
+                        return keel::fs_same_file(app.session().cwd(), prev_cwd_restore.as_ref());
+                    }));
+                }
                 keel::discard(keel::fs_remove_all(fn_dir.as_ref()));
             }
         }
@@ -4698,7 +4800,7 @@ int main() {
                 const auto texts = drv.RenderedTexts();
                 for (keel::usize ti = texts.size(); ti > 0u; --ti) {
                     const guikit::FoundText& ft = texts[ti - 1u];
-                    if (ft.Text() == "Figures Preview") {
+                    if (ft.Text() == "Figures") {
                         drv.Click(ft.bounds.Center());
                         return true;
                     }
@@ -4745,7 +4847,7 @@ int main() {
             CHECK(app.isRightSidebarOpen());
             CHECK(app.dockLayout().HasDockedPanel("figures"));
             const keel::u32 fig_n = app.dockLayout().FindPanelNode("figures");
-            const keel::u32 files_n = app.dockLayout().FindPanelNode("files");
+            const keel::u32 files_n = app.dockLayout().FindPanelNode("filesystem");
             CHECK(fig_n != guikit::kDockInvalidNode && files_n != guikit::kDockInvalidNode && fig_n != files_n);
             CHECK(app.dockLayout().Nodes()[files_n].panelIds.size() == 1u);
             CHECK(app.dockLayout().Nodes()[fig_n].panelIds.size() == 1u);
@@ -4766,13 +4868,14 @@ int main() {
             CHECK(figs_ctrl_r2.w > 1.0f);
             CHECK(figs_ctrl_r2.x > files_ctrl_r.Right() + 400.0f);
 
-            // 21c. Corrupted saved layout with 'figures' merged into 'files' tab auto-heals to right edge on applySessionState
+            // 21c. Corrupted/legacy saved layout with `files`, `command`, `legacy_ghost`, and `figures` merged into tab
+            //      migrates legacy tokens, prunes unknown panels, and auto-heals to right edge on applySessionState
             IdeSessionState corrupted = app.captureSessionState();
             const ScriptDocument* active_d = app.editorPanel().activeDocument();
             CHECK(active_d != nullptr);
             if (active_d != nullptr) {
                 keel::String bad_layout = keel::format(
-                    "H(0.22,V(0.5,T(1;files,figures),T(0;workspace)),V(0.7,T(0;{}),T(0;command)))",
+                    "H(0.22,V(0.5,T(1;files,figures),T(0;workspace,legacy_ghost)),V(0.7,T(0;{}),T(0;command)))",
                     active_d->dock_id.as_ref()
                 );
                 corrupted.dock_layout = keel::move(bad_layout);
@@ -4780,12 +4883,17 @@ int main() {
                 app.applySessionState(corrupted);
                 drv.Settle(2u);
 
+                CHECK(!app.dockLayout().HasPanel("files"));
+                CHECK(!app.dockLayout().HasPanel("command"));
+                CHECK(!app.dockLayout().HasPanel("legacy_ghost"));
+                CHECK(app.dockLayout().FindPanelNode("terminal") != guikit::kDockInvalidNode);
                 const keel::u32 healed_fig = app.dockLayout().FindPanelNode("figures");
-                const keel::u32 healed_files = app.dockLayout().FindPanelNode("files");
+                const keel::u32 healed_files = app.dockLayout().FindPanelNode("filesystem");
                 CHECK(healed_fig != guikit::kDockInvalidNode && healed_files != guikit::kDockInvalidNode);
                 CHECK(healed_fig != healed_files);
                 CHECK(app.dockLayout().Nodes()[healed_files].panelIds.size() == 1u);
                 CHECK(app.dockLayout().Nodes()[healed_fig].panelIds.size() == 1u);
+                CHECK(app.dockLayout().Nodes()[app.dockLayout().FindPanelNode("workspace")].panelIds.size() == 1u);
                 CHECK(app.dockLayout().Nodes()[app.dockLayout().RootIndex()].second == healed_fig);
                 const guikit::Rect healed_figs_r = drv.GetBounds("1x");
                 const guikit::Rect healed_files_r = drv.GetBounds("Filter files...");
@@ -4794,7 +4902,7 @@ int main() {
             }
 
             // 21d. Left sidebar toggle expands when both files & workspace were individually collapsed
-            const keel::u32 fn_l = app.dockLayout().FindPanelNode("files");
+            const keel::u32 fn_l = app.dockLayout().FindPanelNode("filesystem");
             const keel::u32 wn_l = app.dockLayout().FindPanelNode("workspace");
             CHECK(fn_l != guikit::kDockInvalidNode && wn_l != guikit::kDockInvalidNode);
             CHECK(app.dockLayout().SetNodeCollapsed(fn_l, true));
@@ -4804,7 +4912,7 @@ int main() {
             app.toggleLeftSidebar();
             drv.Settle(2u);
             CHECK(app.isLeftSidebarOpen());
-            CHECK(!app.dockLayout().IsPanelCollapsed("files"));
+            CHECK(!app.dockLayout().IsPanelCollapsed("filesystem"));
             CHECK(!app.dockLayout().IsPanelCollapsed("workspace"));
         }
 
@@ -4818,27 +4926,27 @@ int main() {
             CHECK(app.isRightSidebarOpen());
 
             // 22a. Drag/move Figures Preview into the Left dock area above Current Folder (3 panels on Left, Right empty)
-            CHECK(app.dockLayout().DockPanel("figures", guikit::DockSide::Top, "files", 0.35f));
+            CHECK(app.dockLayout().DockPanel("figures", guikit::DockSide::Top, "filesystem", 0.35f));
             drv.Settle(2u);
             CHECK(app.isLeftSidebarOpen());
             CHECK(!app.isRightSidebarOpen());
             CHECK(app.isBottomPanelOpen());
-            CHECK(app.dockLayout().IsPanelInEdgeRegion("figures", guikit::DockSide::Left, "scripts", "command"));
-            CHECK(!app.dockLayout().HasEdgeRegion(guikit::DockSide::Right, "scripts", "command"));
+            CHECK(app.dockLayout().IsPanelInEdgeRegion("figures", guikit::DockSide::Left, "scripts", "terminal"));
+            CHECK(!app.dockLayout().HasEdgeRegion(guikit::DockSide::Right, "scripts", "terminal"));
 
             // 22b. Left sidebar toggle collapses ALL 3 panels on Left (figures + files + workspace) together, then restores them
             app.toggleLeftSidebar();
             drv.Settle(2u);
             CHECK(!app.isLeftSidebarOpen());
             CHECK(app.dockLayout().IsPanelCollapsed("figures"));
-            CHECK(app.dockLayout().IsPanelCollapsed("files"));
+            CHECK(app.dockLayout().IsPanelCollapsed("filesystem"));
             CHECK(app.dockLayout().IsPanelCollapsed("workspace"));
 
             app.toggleLeftSidebar();
             drv.Settle(2u);
             CHECK(app.isLeftSidebarOpen());
             CHECK(!app.dockLayout().IsPanelCollapsed("figures"));
-            CHECK(!app.dockLayout().IsPanelCollapsed("files"));
+            CHECK(!app.dockLayout().IsPanelCollapsed("filesystem"));
             CHECK(!app.dockLayout().IsPanelCollapsed("workspace"));
 
             // 22c. Right sidebar toggle when Right is empty and Figures is open on Left -> opens transient Empty Edge Slot
@@ -4850,7 +4958,7 @@ int main() {
             CHECK(app.dockLayout().HasEmptyEdgeSlot(guikit::DockSide::Right));
             CHECK(drv.Exists("Drag a panel here"));
             // Figures Preview stays untouched on the Left!
-            CHECK(app.dockLayout().IsPanelInEdgeRegion("figures", guikit::DockSide::Left, "scripts", "command"));
+            CHECK(app.dockLayout().IsPanelInEdgeRegion("figures", guikit::DockSide::Left, "scripts", "terminal"));
             // Session serialization & PersistentRevision exclude transient empty edge slots
             CHECK(app.captureSessionState().dock_layout == saved_before_slot);
             CHECK(app.dockLayout().PersistentRevision() == persist_rev_before_slot);
@@ -4873,7 +4981,7 @@ int main() {
             drv.Settle(2u);
             CHECK(!app.dockLayout().HasEmptyEdgeSlot(guikit::DockSide::Right));
             CHECK(app.isRightSidebarOpen());
-            CHECK(app.dockLayout().IsPanelInEdgeRegion("figures", guikit::DockSide::Right, "scripts", "command"));
+            CHECK(app.dockLayout().IsPanelInEdgeRegion("figures", guikit::DockSide::Right, "scripts", "terminal"));
 
             // View menu uses consistent "Toggle Bottom Panel" wording
             CHECK(drv.Click("View"));
@@ -4883,7 +4991,7 @@ int main() {
             drv.Settle(2u);
 
             // 22e. Move Command Window to Right -> Bottom becomes empty -> toggleBottomPanel opens/closes empty Bottom slot
-            CHECK(app.dockLayout().DockPanel("command", guikit::DockSide::Bottom, "figures", 0.50f));
+            CHECK(app.dockLayout().DockPanel("terminal", guikit::DockSide::Bottom, "figures", 0.50f));
             drv.Settle(2u);
             CHECK(!app.isBottomPanelOpen());
             CHECK(app.isRightSidebarOpen());
@@ -4918,15 +5026,24 @@ int main() {
             }));
 
             // 23a. Open Inspector on `ws_page_str`, then click the `Workspace` breadcrumb text -> navigates to Workspace page (NOT popup!)
-            app.inspectorPanel().openVariable("ws_page_str");
+            app.workspaceModal().openVariable("ws_page_str");
             CHECK(pumpUntil(drv, app, [&]() {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
                 return doc && doc->has_data && doc->root_name == "ws_page_str";
             }));
-            CHECK(app.inspectorPanel().isOpen());
-            CHECK(!app.inspectorPanel().view().isWorkspaceRoot());
+            CHECK(app.workspaceModal().isOpen());
+            CHECK(!app.workspaceModal().view().isWorkspaceRoot());
 
-            const guikit::Rect insp_title_r = drv.GetBounds("Inspector");
+            guikit::Rect insp_title_r{};
+            {
+                const keel::usize ws_hits = drv.CountText("Workspace");
+                for (keel::usize i = 0u; i < ws_hits; ++i) {
+                    const guikit::Rect cand = drv.GetBounds("Workspace", i);
+                    if (cand.y < 140.0f && (insp_title_r.w <= 0.0f || cand.y < insp_title_r.y)) {
+                        insp_title_r = cand;
+                    }
+                }
+            }
             CHECK(insp_title_r.w > 1.0f);
             auto findInspWsCrumb = [&]() -> guikit::Rect {
                 const keel::usize hits = drv.CountText("Workspace");
@@ -4943,11 +5060,11 @@ int main() {
 
             drv.Click(ws_crumb_r.Center());
             drv.Settle(2u);
-            CHECK(app.inspectorPanel().isOpen());
-            CHECK(app.inspectorPanel().view().isWorkspaceRoot());
-            CHECK(app.inspectorPanel().activeDocument() == nullptr);
+            CHECK(app.workspaceModal().isOpen());
+            CHECK(app.workspaceModal().view().isWorkspaceRoot());
+            CHECK(app.workspaceModal().activeDocument() == nullptr);
             CHECK(!drv.GetContext().GetOpenPopupId().IsValid());
-            CHECK(app.inspectorPanel().view().buildWindowTitle() == "Inspector Workspace");
+            CHECK(app.workspaceModal().view().buildWindowTitle() == "NumKit Workspace");
             // Unified Workspace page toolbar + table are rendered inside the Inspector modal
             CHECK(drv.Exists("Columns"));
             CHECK(drv.Exists("Statistics"));
@@ -4996,8 +5113,8 @@ int main() {
                 drv.DoubleClick(mat_row_r.Center());
             }
             CHECK(pumpUntil(drv, app, [&]() {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
-                return !app.inspectorPanel().view().isWorkspaceRoot() &&
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
+                return !app.workspaceModal().view().isWorkspaceRoot() &&
                        doc && doc->has_data && doc->root_name == "ws_page_mat" &&
                        drv.Exists("40.0000");
             }));
@@ -5014,20 +5131,20 @@ int main() {
 
             drv.Click({insp_up_cx, ws_crumb2.Center().y});
             drv.Settle(2u);
-            CHECK(app.inspectorPanel().isOpen());
-            CHECK(app.inspectorPanel().view().isWorkspaceRoot());
+            CHECK(app.workspaceModal().isOpen());
+            CHECK(app.workspaceModal().view().isWorkspaceRoot());
 
             drv.Click({insp_back_cx, ws_crumb2.Center().y});
             CHECK(pumpUntil(drv, app, [&]() {
-                const InspectorDocument* doc = app.inspectorPanel().activeDocument();
-                return !app.inspectorPanel().view().isWorkspaceRoot() &&
+                const InspectorDocument* doc = app.workspaceModal().activeDocument();
+                return !app.workspaceModal().view().isWorkspaceRoot() &&
                        doc && doc->has_data && doc->root_name == "ws_page_mat";
             }));
 
             drv.Click({insp_fwd_cx, ws_crumb2.Center().y});
             drv.Settle(2u);
-            CHECK(app.inspectorPanel().isOpen());
-            CHECK(app.inspectorPanel().view().isWorkspaceRoot());
+            CHECK(app.workspaceModal().isOpen());
+            CHECK(app.workspaceModal().view().isWorkspaceRoot());
 
             // 23d. Clicking `>` chevron on the `Workspace` root page opens the quick variable dropdown menu
             const guikit::Rect ws_crumb3 = findInspWsCrumb();
@@ -5039,16 +5156,16 @@ int main() {
             drv.Settle(2u);
             CHECK(!drv.GetContext().GetOpenPopupId().IsValid());
             // First Escape closed only the dropdown popup, keeping the Inspector Workspace modal open!
-            CHECK(app.inspectorPanel().isOpen());
-            CHECK(app.inspectorPanel().view().isWorkspaceRoot());
+            CHECK(app.workspaceModal().isOpen());
+            CHECK(app.workspaceModal().view().isWorkspaceRoot());
 
             // 23e. Live VarStatsScope sync: collapse Left sidebar so docked WorkspacePanel requests None,
             //      then toggle `Statistics` on the Inspector Workspace page -> EngineSession receives Full stats!
             app.toggleLeftSidebar();
             drv.Settle(2u);
             CHECK(!app.isLeftSidebarOpen());
-            const keel::u32 saved_mask = app.inspectorPanel().view().listColumnsMask();
-            app.inspectorPanel().view().setListColumnsMask(kDefaultInspectorListColMask);
+            const keel::u32 saved_mask = app.workspaceModal().view().listColumnsMask();
+            app.workspaceModal().view().setListColumnsMask(kDefaultInspectorListColMask);
             drv.Settle(2u);
             CHECK(app.session().workspaceStatsScope() == VarStatsScope::None);
 
@@ -5065,7 +5182,7 @@ int main() {
                 return false;
             }));
 
-            app.inspectorPanel().view().setListColumnsMask(saved_mask);
+            app.workspaceModal().view().setListColumnsMask(saved_mask);
             app.toggleLeftSidebar();
             drv.Settle(2u);
             CHECK(app.isLeftSidebarOpen());
@@ -5087,10 +5204,10 @@ int main() {
                 drv.RightClick(str_row_r.Center());
                 drv.Settle(2u);
                 CHECK(drv.Exists("Rename..."));
-                CHECK(drv.Exists("Inspect in New Window"));
+                CHECK(drv.Exists("Open in Separate Window"));
                 CHECK(drv.Click("Rename..."));
                 drv.Settle(2u);
-                CHECK(app.inspectorPanel().view().isModalBusy());
+                CHECK(app.workspaceModal().view().isModalBusy());
                 // Input auto-focused with selectAllOnFocus -> typing replaces directly!
                 drv.TypeText("123bad");
                 drv.Settle(2u);
@@ -5098,37 +5215,37 @@ int main() {
                 drv.PressKey(guikit::Key::Enter);
                 drv.Settle(2u);
                 // Invalid identifier MUST NOT commit!
-                CHECK(app.inspectorPanel().view().isModalBusy());
+                CHECK(app.workspaceModal().view().isModalBusy());
 
                 // First Escape blurs the focused Rename input; second Escape dismisses ONLY the Rename sub-modal!
                 drv.PressKey(guikit::Key::Escape);
                 drv.Settle(2u);
-                if (app.inspectorPanel().view().isModalBusy()) {
+                if (app.workspaceModal().view().isModalBusy()) {
                     drv.PressKey(guikit::Key::Escape);
                     drv.Settle(2u);
                 }
-                CHECK(!app.inspectorPanel().view().isModalBusy());
-                CHECK(app.inspectorPanel().isOpen());
-                CHECK(app.inspectorPanel().view().isWorkspaceRoot());
+                CHECK(!app.workspaceModal().view().isModalBusy());
+                CHECK(app.workspaceModal().isOpen());
+                CHECK(app.workspaceModal().view().isWorkspaceRoot());
             }
 
             // 23g. Pressing Escape on the Workspace root page cleanly dismisses the Inspector modal
             drv.PressKey(guikit::Key::Escape);
             drv.Settle(2u);
-            CHECK(!app.inspectorPanel().isOpen());
-            CHECK(!app.inspectorPanel().view().hasTarget());
+            CHECK(!app.workspaceModal().isOpen());
+            CHECK(!app.workspaceModal().view().hasTarget());
 
             // 23h. Direct entry points: `View -> Open Variable Inspector` and clickable `N vars (...)` in IdeStatusBar
             CHECK(drv.Click("View"));
             drv.Settle(2u);
-            CHECK(drv.Exists("Open Variable Inspector"));
-            CHECK(drv.Click("Open Variable Inspector"));
+            CHECK(drv.Exists("Open Workspace"));
+            CHECK(drv.Click("Open Workspace"));
             drv.Settle(2u);
-            CHECK(app.inspectorPanel().isOpen());
-            CHECK(app.inspectorPanel().view().isWorkspaceRoot());
+            CHECK(app.workspaceModal().isOpen());
+            CHECK(app.workspaceModal().view().isWorkspaceRoot());
             drv.PressKey(guikit::Key::Escape);
             drv.Settle(2u);
-            CHECK(!app.inspectorPanel().isOpen());
+            CHECK(!app.workspaceModal().isOpen());
 
             guikit::Rect status_vars_r{};
             for (const guikit::FoundText& ft : drv.RenderedTexts()) {
@@ -5140,11 +5257,11 @@ int main() {
             CHECK(status_vars_r.w > 1.0f);
             drv.Click(status_vars_r.Center());
             drv.Settle(2u);
-            CHECK(app.inspectorPanel().isOpen());
-            CHECK(app.inspectorPanel().view().isWorkspaceRoot());
+            CHECK(app.workspaceModal().isOpen());
+            CHECK(app.workspaceModal().view().isWorkspaceRoot());
             drv.PressKey(guikit::Key::Escape);
             drv.Settle(2u);
-            CHECK(!app.inspectorPanel().isOpen());
+            CHECK(!app.workspaceModal().isOpen());
         }
 
         // ── Test 24: Compact Toolbar Window Launchers `| [Inspector] [Figure] [Files] |`, Empty Figure Modal & FilesPanel ──
@@ -5156,44 +5273,71 @@ int main() {
             }));
             drv.Settle(2u);
 
-            const guikit::Id insp_id = app.toolbar().inspectorButtonId();
-            const guikit::Id fig_id = app.toolbar().figureButtonId();
-            const guikit::Id files_id = app.toolbar().filesButtonId();
+            const guikit::Id insp_id = app.toolbar().workspaceButtonId();
+            const guikit::Id fig_id = app.toolbar().figuresButtonId();
+            const guikit::Id files_id = app.toolbar().filesystemButtonId();
+            const guikit::Id term_id = app.toolbar().terminalButtonId();
             const guikit::Id left_id = app.toolbar().leftSidebarButtonId();
-            CHECK(insp_id.IsValid() && fig_id.IsValid() && files_id.IsValid() && left_id.IsValid());
+            CHECK(insp_id.IsValid() && fig_id.IsValid() && files_id.IsValid() && term_id.IsValid() && left_id.IsValid());
 
             const guikit::Rect browse_r = drv.GetBounds(app.toolbar().workingDirBar().browseButtonId());
             const guikit::Rect insp_r = drv.GetBounds(insp_id);
             const guikit::Rect fig_r = drv.GetBounds(fig_id);
             const guikit::Rect files_r = drv.GetBounds(files_id);
+            const guikit::Rect term_r = drv.GetBounds(term_id);
             const guikit::Rect left_r = drv.GetBounds(left_id);
-            CHECK(browse_r.w > 1.0f && insp_r.w > 1.0f && fig_r.w > 1.0f && files_r.w > 1.0f && left_r.w > 1.0f);
-            // Compact square buttons (`w == h`) ordered `[Browse] | [Figure] [Inspector] [Files] | [LeftSidebar...]`
+            CHECK(browse_r.w > 1.0f && insp_r.w > 1.0f && fig_r.w > 1.0f && files_r.w > 1.0f && term_r.w > 1.0f && left_r.w > 1.0f);
+            // Compact square buttons (`w == h`) ordered `[Browse] | [Figures] [Workspace] [Filesystem] [Terminal] | [LeftSidebar...]`
             CHECK(keel::abs(insp_r.w - insp_r.h) < 2.0f);
             CHECK(keel::abs(fig_r.w - fig_r.h) < 2.0f);
             CHECK(keel::abs(files_r.w - files_r.h) < 2.0f);
+            CHECK(keel::abs(term_r.w - term_r.h) < 2.0f);
             CHECK(fig_r.x > browse_r.Right() + 4.0f);
             CHECK(insp_r.x > fig_r.Right());
             CHECK(files_r.x > insp_r.Right());
-            CHECK(left_r.x > files_r.Right() + 4.0f);
+            CHECK(term_r.x > files_r.Right());
+            CHECK(left_r.x > term_r.Right() + 4.0f);
+
+            // 24a0. Clicking Terminal toolbar icon opens TerminalModal with auto-focused prompt & smart Escape
+            drv.Click(term_r.Center());
+            drv.Settle(2u);
+            CHECK(app.terminalModal().isOpen());
+            CHECK(drv.Exists("All"));
+            CHECK(drv.Exists("Commands"));
+            CHECK(drv.Exists("Problems"));
+            CHECK(drv.Exists("Clear"));
+            const guikit::Id tm_console_id = app.terminalModal().view().console().terminalId();
+            CHECK(tm_console_id.IsValid() && drv.GetContext().IsFocused(tm_console_id));
+            drv.TypeText("partial_cmd");
+            drv.Settle(2u);
+            CHECK(app.session().consoleBuffer().Input() == "partial_cmd");
+            // First Escape clears non-empty prompt while keeping TerminalModal open
+            drv.PressKey(guikit::Key::Escape);
+            drv.Settle(2u);
+            CHECK(app.session().consoleBuffer().Input().empty());
+            CHECK(app.terminalModal().isOpen());
+            // Second Escape on empty prompt dismisses TerminalModal cleanly
+            drv.PressKey(guikit::Key::Escape);
+            drv.Settle(2u);
+            CHECK(!app.terminalModal().isOpen());
 
             // 24a. Clicking Inspector toolbar icon opens Workspace overview modal
             drv.Click(insp_r.Center());
             drv.Settle(2u);
-            CHECK(app.inspectorPanel().isOpen());
-            CHECK(app.inspectorPanel().view().isWorkspaceRoot());
+            CHECK(app.workspaceModal().isOpen());
+            CHECK(app.workspaceModal().view().isWorkspaceRoot());
             drv.PressKey(guikit::Key::Escape);
             drv.Settle(2u);
-            CHECK(!app.inspectorPanel().isOpen());
+            CHECK(!app.workspaceModal().isOpen());
 
             // 24b. Clicking Figure toolbar icon when no figures exist opens the empty Figure modal cleanly
             drv.Click(fig_r.Center());
             drv.Settle(2u);
-            CHECK(app.figurePanel().isOpen());
+            CHECK(app.figuresModal().isOpen());
             CHECK(drv.ContainsText("No open figures."));
             drv.PressKey(guikit::Key::Escape);
             drv.Settle(2u);
-            CHECK(!app.figurePanel().isOpen());
+            CHECK(!app.figuresModal().isOpen());
 
             // 24c. Collapse sidebars and click Files toolbar icon -> opens full-featured FilesPanel modal;
             //      creating a script inside FilesPanel opens it in Editor and auto-closes the Files modal!
@@ -5215,10 +5359,10 @@ int main() {
                 drv.Settle(2u);
                 CHECK(!app.isLeftSidebarOpen() && !app.isRightSidebarOpen());
 
-                drv.Click(drv.GetBounds(app.toolbar().filesButtonId()).Center());
+                drv.Click(drv.GetBounds(app.toolbar().filesystemButtonId()).Center());
                 drv.Settle(3u);
-                CHECK(app.filesPanel().isOpen());
-                CHECK(drv.Exists("Files"));
+                CHECK(app.filesystemModal().isOpen());
+                CHECK(drv.Exists("Filesystem"));
                 CHECK(drv.Exists("Date Modified"));
                 CHECK(drv.Exists("Type"));
                 CHECK(drv.Exists("Size"));
@@ -5233,22 +5377,22 @@ int main() {
                 CHECK(file_row_r.w > 1.0f);
                 drv.DoubleClick(file_row_r.Center());
                 drv.Settle(3u);
-                CHECK(!app.filesPanel().isOpen());
+                CHECK(!app.filesystemModal().isOpen());
                 CHECK(app.editorPanel().activeDocument() != nullptr &&
                       app.editorPanel().activeDocument()->title == "from_files_modal.m");
 
                 // 24d. Reopen FilesPanel, single-click `enter_from_files.m` to select & focus TreeView,
                 //      then press Enter -> opens `enter_from_files.m` and auto-closes FilesPanel!
-                drv.Click(drv.GetBounds(app.toolbar().filesButtonId()).Center());
+                drv.Click(drv.GetBounds(app.toolbar().filesystemButtonId()).Center());
                 drv.Settle(3u);
-                CHECK(app.filesPanel().isOpen());
+                CHECK(app.filesystemModal().isOpen());
                 const guikit::Rect enter_row_r = drv.GetBounds("enter_from_files.m");
                 CHECK(enter_row_r.w > 1.0f);
                 drv.Click(enter_row_r.Center());
                 drv.Settle(2u);
                 drv.PressKey(guikit::Key::Enter);
                 drv.Settle(3u);
-                CHECK(!app.filesPanel().isOpen());
+                CHECK(!app.filesystemModal().isOpen());
                 CHECK(app.editorPanel().activeDocument() != nullptr &&
                       app.editorPanel().activeDocument()->title == "enter_from_files.m");
 
@@ -5326,7 +5470,7 @@ int main() {
                 CHECK(drv.Exists("Copy Path"));
                 CHECK(drv.Exists("Copy Relative Path"));
                 CHECK(drv.Exists("Reveal in File Explorer"));
-                CHECK(drv.Exists("Reveal in Current Folder"));
+                CHECK(drv.Exists("Reveal in Filesystem"));
                 CHECK(drv.Exists("Set Folder as Working Directory"));
                 CHECK(!drv.Exists("Share"));
                 CHECK(!drv.Exists("Add File to Chat"));
@@ -5346,7 +5490,7 @@ int main() {
                 // 25b. First click `tab_c.m` inside Current Folder so TreeView records a valid `selectedId`,
                 //      then `Reveal in Current Folder` on `sub_pkg/tab_b.m` -> overrides selection & expands `sub_pkg`!
                 {
-                    const keel::i32 prev_sel = app.folderPanel().selectedRowIndex();
+                    const keel::i32 prev_sel = app.filesystemPanel().selectedRowIndex();
                     // Click the Current Folder row of `tab_c.m` (left sidebar x < 300)
                     for (keel::usize occ = 0u; occ < 4u; ++occ) {
                         const auto cr = drv.FindByText("tab_c.m", occ);
@@ -5357,15 +5501,15 @@ int main() {
                             break;
                         }
                     }
-                    const keel::i32 clicked_sel = app.folderPanel().selectedRowIndex();
+                    const keel::i32 clicked_sel = app.filesystemPanel().selectedRowIndex();
                     CHECK(clicked_sel >= 0 && clicked_sel != prev_sel);
 
                     drv.RightClick(drv.GetBounds("tab_b.m").Center());
                     drv.Settle(2u);
-                    CHECK(drv.Click("Reveal in Current Folder"));
+                    CHECK(drv.Click("Reveal in Filesystem"));
                     drv.Settle(3u);
-                    CHECK(app.folderPanel().selectedRowIndex() >= 0);
-                    CHECK(app.folderPanel().selectedRowIndex() != clicked_sel);
+                    CHECK(app.filesystemPanel().selectedRowIndex() >= 0);
+                    CHECK(app.filesystemPanel().selectedRowIndex() != clicked_sel);
                     // `tab_b.m` now appears TWICE on screen: once in the editor tab bar and once inside expanded `sub_pkg`!
                     CHECK(drv.CountText("tab_b.m") >= 2u);
                 }
@@ -5376,13 +5520,13 @@ int main() {
                 CHECK(!app.isLeftSidebarOpen());
                 drv.RightClick(drv.GetBounds("tab_b.m").Center());
                 drv.Settle(2u);
-                CHECK(drv.Click("Reveal in Current Folder"));
+                CHECK(drv.Click("Reveal in Filesystem"));
                 drv.Settle(3u);
-                CHECK(app.filesPanel().isOpen());
-                CHECK(app.filesPanel().folderView().selectedRowIndex() >= 0);
+                CHECK(app.filesystemModal().isOpen());
+                CHECK(app.filesystemModal().tree().selectedRowIndex() >= 0);
                 drv.PressKey(guikit::Key::Escape);
                 drv.Settle(2u);
-                CHECK(!app.filesPanel().isOpen());
+                CHECK(!app.filesystemModal().isOpen());
                 app.toggleLeftSidebar();
                 drv.Settle(2u);
 
@@ -5430,7 +5574,7 @@ int main() {
                     return keel::path_normalize(app.session().cwd()) == keel::path_normalize(sub_dir.as_ref());
                 }));
                 drv.Settle(2u);
-                CHECK(app.folderPanel().selectedRowIndex() == 1);
+                CHECK(app.filesystemPanel().selectedRowIndex() == 1);
 
                 // Switching back to parent `t_dir` via `Set Folder as Working Directory` on `tab_a.m` (outside `sub_pkg`!)
                 // defers reveal until `m_rootPath` updates to `t_dir`, then highlights `tab_a.m`!
@@ -5441,7 +5585,7 @@ int main() {
                     return keel::path_normalize(app.session().cwd()) == t_dir;
                 }));
                 drv.Settle(2u);
-                CHECK(app.folderPanel().selectedRowIndex() >= 2);
+                CHECK(app.filesystemPanel().selectedRowIndex() >= 2);
 
                 // 25e. `Close Saved` closes `tab_a.m` and `tab_b.m` while preserving dirty `tab_d.m *`!
                 drv.RightClick(drv.GetBounds("tab_a.m").Center());
@@ -5516,20 +5660,20 @@ int main() {
         // ── 26. Dock `[□]` Expand Overrides & Hierarchical `Figures > Figure N > Subplot K` Navigation ──
         {
             app.resetLayout();
-            app.filesPanel().close();
-            app.inspectorPanel().close();
-            app.figurePanel().close();
+            app.filesystemModal().close();
+            app.workspaceModal().close();
+            app.figuresModal().close();
             drv.Settle(3u);
             CHECK(!app.dockLayout().HasExpandedPanel());
 
             // 26a. Double-clicking `Current Folder` tab header triggers `deferExpand` -> opens `FilesPanel` modal!
-            const guikit::Rect cf_tab_r = drv.GetBounds("Current Folder");
+            const guikit::Rect cf_tab_r = drv.GetBounds("Filesystem");
             CHECK(cf_tab_r.w > 20.0f);
             drv.DoubleClick(cf_tab_r.Center());
             drv.Settle(2u);
-            CHECK(app.filesPanel().isOpen());
+            CHECK(app.filesystemModal().isOpen());
             CHECK(!app.dockLayout().HasExpandedPanel());
-            app.filesPanel().close();
+            app.filesystemModal().close();
             drv.Settle(2u);
 
             // 26b. Double-clicking `Workspace` tab header triggers `deferExpand` -> opens `Inspector` at `Workspace` root!
@@ -5537,10 +5681,20 @@ int main() {
             CHECK(ws_tab_r.w > 20.0f);
             drv.DoubleClick(ws_tab_r.Center());
             drv.Settle(2u);
-            CHECK(app.inspectorPanel().isOpen());
-            CHECK(app.inspectorPanel().view().isWorkspaceRoot());
+            CHECK(app.workspaceModal().isOpen());
+            CHECK(app.workspaceModal().view().isWorkspaceRoot());
             CHECK(!app.dockLayout().HasExpandedPanel());
-            app.inspectorPanel().close();
+            app.workspaceModal().close();
+            drv.Settle(2u);
+
+            // 26b2. Double-clicking `Terminal` tab header triggers `deferExpand` -> opens `TerminalModal`!
+            const guikit::Rect term_tab_r = drv.GetBounds("Terminal");
+            CHECK(term_tab_r.w > 20.0f);
+            drv.DoubleClick(term_tab_r.Center());
+            drv.Settle(2u);
+            CHECK(app.terminalModal().isOpen());
+            CHECK(!app.dockLayout().HasExpandedPanel());
+            app.terminalModal().close();
             drv.Settle(2u);
 
             // 26c. Create a 2-subplot figure + a single-axes figure, then expand `Figures Preview` via `[□]` button!
@@ -5555,17 +5709,17 @@ int main() {
                 return !app.session().isBusy() && app.session().figures().size() == 2u;
             }, 8000ULL));
 
-            const guikit::Rect fp_tab_r = drv.GetBounds("Figures Preview");
+            const guikit::Rect fp_tab_r = drv.GetBounds("Figures");
             CHECK(fp_tab_r.w > 20.0f);
             // Click the `[□]` expand button at the right end of `Figures Preview`'s tab bar (right sidebar edge)
             drv.Click({drv.Ui().GetLogicalViewport().x - 14.0f, fp_tab_r.Center().y});
             drv.Settle(3u);
-            CHECK(app.figurePanel().isOpen());
-            CHECK(app.figurePanel().view().isOverview());
+            CHECK(app.figuresModal().isOpen());
+            CHECK(app.figuresModal().view().isOverview());
             CHECK(!app.dockLayout().HasExpandedPanel());
             CHECK(drv.ContainsText("Filter figures...") || drv.Exists("Figures"));
 
-            FigureView& fig_v = app.figurePanel().view();
+            FiguresView& fig_v = app.figuresModal().view();
             CHECK(pumpUntil(drv, app, [&]() {
                 return fig_v.gallery().cachedPreviewCount() >= 2u &&
                        drv.ContainsText("Figure 1: Dual Ultrasonic") &&
@@ -5605,7 +5759,7 @@ int main() {
             // 26e. Pressing Escape while focused on a subplot steps back to All Subplots WITHOUT closing the modal!
             drv.PressKey(guikit::Key::Escape);
             drv.Settle(3u);
-            CHECK(app.figurePanel().isOpen());
+            CHECK(app.figuresModal().isOpen());
             CHECK(!fig_v.isOverview());
             CHECK(!fig_v.isSubplotFocused());
             {
@@ -5636,20 +5790,20 @@ int main() {
             CHECK(fig_v.canGoBack());
 
             // 26g. Focusing `"Filter figures..."` and pressing Escape clears text focus first; second Escape closes & resets state!
-            app.figurePanel().setFullscreen(true);
+            app.figuresModal().setFullscreen(true);
             drv.Settle(2u);
             CHECK(drv.Click("Filter figures..."));
             drv.Settle(2u);
             CHECK(drv.Ui().WantsTextInput());
             drv.PressKey(guikit::Key::Escape);
             drv.Settle(2u);
-            CHECK(app.figurePanel().isOpen());
+            CHECK(app.figuresModal().isOpen());
             CHECK(!drv.Ui().WantsTextInput());
 
             drv.PressKey(guikit::Key::Escape);
             drv.Settle(2u);
-            CHECK(!app.figurePanel().isOpen());
-            CHECK(!app.figurePanel().isFullscreen());
+            CHECK(!app.figuresModal().isOpen());
+            CHECK(!app.figuresModal().isFullscreen());
             CHECK(!fig_v.canGoBack());
 
             keel::discard(app.session().eval("close all;", true));
@@ -5660,30 +5814,80 @@ int main() {
             drv.Settle(2u);
         }
 
-        // ── 27. Standalone `FilesView`, Offline Navigation, `Files Mode`, and `IdeCompanion` IPC Hub ──
+        // ── 27. Standalone `FilesystemView`, Offline Navigation, `Files Mode`, and `IdeCompanion` IPC Hub ──
         {
-            // 27a. `IdeSessionState` round-trips `filesMode = SeparateWindow` + `filesBrowser` settings
+            // 27a. `IdeSessionState` round-trips `filesystemMode = SeparateWindow` + `filesystem` settings
+            //      AND transparently migrates legacy v1 JSON keys + dockLayout tokens (`files`->`filesystem`, `command`->`terminal`)
             {
                 IdeSessionState s_in{};
-                s_in.files_mode = IdeSurfaceMode::SeparateWindow;
-                s_in.files_browser.show_date_modified = false;
-                s_in.files_browser.show_type = true;
-                s_in.files_browser.show_size = false;
-                s_in.files_browser.show_hidden_files = false;
-                s_in.files_browser.sort_key = FolderSortKey::Size;
-                s_in.files_browser.sort_ascending = false;
-                s_in.files_browser.group_mode = FolderGroupMode::Type;
+                s_in.filesystem_mode = IdeSurfaceMode::SeparateWindow;
+                s_in.terminal_mode = IdeSurfaceMode::SeparateWindow;
+                s_in.filesystem_settings.show_date_modified = false;
+                s_in.filesystem_settings.show_type = true;
+                s_in.filesystem_settings.show_size = false;
+                s_in.filesystem_settings.show_hidden_files = false;
+                s_in.filesystem_settings.sort_key = FilesystemSortKey::Size;
+                s_in.filesystem_settings.sort_ascending = false;
+                s_in.filesystem_settings.group_mode = FilesystemGroupMode::Type;
                 const keel::String json = serializeIdeSessionJson(s_in);
                 IdeSessionState s_out{};
                 CHECK(parseIdeSessionJson(json.as_ref(), s_out));
-                CHECK(s_out.files_mode == IdeSurfaceMode::SeparateWindow);
-                CHECK(!s_out.files_browser.show_date_modified);
-                CHECK(s_out.files_browser.show_type);
-                CHECK(!s_out.files_browser.show_size);
-                CHECK(!s_out.files_browser.show_hidden_files);
-                CHECK(s_out.files_browser.sort_key == FolderSortKey::Size);
-                CHECK(!s_out.files_browser.sort_ascending);
-                CHECK(s_out.files_browser.group_mode == FolderGroupMode::Type);
+                CHECK(s_out.filesystem_mode == IdeSurfaceMode::SeparateWindow);
+                CHECK(s_out.terminal_mode == IdeSurfaceMode::SeparateWindow);
+                CHECK(!s_out.filesystem_settings.show_date_modified);
+                CHECK(s_out.filesystem_settings.show_type);
+                CHECK(!s_out.filesystem_settings.show_size);
+                CHECK(!s_out.filesystem_settings.show_hidden_files);
+                CHECK(s_out.filesystem_settings.sort_key == FilesystemSortKey::Size);
+                CHECK(!s_out.filesystem_settings.sort_ascending);
+                CHECK(s_out.filesystem_settings.group_mode == FilesystemGroupMode::Type);
+
+                const char* legacy_json = R"json({
+                    "consoleZoom": 1.35,
+                    "view": {
+                        "inspectMode": "SeparateWindow",
+                        "figureMode": "ModalDialog",
+                        "filesMode": "SeparateWindow",
+                        "consoleAutoExecutePaste": true,
+                        "showFiles": false,
+                        "showWorkspace": true,
+                        "showFigures": true,
+                        "showCommand": false
+                    },
+                    "filesBrowser": {
+                        "showDateModified": false,
+                        "showType": true,
+                        "showSize": false,
+                        "showHiddenFiles": true,
+                        "sortKey": "type",
+                        "sortAscending": false,
+                        "groupMode": "type"
+                    },
+                    "dockLayout": "H(0.22;V(0.55;T(0;files);T(0;workspace));V(0.70;T(0;doc_files,doc_1);T(0;command)))"
+                })json";
+                IdeSessionState leg{};
+                CHECK(parseIdeSessionJson(legacy_json, leg));
+                CHECK(keel::abs(leg.terminal_zoom - 1.35f) < 1e-4f);
+                CHECK(leg.workspace_mode == IdeSurfaceMode::SeparateWindow);
+                CHECK(leg.figures_mode == IdeSurfaceMode::ModalDialog);
+                CHECK(leg.filesystem_mode == IdeSurfaceMode::SeparateWindow);
+                CHECK(leg.terminal_auto_execute_paste);
+                CHECK(!leg.show_filesystem);
+                CHECK(leg.show_workspace);
+                CHECK(leg.show_figures);
+                CHECK(!leg.show_terminal);
+                CHECK(!leg.filesystem_settings.show_date_modified);
+                CHECK(leg.filesystem_settings.show_type);
+                CHECK(!leg.filesystem_settings.show_size);
+                CHECK(leg.filesystem_settings.show_hidden_files);
+                CHECK(leg.filesystem_settings.sort_key == FilesystemSortKey::Type);
+                CHECK(!leg.filesystem_settings.sort_ascending);
+                CHECK(leg.filesystem_settings.group_mode == FilesystemGroupMode::Type);
+                CHECK(leg.dock_layout.contains("T(0;filesystem)"));
+                CHECK(leg.dock_layout.contains("T(0;terminal)"));
+                CHECK(leg.dock_layout.contains("T(0;doc_files,doc_1)"));
+                CHECK(!leg.dock_layout.contains("T(0;files)"));
+                CHECK(!leg.dock_layout.contains("T(0;command)"));
             }
 
             auto comp_dir_res = keel::fs_create_temp_dir("nk_comp_files_");
@@ -5699,14 +5903,14 @@ int main() {
                 );
                 keel::discard(keel::fs_write_text(comp_script.as_ref(), "comp_ans = 777;\n"));
 
-                // 27b. Standalone `FilesView` offline folder navigation (`..` & subfolder double-click without engine)
+                // 27b. Standalone `FilesystemView` offline folder navigation (`..` & subfolder double-click without engine)
                 {
                     EngineSession offline_sess;
                     offline_sess.setInitialCwd(comp_dir.as_ref());
-                    FilesView standalone_fv;
+                    FilesystemView standalone_fv;
                     guikit::TestDriver fdrv({960.0f, 620.0f});
                     fdrv.Mount([&](guikit::Context& ui) {
-                        FilesViewOptions fv_opts;
+                        FilesystemViewOptions fv_opts;
                         fv_opts.show_title_bar = true;
                         fv_opts.bind_to_window = true;
                         fv_opts.show_disconnected_banner = false;
@@ -5734,7 +5938,7 @@ int main() {
 
                 app.companionServer().notifyExpectingClient();
                 IdeCompanionClient comp_client;
-                CHECK(comp_client.connect(app.companionServer().endpoint(), IdeCompanionRole::Files));
+                CHECK(comp_client.connect(app.companionServer().endpoint(), IdeCompanionRole::Filesystem));
 
                 bool got_sync = false;
                 keel::String synced_engine_ep{};
@@ -5776,12 +5980,12 @@ int main() {
                     pollBoth();
                     return got_sync && !synced_engine_ep.empty();
                 }, 4000ULL));
-                CHECK(app.companionServer().hasConnectedRole(IdeCompanionRole::Files));
+                CHECK(app.companionServer().hasConnectedRole(IdeCompanionRole::Filesystem));
 
                 // 27d. `Files Mode = SeparateWindow` reuses connected `Files` companion (`FocusWindow` + `RevealFile`)
-                app.setFilesMode(IdeSurfaceMode::SeparateWindow);
-                app.openFiles(comp_script.as_ref(), comp_dir.as_ref());
-                CHECK(!app.filesPanel().isOpen());
+                app.setFilesystemMode(IdeSurfaceMode::SeparateWindow);
+                app.openFilesystem(comp_script.as_ref(), comp_dir.as_ref());
+                CHECK(!app.filesystemModal().isOpen());
                 CHECK(pumpUntil(drv, app, [&]() {
                     pollBoth();
                     return focus_count >= 1u && revealed_path == comp_script;
@@ -5817,9 +6021,9 @@ int main() {
                     app.companionServer().notifyExpectingClient();
                     IdeCompanionClient fig_comp;
                     IdeCompanionClient insp_comp;
-                    CHECK(fig_comp.connect(app.companionServer().endpoint(), IdeCompanionRole::Figure));
+                    CHECK(fig_comp.connect(app.companionServer().endpoint(), IdeCompanionRole::Figures));
                     drv.StepFrame();
-                    CHECK(insp_comp.connect(app.companionServer().endpoint(), IdeCompanionRole::Inspector));
+                    CHECK(insp_comp.connect(app.companionServer().endpoint(), IdeCompanionRole::Workspace));
 
                     bool fig_synced = false;
                     bool insp_synced = false;
@@ -5834,7 +6038,7 @@ int main() {
                         fig_comp.poll(IdeCompanionClientCallbacks{
                             .on_sync_state = [&](const IdeCompanionSyncSnapshot&) { fig_synced = true; },
                             .on_focus_window = [&]() { ++fig_focuses; },
-                            .on_navigate_figure = [&](keel::i32 fid, keel::i32 aid, bool ov) {
+                            .on_navigate_figures = [&](keel::i32 fid, keel::i32 aid, bool ov) {
                                 nav_fig_id = fid;
                                 nav_axes_id = aid;
                                 nav_fig_overview = ov;
@@ -5843,7 +6047,7 @@ int main() {
                         insp_comp.poll(IdeCompanionClientCallbacks{
                             .on_sync_state = [&](const IdeCompanionSyncSnapshot&) { insp_synced = true; },
                             .on_focus_window = [&]() { ++insp_focuses; },
-                            .on_navigate_inspector = [&](keel::StringRef vn, keel::StringRef) {
+                            .on_navigate_workspace = [&](keel::StringRef vn, keel::StringRef) {
                                 nav_insp_var = keel::String::from(vn);
                             }
                         });
@@ -5854,9 +6058,9 @@ int main() {
                         return fig_synced && insp_synced;
                     }, 3000ULL));
 
-                    app.setFigureMode(IdeSurfaceMode::SeparateWindow);
-                    app.openFigure(2, 5);
-                    CHECK(!app.figurePanel().isOpen());
+                    app.setFiguresMode(IdeSurfaceMode::SeparateWindow);
+                    app.openFigures(2, 5);
+                    CHECK(!app.figuresModal().isOpen());
                     CHECK(pumpUntil(drv, app, [&]() {
                         pollFigInsp();
                         return fig_focuses >= 1u && nav_fig_id == 2 && nav_axes_id == 5 && !nav_fig_overview;
@@ -5868,9 +6072,9 @@ int main() {
                         return fig_focuses >= 2u && nav_fig_overview;
                     }, 3000ULL));
 
-                    app.setInspectMode(IdeSurfaceMode::SeparateWindow);
-                    app.inspectVariable("comp_ans");
-                    CHECK(!app.inspectorPanel().isOpen());
+                    app.setWorkspaceMode(IdeSurfaceMode::SeparateWindow);
+                    app.openWorkspace("comp_ans");
+                    CHECK(!app.workspaceModal().isOpen());
                     CHECK(pumpUntil(drv, app, [&]() {
                         pollFigInsp();
                         return insp_focuses >= 1u && nav_insp_var == "comp_ans";
@@ -5878,8 +6082,108 @@ int main() {
 
                     fig_comp.disconnect();
                     insp_comp.disconnect();
-                    app.setFigureMode(IdeSurfaceMode::ModalDialog);
-                    app.setInspectMode(IdeSurfaceMode::ModalDialog);
+                    app.setFiguresMode(IdeSurfaceMode::ModalDialog);
+                    app.setWorkspaceMode(IdeSurfaceMode::ModalDialog);
+                }
+
+                // 27f2. `Terminal` companion: full snapshot sync, live delta stream, remote eval, syntax sync & focus reuse
+                {
+                    IdeCompanionClient term_comp;
+                    CHECK(term_comp.connect(app.companionServer().endpoint(), IdeCompanionRole::Terminal));
+                    guikit::ConsoleBuffer mirrored_buf;
+                    bool got_term_reset = false;
+                    keel::u32 term_resets = 0u;
+                    keel::u32 term_deltas = 0u;
+                    keel::u32 term_focuses = 0u;
+                    keel::f32 synced_zoom = 0.0f;
+                    guikit::SyntaxPreset synced_syntax = guikit::SyntaxPreset::Auto;
+
+                    auto pollTerm = [&]() {
+                        term_comp.poll(IdeCompanionClientCallbacks{
+                            .on_syntax_changed = [&](guikit::SyntaxPreset sp) { synced_syntax = sp; },
+                            .on_terminal_zoom_changed = [&](keel::f32 zm) {
+                                synced_zoom = zm;
+                                mirrored_buf.SetZoom(zm);
+                            },
+                            .on_terminal_sync = [&](const IdeCompanionTerminalSync& sync) {
+                                applyTerminalSyncToBuffer(mirrored_buf, sync);
+                                if (sync.full_reset) {
+                                    got_term_reset = true;
+                                    ++term_resets;
+                                } else {
+                                    ++term_deltas;
+                                }
+                            },
+                            .on_focus_window = [&]() { ++term_focuses; }
+                        });
+                    };
+
+                    CHECK(pumpUntil(drv, app, [&]() {
+                        pollTerm();
+                        return got_term_reset && app.companionServer().hasConnectedRole(IdeCompanionRole::Terminal);
+                    }, 3000ULL));
+
+                    keel::discard(app.session().eval("disp('live_delta_to_companion');"));
+                    CHECK(pumpUntil(drv, app, [&]() {
+                        pollTerm();
+                        return term_deltas >= 1u &&
+                               mirrored_buf.ExportPlainText().contains("live_delta_to_companion");
+                    }, 4000ULL));
+
+                    CHECK(term_comp.sendTerminalEval("from_term_comp = 919;"));
+                    CHECK(pumpUntil(drv, app, [&]() {
+                        pollTerm();
+                        bool has_var = false;
+                        const auto ws = app.session().workspace();
+                        for (keel::usize wi = 0u; wi < ws.size(); ++wi) {
+                            if (ws[wi].name == "from_term_comp" && ws[wi].preview == "919") {
+                                has_var = true;
+                            }
+                        }
+                        return has_var && mirrored_buf.ExportPlainText().contains("from_term_comp = 919;");
+                    }, 4000ULL));
+
+                    app.setSyntaxPreset(guikit::SyntaxPreset::Monokai);
+                    CHECK(pumpUntil(drv, app, [&]() {
+                        pollTerm();
+                        return synced_syntax == guikit::SyntaxPreset::Monokai;
+                    }, 3000ULL));
+                    app.setSyntaxPreset(guikit::SyntaxPreset::Auto);
+
+                    // Two-way lightweight zoom sync (no full_reset on zoom, preserved across `clc`)
+                    CHECK(term_comp.sendTerminalSetZoom(1.40f));
+                    CHECK(pumpUntil(drv, app, [&]() {
+                        pollTerm();
+                        return keel::abs(app.terminalPanel().terminalZoom() - 1.40f) < 0.01f;
+                    }, 3000ULL));
+
+                    const keel::u32 resets_before_clc = term_resets;
+                    keel::discard(app.session().eval("clc;"));
+                    CHECK(pumpUntil(drv, app, [&]() {
+                        pollTerm();
+                        return term_resets > resets_before_clc &&
+                               mirrored_buf.Empty() &&
+                               keel::abs(mirrored_buf.Zoom() - 1.40f) < 0.01f;
+                    }, 4000ULL));
+
+                    const keel::u32 resets_before_zoom_back = term_resets;
+                    app.terminalPanel().setTerminalZoom(1.0f);
+                    CHECK(pumpUntil(drv, app, [&]() {
+                        pollTerm();
+                        return keel::abs(synced_zoom - 1.0f) < 0.01f;
+                    }, 3000ULL));
+                    CHECK(term_resets == resets_before_zoom_back);
+
+                    app.setTerminalMode(IdeSurfaceMode::SeparateWindow);
+                    app.openTerminal();
+                    CHECK(!app.terminalModal().isOpen());
+                    CHECK(pumpUntil(drv, app, [&]() {
+                        pollTerm();
+                        return term_focuses >= 1u;
+                    }, 3000ULL));
+
+                    term_comp.disconnect();
+                    app.setTerminalMode(IdeSurfaceMode::ModalDialog);
                 }
 
                 // 27g. Live `ThemeChanged` broadcast & `RequestRestartEngine` auto-reconnects companion to new engine endpoint!
@@ -5902,7 +6206,7 @@ int main() {
                 }, 8000ULL));
 
                 comp_client.disconnect();
-                app.setFilesMode(IdeSurfaceMode::ModalDialog);
+                app.setFilesystemMode(IdeSurfaceMode::ModalDialog);
                 keel::discard(keel::fs_remove_all(comp_dir.as_ref()));
             }
         }
@@ -6005,9 +6309,9 @@ int main() {
         fig.axes.push_back(keel::move(ax));
 
         null_canvas.Begin(480u, 320u);
-        FigureView::renderPreview(null_canvas, guikit::Rect(0.0f, 0.0f, 480.0f, 320.0f), fig);
+        FiguresView::renderPreview(null_canvas, guikit::Rect(0.0f, 0.0f, 480.0f, 320.0f), fig);
         fig.bg_color = WireRgb{255u, 255u, 255u};
-        FigureView::renderPreview(null_canvas, guikit::Rect(0.0f, 0.0f, 480.0f, 320.0f), fig);
+        FiguresView::renderPreview(null_canvas, guikit::Rect(0.0f, 0.0f, 480.0f, 320.0f), fig);
         null_canvas.End();
     }
 
@@ -6394,7 +6698,7 @@ int main() {
             {
                 CHECK(sp_app.companionServer().isRunning());
                 IdeCompanionClient comp_files;
-                CHECK(comp_files.connect(sp_app.companionServer().endpoint(), IdeCompanionRole::Files));
+                CHECK(comp_files.connect(sp_app.companionServer().endpoint(), IdeCompanionRole::Filesystem));
 
                 bool got_init_sync = false;
                 bool got_bcast_paths = false;
@@ -6448,10 +6752,195 @@ int main() {
             keel::discard(keel::fs_remove_all(proj_dir.as_ref()));
             keel::discard(keel::fs_remove_all(other_dir.as_ref()));
         }
+
+        // ── Test 31: Multi-window `cwd` sync (`cd ..`, `SetCwdReq`, non-clobbering connect) & seamless auto-`cd` on script run ──
+        {
+            // 31a. Unit checks for `EngineSession::resolveScriptRunDirectory`
+            CHECK(EngineSession::resolveScriptRunDirectory("C:/proj/sub/lesson8.m") == "C:/proj/sub");
+            CHECK(EngineSession::resolveScriptRunDirectory("C:/proj/+pkg1/+pkg2/fn.m") == "C:/proj");
+            CHECK(EngineSession::resolveScriptRunDirectory("C:/proj/@MyClass/method.m") == "C:/proj");
+            CHECK(EngineSession::resolveScriptRunDirectory("C:/proj/+pkg/private/helper.m") == "C:/proj");
+
+            // 31b. `IdeSessionState` JSON round-trip for `changeFolderOnRun`
+            {
+                IdeSessionState def_st{};
+                CHECK(def_st.change_folder_on_run);
+                def_st.change_folder_on_run = false;
+                const keel::String json_txt = serializeIdeSessionJson(def_st);
+                IdeSessionState parsed{};
+                CHECK(parseIdeSessionJson(json_txt.as_ref(), parsed));
+                CHECK(!parsed.change_folder_on_run);
+            }
+
+            auto parent_res = keel::fs_create_temp_dir("nk_ide_cwd_sync_");
+            auto stale_res = keel::fs_create_temp_dir("nk_ide_cwd_stale_");
+            CHECK(parent_res.is_ok());
+            CHECK(stale_res.is_ok());
+            if (parent_res.is_ok() && stale_res.is_ok()) {
+                const keel::String parent_dir = keel::path_normalize(parent_res.value());
+                const keel::String stale_dir = keel::path_normalize(stale_res.value());
+                const keel::String sub_dir = keel::path_normalize(keel::path_join(parent_dir.as_ref(), "sub4"));
+                CHECK(keel::fs_create_dirs(sub_dir.as_ref()).is_ok());
+
+                const keel::String sample_path = keel::path_join(sub_dir.as_ref(), "sample.txt");
+                const keel::String load_script = keel::path_join(sub_dir.as_ref(), "load_rel.m");
+                const keel::String pwd_script = keel::path_join(sub_dir.as_ref(), "check_pwd_no_cd.m");
+                CHECK(keel::fs_write_text(sample_path.as_ref(), "hello_from_sub4").is_ok());
+                CHECK(keel::fs_write_text(
+                    load_script.as_ref(),
+                    "fid = fopen('sample.txt', 'r');\n"
+                    "loaded_txt = fgetl(fid);\n"
+                    "fclose(fid);\n"
+                ).is_ok());
+                CHECK(keel::fs_write_text(
+                    pwd_script.as_ref(),
+                    "cur_p = pwd;\n"
+                ).is_ok());
+
+                IdeApp cwd_app;
+                CHECK(cwd_app.startEngine(numkit_exe.as_ref()));
+                guikit::TestDriver cwd_drv({1360.0f, 840.0f});
+                cwd_drv.Mount([&cwd_app](guikit::Context& ui) {
+                    cwd_app.render(ui, nullptr, "TestDriver");
+                }, 2u);
+
+                // Seed live engine cwd at `sub_dir`
+                keel::discard(cwd_app.session().setCwd(sub_dir.as_ref()));
+                CHECK(pumpUntil(cwd_drv, cwd_app, [&]() {
+                    return cwd_app.session().isConnected() &&
+                           keel::fs_same_file(cwd_app.session().cwd(), sub_dir.as_ref());
+                }));
+
+                // Resolve multi-client endpoint and attach auxiliary `EngineSession` pre-seeded with `stale_dir`
+                bool ep_done = false;
+                bool ep_ok = false;
+                keel::String client_ep;
+                keel::discard(cwd_app.session().requestClientEndpoint(
+                    [&](keel::u32, bool ok, keel::StringRef ep, keel::StringRef) {
+                        ep_done = true;
+                        ep_ok = ok;
+                        client_ep = keel::String::from(ep);
+                    }
+                ));
+                CHECK(pumpUntil(cwd_drv, cwd_app, [&]() { return ep_done; }));
+                CHECK(ep_ok);
+
+                EngineSession aux_term_sess;
+                aux_term_sess.setInitialCwd(stale_dir.as_ref());
+                CHECK(aux_term_sess.connect(client_ep.as_ref()).is_ok());
+
+                IdeCompanionClient term_comp;
+                keel::String comp_cwd;
+                CHECK(term_comp.connect(cwd_app.companionServer().endpoint(), IdeCompanionRole::Terminal));
+                auto pollAll = [&]() {
+                    aux_term_sess.poll();
+                    term_comp.poll(IdeCompanionClientCallbacks{
+                        .on_sync_state = [&](const IdeCompanionSyncSnapshot& snap) {
+                            if (!snap.cwd.empty()) {
+                                comp_cwd = snap.cwd.clone();
+                            }
+                        },
+                        .on_cwd_changed = [&](keel::StringRef dir) {
+                            comp_cwd = keel::String::from(dir);
+                        }
+                    });
+                };
+
+                // `connect()` MUST NOT overwrite live engine cwd with `stale_dir`; instead it adopts `sub_dir`!
+                CHECK(pumpUntil(cwd_drv, cwd_app, [&]() {
+                    pollAll();
+                    return keel::fs_same_file(aux_term_sess.cwd(), sub_dir.as_ref()) &&
+                           keel::fs_same_file(comp_cwd.as_ref(), sub_dir.as_ref());
+                }, 4000ULL));
+                CHECK(keel::fs_same_file(cwd_app.session().cwd(), sub_dir.as_ref()));
+
+                // 31c. Open TerminalModal (verify shared WorkingDirBar is displayed) and run `cd ..` from companion
+                cwd_app.terminalModal().open();
+                cwd_drv.Settle(2u);
+                CHECK(cwd_app.terminalModal().isOpen());
+                CHECK(cwd_drv.Exists("sub4"));
+
+                CHECK(term_comp.sendTerminalEval("cd .."));
+                CHECK(pumpUntil(cwd_drv, cwd_app, [&]() {
+                    pollAll();
+                    return !cwd_app.session().isBusy() &&
+                           keel::fs_same_file(cwd_app.session().cwd(), parent_dir.as_ref()) &&
+                           keel::fs_same_file(aux_term_sess.cwd(), parent_dir.as_ref()) &&
+                           keel::fs_same_file(comp_cwd.as_ref(), parent_dir.as_ref()) &&
+                           keel::fs_same_file(cwd_app.toolbar().workingDirBar().currentPath(), parent_dir.as_ref());
+                }, 5000ULL));
+                cwd_app.terminalModal().close();
+                cwd_drv.Settle(2u);
+
+                // 31d. `SetCwdReq` from secondary client updates `IdeApp` and companion `comp_cwd`
+                keel::discard(aux_term_sess.setCwd(sub_dir.as_ref()));
+                CHECK(pumpUntil(cwd_drv, cwd_app, [&]() {
+                    pollAll();
+                    return keel::fs_same_file(cwd_app.session().cwd(), sub_dir.as_ref()) &&
+                           keel::fs_same_file(aux_term_sess.cwd(), sub_dir.as_ref()) &&
+                           keel::fs_same_file(comp_cwd.as_ref(), sub_dir.as_ref());
+                }, 5000ULL));
+
+                // 31e. Switch back to `parent_dir`, open `sub4/load_rel.m`, and run -> seamless auto-`cd` loads `sample.txt`!
+                keel::discard(cwd_app.session().setCwd(parent_dir.as_ref()));
+                CHECK(pumpUntil(cwd_drv, cwd_app, [&]() {
+                    pollAll();
+                    return keel::fs_same_file(cwd_app.session().cwd(), parent_dir.as_ref());
+                }, 4000ULL));
+
+                CHECK(cwd_app.editorPanel().openFile(load_script.as_ref()));
+                cwd_drv.Settle(2u);
+                const keel::u64 err_rev0 = cwd_app.session().evalErrorRevision();
+                cwd_app.editorPanel().runActiveScript(cwd_app.session(), false);
+                CHECK(pumpUntil(cwd_drv, cwd_app, [&]() {
+                    pollAll();
+                    if (cwd_app.session().isBusy() || cwd_app.session().evalErrorRevision() == err_rev0) {
+                        return false;
+                    }
+                    return keel::fs_same_file(cwd_app.session().cwd(), sub_dir.as_ref()) &&
+                           keel::fs_same_file(aux_term_sess.cwd(), sub_dir.as_ref());
+                }, 6000ULL));
+                CHECK(cwd_app.session().lastEvalResponse().ok);
+                bool found_loaded_txt = false;
+                for (const WorkspaceVarEntry& v : cwd_app.session().workspace()) {
+                    if (v.name == "loaded_txt" && v.preview.contains("hello_from_sub4")) {
+                        found_loaded_txt = true;
+                    }
+                }
+                CHECK(found_loaded_txt);
+                CHECK(cwd_app.toolbar().workingDirBar().canGoBack());
+
+                // 31f. With `Change Folder on Script Run` disabled, running `sub4/check_pwd_no_cd.m` keeps `cwd` at `parent_dir`
+                keel::discard(cwd_app.session().setCwd(parent_dir.as_ref()));
+                CHECK(pumpUntil(cwd_drv, cwd_app, [&]() {
+                    pollAll();
+                    return keel::fs_same_file(cwd_app.session().cwd(), parent_dir.as_ref());
+                }, 4000ULL));
+
+                cwd_app.setChangeFolderOnRun(false);
+                CHECK(!cwd_app.changeFolderOnRun());
+                CHECK(cwd_app.editorPanel().openFile(pwd_script.as_ref()));
+                cwd_drv.Settle(2u);
+                const keel::u64 err_rev1 = cwd_app.session().evalErrorRevision();
+                cwd_app.editorPanel().runActiveScript(cwd_app.session(), false);
+                CHECK(pumpUntil(cwd_drv, cwd_app, [&]() {
+                    pollAll();
+                    return !cwd_app.session().isBusy() && cwd_app.session().evalErrorRevision() > err_rev1;
+                }, 6000ULL));
+                CHECK(cwd_app.session().lastEvalResponse().ok);
+                CHECK(keel::fs_same_file(cwd_app.session().cwd(), parent_dir.as_ref()));
+
+                term_comp.disconnect();
+                aux_term_sess.stop();
+                cwd_app.session().stop();
+                keel::discard(keel::fs_remove_all(parent_dir.as_ref()));
+                keel::discard(keel::fs_remove_all(stale_dir.as_ref()));
+            }
+        }
     }
 
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 30 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 31 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

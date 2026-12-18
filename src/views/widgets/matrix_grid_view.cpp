@@ -168,7 +168,7 @@ void MatrixGridView::render(
         .width = guikit::SizeMode::Stretch,
         .height = guikit::SizeMode::Stretch
     })) {
-        // â”€â”€ 1 & 2. Optional Internal Toolbar + StatsBar (when hosted standalone outside VariableInspectorView) â”€
+        // ── 1 & 2. Optional Internal Toolbar + StatsBar (when hosted standalone outside WorkspaceView) ─
         if (render_internal_chrome) {
             if (hasToolbarControls(meta)) {
                 if (auto tb = guikit::Row(ui, {

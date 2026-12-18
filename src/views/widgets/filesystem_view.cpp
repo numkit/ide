@@ -1,4 +1,4 @@
-#include <numkit/ide/views/widgets/files_view.hpp>
+#include <numkit/ide/views/widgets/filesystem_view.hpp>
 
 #include <guikit/actions/button.hpp>
 #include <guikit/display/separator.hpp>
@@ -11,30 +11,30 @@
 
 namespace numkit::ide {
 
-FilesView::FilesView() {
-    m_folder.setShowDateModified(true);
-    m_folder.setShowType(true);
-    m_folder.setShowSize(true);
+FilesystemView::FilesystemView() {
+    m_tree.setShowDateModified(true);
+    m_tree.setShowType(true);
+    m_tree.setShowSize(true);
 }
 
-keel::String FilesView::buildWindowTitle(const EngineSession& session) const {
+keel::String FilesystemView::buildWindowTitle(const EngineSession& session) const {
     const keel::StringRef cur_path = !session.cwd().empty()
         ? session.cwd()
-        : m_folder.displayedPath();
+        : m_tree.displayedPath();
     if (cur_path.empty()) {
-        return keel::String::from("NumKit Files");
+        return keel::String::from("NumKit Filesystem");
     }
     const keel::StringRef leaf = keel::path_basename(cur_path);
     if (!leaf.empty()) {
-        return keel::format("NumKit — Files ({})", leaf);
+        return keel::format("NumKit — Filesystem ({})", leaf);
     }
-    return keel::format("NumKit — Files ({})", cur_path);
+    return keel::format("NumKit — Filesystem ({})", cur_path);
 }
 
-void FilesView::render(
+void FilesystemView::render(
     guikit::Context& ui,
     EngineSession& session,
-    const FilesViewOptions& opts
+    const FilesystemViewOptions& opts
 ) {
     const guikit::ThemePalette& pal = ui.GetTheme().palette;
     WorkingDirBar& wd_bar = (opts.external_working_dir_bar != nullptr)
@@ -44,7 +44,7 @@ void FilesView::render(
 
     const keel::StringRef cur_dir = !session.cwd().empty()
         ? session.cwd()
-        : m_folder.displayedPath();
+        : m_tree.displayedPath();
 
     if (auto shell = guikit::Card(ui, {
         .gap = 0.0f,
@@ -55,10 +55,10 @@ void FilesView::render(
         .surface = guikit::SurfaceRole::Flat,
         .clipChildren = true
     })) {
-        // ── 1. Top Window / Modal HeaderBar (clean left brand, identical across Figure, Inspector & Files) ─
+        // ── 1. Top Window / Modal HeaderBar (clean left brand, identical across Figures, Workspace & Filesystem) ─
         if (opts.show_title_bar) {
             if (auto hb = guikit::HeaderBar(ui, {
-                .title = "Files",
+                .title = "Filesystem",
                 .icon = guikit::Icon::Folder(),
                 .showWindowTitle = false,
                 .centerTitle = false,
@@ -78,13 +78,13 @@ void FilesView::render(
                         const guikit::Response pop_btn = guikit::Button(ui, {
                             .icon = guikit::Icon::ExternalLink(),
                             .square = true,
-                            .tooltip = "Open Files in separate window",
+                            .tooltip = "Open Filesystem in separate window",
                             .size = guikit::UiSize::Sm,
                             .style = guikit::ButtonStyle::Ghost
                         });
                         on_action_btn = on_action_btn || pop_btn.hovered || pop_btn.clicked || pop_btn.rect.Contains(mouse_pos);
                         if (pop_btn.clicked && opts.on_popout) {
-                            opts.on_popout(cur_dir, m_folder.selectedPath());
+                            opts.on_popout(cur_dir, m_tree.selectedPath());
                         }
                     }
 
@@ -140,7 +140,7 @@ void FilesView::render(
             .height = guikit::SizeMode::Fit,
             .background = guikit::StateColor{pal.surface}
         })) {
-            ui.PushId("files_view_wd");
+            ui.PushId("filesystem_view_wd");
             wd_bar.render(
                 ui,
                 session,
@@ -153,7 +153,7 @@ void FilesView::render(
                     }
                 },
                 [this, &opts](keel::StringRef new_dir) {
-                    m_folder.refresh();
+                    m_tree.refresh();
                     if (opts.on_cwd_changed) {
                         opts.on_cwd_changed(new_dir);
                     }
@@ -184,12 +184,12 @@ void FilesView::render(
                 if (guikit::Button(ui, {
                     .icon = guikit::Icon::ExternalLink(),
                     .square = true,
-                    .tooltip = "Open Files in separate window",
+                    .tooltip = "Open Filesystem in separate window",
                     .size = guikit::UiSize::Sm,
                     .style = guikit::ButtonStyle::Ghost
                 })) {
                     if (opts.on_popout) {
-                        opts.on_popout(cur_dir, m_folder.selectedPath());
+                        opts.on_popout(cur_dir, m_tree.selectedPath());
                     }
                 }
             }
@@ -204,8 +204,8 @@ void FilesView::render(
             }
         };
 
-        ui.PushId("files_view_tree");
-        m_folder.render(
+        ui.PushId("filesystem_view_tree");
+        m_tree.render(
             ui,
             session,
             [&opts](keel::StringRef full_path) {
@@ -233,7 +233,7 @@ void FilesView::render(
             } else if (keel::fs_is_dir(selected_dir)) {
                 session.setInitialCwd(selected_dir);
             }
-            m_folder.refresh();
+            m_tree.refresh();
             if (opts.on_cwd_changed) {
                 opts.on_cwd_changed(selected_dir);
             }

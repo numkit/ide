@@ -1,4 +1,4 @@
-#include <numkit/ide/views/panels/command_panel.hpp>
+#include <numkit/ide/views/widgets/terminal_console_widget.hpp>
 
 #include <guikit/actions/button.hpp>
 #include <guikit/display/separator.hpp>
@@ -13,7 +13,7 @@
 
 namespace numkit::ide {
 
-void CommandPanel::requestCompletion(EngineSession& session, keel::StringRef input, keel::usize cursor) {
+void TerminalConsoleWidget::requestCompletion(EngineSession& session, keel::StringRef input, keel::usize cursor) {
     if (!session.isConnected()) {
         return;
     }
@@ -41,11 +41,13 @@ void CommandPanel::requestCompletion(EngineSession& session, keel::StringRef inp
     ));
 }
 
-void CommandPanel::render(
+void TerminalConsoleWidget::render(
     guikit::Context& ui,
     EngineSession& session,
     LocationClickCallback on_location_click,
-    RestartCallback on_restart_engine
+    RestartCallback on_restart_engine,
+    bool show_disconnected_banner,
+    AutoExecuteChangedCallback on_auto_execute_changed
 ) {
     guikit::ConsoleBuffer& buf = session.consoleBuffer();
     m_boundBuffer = &buf;
@@ -57,6 +59,7 @@ void CommandPanel::render(
     const bool connected = session.isConnected();
     const bool paused = session.isDebugPaused();
     const bool busy = session.isBusy();
+    const bool prev_auto_paste = m_autoExecuteOnPaste;
 
     auto renderConsole = [&]() {
         auto onContextMenu = [&](guikit::MenuScope& menu) {
@@ -69,8 +72,11 @@ void CommandPanel::render(
             .promptVariant = paused ? guikit::UiVariant::Warning : guikit::UiVariant::Primary,
             .syntax = guikit::SyntaxConfig::Matlab(),
             .diagnosticStyle = guikit::ConsoleDiagnosticStyle::Callout,
+            .filterMask = m_filterMask,
             .showPrompt = connected && (!busy || paused),
             .busy = busy || paused,
+            .wordWrap = m_wordWrap,
+            .autoEchoCommand = !session.hasTerminalReplDelegate(),
             .multilineMode = guikit::ConsoleMultilineMode::Auto,
             .pasteMode = m_autoExecuteOnPaste
                 ? guikit::ConsolePasteMode::ExecuteCompleteBlocks
@@ -80,7 +86,7 @@ void CommandPanel::render(
         });
     };
 
-    if (!connected && on_restart_engine) {
+    if (show_disconnected_banner && !connected && on_restart_engine) {
         const guikit::ThemePalette& pal = ui.GetTheme().palette;
         if (auto col = guikit::Column(ui, {
             .gap = 0.0f,
@@ -126,18 +132,20 @@ void CommandPanel::render(
         renderConsole();
     }
 
+    if (m_autoExecuteOnPaste != prev_auto_paste && on_auto_execute_changed) {
+        on_auto_execute_changed(m_autoExecuteOnPaste);
+    }
     if (m_lastResponse.submitted) {
-        keel::discard(session.eval(m_lastResponse.submittedCommand, false, {}, {}, /*echo_command=*/false));
+        session.submitTerminalCommand(m_lastResponse.submittedCommand);
     }
     if (m_lastResponse.completionRequested) {
         requestCompletion(session, m_lastResponse.completionInput, m_lastResponse.completionCursor);
     }
     if (m_lastResponse.interruptRequested) {
-        if (paused) {
-            keel::discard(session.debugStep({.action = WireDebugAction::Stop}));
-        } else {
-            session.cancelEval();
-        }
+        session.interruptTerminalExecution();
+    }
+    if (m_lastResponse.cleared) {
+        session.clearTerminalTranscript();
     }
     if (m_lastResponse.locationClicked && !m_lastResponse.clickedFile.empty() && on_location_click) {
         on_location_click(

@@ -744,9 +744,27 @@ void ScriptEditorPanel::dispatchDebugActionForDoc(
     keel::discard(session.debugStep(sreq));
 }
 
+void ScriptEditorPanel::syncWorkingDirectoryForScriptRun(
+    EngineSession& session,
+    const ScriptDocument& doc
+) const {
+    if (!m_changeFolderOnRun || doc.file_path.empty() || !session.isConnected()) {
+        return;
+    }
+    const keel::String target_dir = EngineSession::resolveScriptRunDirectory(doc.file_path.as_ref());
+    if (target_dir.empty() || !keel::fs_is_dir(target_dir.as_ref())) {
+        return;
+    }
+    if (!sameScriptPath(session.cwd(), target_dir.as_ref())) {
+        keel::discard(session.setCwd(target_dir.as_ref()));
+    }
+}
+
 void ScriptEditorPanel::runActiveScript(EngineSession& session, bool force_debug_step) {
     ScriptDocument* doc = activeDocument();
     if (!doc || !session.isConnected()) return;
+
+    syncWorkingDirectoryForScriptRun(session, *doc);
 
     const keel::String code = doc->text_doc.ToString();
     const keel::StringRef fpath = doc->file_path.as_ref();
@@ -807,6 +825,8 @@ void ScriptEditorPanel::runActiveSection(EngineSession& session) {
 
     keel::String snippet;
     doc->text_doc.ReadSlice(byte_start, byte_end - byte_start, snippet);
+
+    syncWorkingDirectoryForScriptRun(session, *doc);
 
     const keel::StringRef fpath = doc->file_path.as_ref();
     const keel::StringRef fdir = fpath.empty() ? session.cwd() : keel::path_dirname(fpath);

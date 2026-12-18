@@ -1,6 +1,7 @@
 #pragma once
 
 #include <guikit/style/palette.hpp>
+#include <guikit/views/console.hpp>
 #include <keel/array.h>
 #include <keel/core.h>
 #include <keel/function.h>
@@ -12,12 +13,13 @@ namespace numkit::ide {
 /// Wire framing magic for the `IdeApp <-> Companion Window` IPC channel ('IDEC' in little-endian).
 inline constexpr keel::u32 kIdeCompanionMagic = 0x43454449u;
 
-/// Role advertised by a standalone companion process (`numkit_files`, `numkit_inspector`, `numkit_figure`).
+/// Role advertised by a standalone companion process (`numkit_filesystem`, `numkit_workspace`, `numkit_figures`, `numkit_terminal`).
 enum class IdeCompanionRole : keel::u8 {
     Unknown = 0u,
-    Files = 1u,
-    Inspector = 2u,
-    Figure = 3u,
+    Filesystem = 1u,
+    Workspace = 2u,
+    Figures = 3u,
+    Terminal = 4u,
 };
 
 /// Wire message tags exchanged over `IdeCompanionServer` <-> `IdeCompanionClient`.
@@ -30,6 +32,11 @@ enum class IdeCompanionMsg : keel::u16 {
     CwdVisited = 5u,
     RequestRestartEngine = 6u,
     MutateSearchPath = 7u,
+    TerminalEval = 8u,
+    TerminalInterrupt = 9u,
+    TerminalClear = 10u,
+    TerminalSetAutoPaste = 11u,
+    TerminalSetZoom = 12u,
 
     // Host (`IdeApp`) -> Client
     SyncState = 101u,
@@ -38,16 +45,59 @@ enum class IdeCompanionMsg : keel::u16 {
     RevealFile = 104u,
     FocusWindow = 105u,
     CwdChangedNotify = 106u,
-    NavigateFigure = 107u,
-    NavigateInspector = 108u,
+    NavigateFigures = 107u,
+    NavigateWorkspace = 108u,
     RecentDirsChanged = 109u,
     UserSearchPathsChanged = 110u,
+    SyntaxChanged = 111u,
+    TerminalAutoPasteChanged = 112u,
+    TerminalTranscriptSync = 113u,
+    TerminalZoomChanged = 114u,
 };
+
+/// Wire-serializable snapshot of one `guikit::ConsoleLine` for lossless `Terminal` mirroring.
+struct IdeCompanionTerminalLine {
+    keel::String text{};
+    keel::String prompt{};
+    keel::String prefix{};
+    guikit::ConsoleEntryKind kind = guikit::ConsoleEntryKind::Output;
+    guikit::UiVariant prompt_variant = guikit::UiVariant::Primary;
+    keel::u32 group_id = 0u;
+    bool open_stream = false;
+    keel::Array<guikit::TextSpan> spans{};
+    keel::Array<guikit::ConsoleLocationSpan> locations{};
+};
+
+/// Wire-serializable full or incremental `ConsoleBuffer` sync payload pushed to `numkit_terminal`.
+struct IdeCompanionTerminalSync {
+    bool full_reset = false;
+    bool busy = false;
+    bool debug_paused = false;
+    bool include_history = false;
+    keel::f32 zoom = 1.0f;
+    keel::Array<IdeCompanionTerminalLine> lines{};
+    keel::Array<keel::String> history{};
+};
+
+/// Captures a full or delta transcript snapshot starting at `start_line_index` within `buf`.
+[[nodiscard]] IdeCompanionTerminalSync buildTerminalSyncSnapshot(
+    const guikit::ConsoleBuffer& buf,
+    keel::usize start_line_index,
+    bool full_reset,
+    bool include_history,
+    bool busy,
+    bool debug_paused
+);
+
+/// Applies a full or delta `IdeCompanionTerminalSync` payload to `buf`, preserving multi-line callout groups & streams.
+void applyTerminalSyncToBuffer(guikit::ConsoleBuffer& buf, const IdeCompanionTerminalSync& sync);
 
 /// Snapshot pushed by `IdeApp` to newly connected or resynchronized companion windows.
 struct IdeCompanionSyncSnapshot {
     keel::String engine_endpoint{};
     guikit::ThemePreset theme_preset = guikit::ThemePreset::Dark;
+    guikit::SyntaxPreset syntax_preset = guikit::SyntaxPreset::Auto;
+    bool terminal_auto_execute_paste = false;
     keel::String cwd{};
     keel::Array<keel::String> recent_dirs{};
     keel::Array<keel::String> user_search_paths{};
@@ -62,10 +112,15 @@ struct IdeCompanionHostCallbacks {
     keel::Function<void(keel::StringRef dir)> on_cwd_visited{};
     keel::Function<void()> on_request_restart_engine{};
     keel::Function<void(keel::StringRef dir, bool is_add, bool include_subfolders)> on_mutate_search_path{};
+    keel::Function<void(keel::StringRef code)> on_terminal_eval{};
+    keel::Function<void()> on_terminal_interrupt{};
+    keel::Function<void()> on_terminal_clear{};
+    keel::Function<void(bool enabled)> on_terminal_set_auto_paste{};
+    keel::Function<void(keel::f32 zoom)> on_terminal_set_zoom{};
 };
 
 /// Non-blocking multi-client IPC server hosted inside `IdeApp` to coordinate standalone
-/// `numkit_files`, `numkit_inspector`, and `numkit_figure` companion OS windows.
+/// `numkit_filesystem`, `numkit_workspace`, `numkit_figures`, and `numkit_terminal` companion OS windows.
 class IdeCompanionServer {
 public:
     using WakeFn = keel::Function<void()>;
@@ -108,13 +163,27 @@ public:
         guikit::ThemePreset theme_preset,
         keel::StringRef cwd,
         keel::ArrayRef<keel::String> recent_dirs,
-        keel::ArrayRef<keel::String> user_search_paths = {}
+        keel::ArrayRef<keel::String> user_search_paths = {},
+        guikit::SyntaxPreset syntax_preset = guikit::SyntaxPreset::Auto,
+        bool terminal_auto_execute_paste = false
     );
 
     /// Broadcasts a live UI theme change to all open companion windows.
     void broadcastTheme(guikit::ThemePreset preset);
 
-    /// Broadcasts a filesystem mutation notification so open `Files` windows reload their directory tree.
+    /// Broadcasts a live editor/terminal syntax palette change to all open companion windows.
+    void broadcastSyntax(guikit::SyntaxPreset preset);
+
+    /// Broadcasts the `Auto-Execute Terminal Paste` toggle to open companion windows.
+    void broadcastTerminalAutoPaste(bool enabled, keel::u64 exclude_client_id = 0u);
+
+    /// Broadcasts a lightweight Terminal zoom factor (`[0.5, 3.0]`) without resending transcript lines.
+    void broadcastTerminalZoom(keel::f32 zoom, keel::u64 exclude_client_id = 0u);
+
+    /// Sends a `ConsoleBuffer` sync payload to `client_id` (or all connected `Terminal` companions when `client_id == 0`).
+    void sendTerminalSync(keel::u64 client_id, const IdeCompanionTerminalSync& sync);
+
+    /// Broadcasts a filesystem mutation notification so open `Filesystem` windows reload their directory tree.
     void broadcastFsMutated(keel::StringRef dir = {}, keel::u64 exclude_client_id = 0u);
 
     /// Broadcasts an offline/local working-directory change so companion windows stay synchronized even without engine.
@@ -126,17 +195,20 @@ public:
     /// Broadcasts the persisted user search-path list to open companion windows.
     void broadcastUserSearchPaths(keel::ArrayRef<keel::String> paths, keel::u64 exclude_client_id = 0u);
 
-    /// Reuses an existing connected `numkit_files` companion window: brings it to the foreground and optionally
-    /// switches directory / reveals `reveal_file`. Returns `false` if no `Files` companion is connected.
-    bool focusFilesWindow(keel::StringRef reveal_file = {}, keel::StringRef await_root_dir = {});
+    /// Reuses an existing connected `numkit_filesystem` companion window: brings it to the foreground and optionally
+    /// switches directory / reveals `reveal_file`. Returns `false` if no `Filesystem` companion is connected.
+    bool focusFilesystemWindow(keel::StringRef reveal_file = {}, keel::StringRef await_root_dir = {});
 
-    /// Reuses an existing connected `numkit_figure` companion window: navigates it to `(fig_id, axes_id)` or the
+    /// Reuses an existing connected `numkit_figures` companion window: navigates it to `(fig_id, axes_id)` or the
     /// root `Figures` gallery (`overview == true`) and brings it to the foreground.
-    bool focusFigureWindow(keel::i32 fig_id = -1, keel::i32 axes_id = -1, bool overview = false);
+    bool focusFiguresWindow(keel::i32 fig_id = -1, keel::i32 axes_id = -1, bool overview = false);
 
-    /// Reuses an existing connected `numkit_inspector` companion window: navigates it to `(var_name, encoded_path)`
+    /// Reuses an existing connected `numkit_workspace` companion window: navigates it to `(var_name, encoded_path)`
     /// (or root `Workspace` when `var_name` is empty) and brings it to the foreground.
-    bool focusInspectorWindow(keel::StringRef var_name = {}, keel::StringRef encoded_path = {});
+    bool focusWorkspaceWindow(keel::StringRef var_name = {}, keel::StringRef encoded_path = {});
+
+    /// Reuses an existing connected `numkit_terminal` companion window and brings it to the foreground.
+    bool focusTerminalWindow();
 
 private:
     struct ClientSlot {
@@ -162,18 +234,22 @@ private:
 struct IdeCompanionClientCallbacks {
     keel::Function<void(const IdeCompanionSyncSnapshot& snap)> on_sync_state{};
     keel::Function<void(guikit::ThemePreset preset)> on_theme_changed{};
+    keel::Function<void(guikit::SyntaxPreset preset)> on_syntax_changed{};
+    keel::Function<void(bool enabled)> on_terminal_auto_paste_changed{};
+    keel::Function<void(keel::f32 zoom)> on_terminal_zoom_changed{};
+    keel::Function<void(const IdeCompanionTerminalSync& sync)> on_terminal_sync{};
     keel::Function<void(keel::StringRef dir)> on_fs_mutated{};
     keel::Function<void(keel::StringRef full_path, keel::StringRef await_root_dir)> on_reveal_file{};
     keel::Function<void()> on_focus_window{};
     keel::Function<void(keel::StringRef dir)> on_cwd_changed{};
-    keel::Function<void(keel::i32 fig_id, keel::i32 axes_id, bool overview)> on_navigate_figure{};
-    keel::Function<void(keel::StringRef var_name, keel::StringRef encoded_path)> on_navigate_inspector{};
+    keel::Function<void(keel::i32 fig_id, keel::i32 axes_id, bool overview)> on_navigate_figures{};
+    keel::Function<void(keel::StringRef var_name, keel::StringRef encoded_path)> on_navigate_workspace{};
     keel::Function<void(keel::ArrayRef<keel::String> recent_dirs)> on_recent_dirs_changed{};
     keel::Function<void(keel::ArrayRef<keel::String> paths)> on_user_search_paths_changed{};
 };
 
-/// Non-blocking IPC client embedded inside `numkit_files`, `numkit_inspector`, and `numkit_figure`
-/// when launched from `IdeApp` via `--ide-connect <endpoint>`.
+/// Non-blocking IPC client embedded inside `numkit_filesystem`, `numkit_workspace`, `numkit_figures`, and
+/// `numkit_terminal` when launched from `IdeApp` via `--ide-connect <endpoint>`.
 class IdeCompanionClient {
 public:
     using WakeFn = keel::Function<void()>;
@@ -199,6 +275,11 @@ public:
     bool sendCwdVisited(keel::StringRef dir);
     bool sendRequestRestartEngine();
     bool sendMutateSearchPath(keel::StringRef dir, bool is_add, bool include_subfolders);
+    bool sendTerminalEval(keel::StringRef code);
+    bool sendTerminalInterrupt();
+    bool sendTerminalClear();
+    bool sendTerminalSetAutoPaste(bool enabled);
+    bool sendTerminalSetZoom(keel::f32 zoom);
 
 private:
     static void onIpcWake(void* user_data) noexcept;

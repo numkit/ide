@@ -29,8 +29,8 @@ struct FiguresGalleryCallbacks {
 };
 
 /// Shared live thumbnail gallery of open engine figures, reused with zero duplication between
-/// the docked `Figures Preview` sidebar (`compact_layout = true`) and the `Figures` root overview
-/// page inside `FigureView` (`compact_layout = false`).
+/// the docked `Figures` sidebar (`compact_layout = true`) and the `Figures` root overview
+/// page inside `FiguresView` (`compact_layout = false`).
 class FiguresGalleryWidget {
 public:
     explicit FiguresGalleryWidget(keel::u32 default_columns = 1u) noexcept

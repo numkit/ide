@@ -16,7 +16,7 @@ struct FiguresPanelCallbacks {
     keel::Function<void(keel::i32 fig_node_id)> on_open_window{};
 };
 
-/// Dockable `Figures Preview` panel delegating to the shared `FiguresGalleryWidget` (`compact_layout = true`).
+/// Dockable `Figures` panel delegating to the shared `FiguresGalleryWidget` (`compact_layout = true`).
 class FiguresPanel {
 public:
     FiguresPanel() = default;

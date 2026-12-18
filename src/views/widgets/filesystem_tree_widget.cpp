@@ -1,4 +1,4 @@
-#include <numkit/ide/views/panels/current_folder_panel.hpp>
+#include <numkit/ide/views/widgets/filesystem_tree_widget.hpp>
 
 #include <guikit/actions/button.hpp>
 #include <guikit/actions/menu_button.hpp>
@@ -142,29 +142,29 @@ namespace {
     return !name.empty() && name[0] == '.';
 }
 
-[[nodiscard]] keel::StringRef folderSortKeyLabel(FolderSortKey key) noexcept {
+[[nodiscard]] keel::StringRef filesystemSortKeyLabel(FilesystemSortKey key) noexcept {
     switch (key) {
-        case FolderSortKey::DateModified: return "Date Modified";
-        case FolderSortKey::Type:         return "Type";
-        case FolderSortKey::Size:         return "Size";
-        case FolderSortKey::Name:
-        default:                          return "Name";
+        case FilesystemSortKey::DateModified: return "Date Modified";
+        case FilesystemSortKey::Type:         return "Type";
+        case FilesystemSortKey::Size:         return "Size";
+        case FilesystemSortKey::Name:
+        default:                              return "Name";
     }
 }
 
-[[nodiscard]] keel::StringRef folderGroupModeLabel(FolderGroupMode mode) noexcept {
+[[nodiscard]] keel::StringRef filesystemGroupModeLabel(FilesystemGroupMode mode) noexcept {
     switch (mode) {
-        case FolderGroupMode::Type: return "Type";
-        case FolderGroupMode::Size: return "Size";
-        case FolderGroupMode::None:
-        default:                    return "None";
+        case FilesystemGroupMode::Type: return "Type";
+        case FilesystemGroupMode::Size: return "Size";
+        case FilesystemGroupMode::None:
+        default:                        return "None";
     }
 }
 
 [[nodiscard]] bool compareNodes(
     const CachedDirNode& a,
     const CachedDirNode& b,
-    FolderSortKey sort_key,
+    FilesystemSortKey sort_key,
     bool sort_asc
 ) noexcept {
     // Folders always precede files regardless of sort column or direction
@@ -174,12 +174,12 @@ namespace {
 
     keel::i32 cmp = 0;
     switch (sort_key) {
-        case FolderSortKey::DateModified:
+        case FilesystemSortKey::DateModified:
             if (a.mtime_ns != b.mtime_ns) {
                 cmp = (a.mtime_ns < b.mtime_ns) ? -1 : 1;
             }
             break;
-        case FolderSortKey::Type:
+        case FilesystemSortKey::Type:
             if (!a.is_dir) {
                 cmp = keel::ascii_compare_ignore_case(
                     keel::path_extension(a.name.as_ref()),
@@ -187,12 +187,12 @@ namespace {
                 );
             }
             break;
-        case FolderSortKey::Size:
+        case FilesystemSortKey::Size:
             if (!a.is_dir && a.size_bytes != b.size_bytes) {
                 cmp = (a.size_bytes < b.size_bytes) ? -1 : 1;
             }
             break;
-        case FolderSortKey::Name:
+        case FilesystemSortKey::Name:
         default:
             break;
     }
@@ -203,8 +203,8 @@ namespace {
     return sort_asc ? (cmp < 0) : (cmp > 0);
 }
 
-[[nodiscard]] keel::usize classifyGroupBucket(const CachedDirNode& n, FolderGroupMode mode) noexcept {
-    if (mode == FolderGroupMode::Type) {
+[[nodiscard]] keel::usize classifyGroupBucket(const CachedDirNode& n, FilesystemGroupMode mode) noexcept {
+    if (mode == FilesystemGroupMode::Type) {
         if (n.is_dir) return 0u;
         const keel::StringRef ext = keel::path_extension(n.name.as_ref());
         if (keel::ascii_equals_ignore_case(ext, ".m") || keel::ascii_equals_ignore_case(ext, ".nk")) {
@@ -221,7 +221,7 @@ namespace {
         }
         return 4u;
     }
-    if (mode == FolderGroupMode::Size) {
+    if (mode == FilesystemGroupMode::Size) {
         if (n.is_dir) return 0u;
         if (n.size_bytes == 0ULL) return 1u;
         if (n.size_bytes < 100ULL * 1024ULL) return 2u;
@@ -231,8 +231,8 @@ namespace {
     return 0u;
 }
 
-[[nodiscard]] keel::StringRef groupBucketTitle(FolderGroupMode mode, keel::usize bucket) noexcept {
-    if (mode == FolderGroupMode::Type) {
+[[nodiscard]] keel::StringRef groupBucketTitle(FilesystemGroupMode mode, keel::usize bucket) noexcept {
+    if (mode == FilesystemGroupMode::Type) {
         switch (bucket) {
             case 0u: return "Folders";
             case 1u: return "Scripts";
@@ -273,7 +273,7 @@ void collectEntries(keel::StringRef dir_path, keel::Array<keel::Arc<CachedDirNod
     }));
 
     keel::sort(out.begin(), out.end(), [](const keel::Arc<CachedDirNode>& a, const keel::Arc<CachedDirNode>& b) {
-        return compareNodes(*a, *b, FolderSortKey::Name, true);
+        return compareNodes(*a, *b, FilesystemSortKey::Name, true);
     });
 }
 
@@ -329,12 +329,12 @@ void restoreExpandedDirs(
 
 } // namespace
 
-void CurrentFolderPanel::populateDirectory(CachedDirNode& dir_node) const {
+void FilesystemTreeWidget::populateDirectory(CachedDirNode& dir_node) const {
     collectEntries(dir_node.full_path.as_ref(), dir_node.children);
     dir_node.loaded = true;
 }
 
-void CurrentFolderPanel::expandAncestorsForReveal(
+void FilesystemTreeWidget::expandAncestorsForReveal(
     keel::Array<keel::Arc<CachedDirNode>>& nodes,
     keel::StringRef target_norm
 ) const {
@@ -350,7 +350,7 @@ void CurrentFolderPanel::expandAncestorsForReveal(
     }
 }
 
-void CurrentFolderPanel::revealFile(keel::StringRef full_path, keel::StringRef await_root_dir) {
+void FilesystemTreeWidget::revealFile(keel::StringRef full_path, keel::StringRef await_root_dir) {
     if (full_path.empty()) {
         return;
     }
@@ -359,7 +359,7 @@ void CurrentFolderPanel::revealFile(keel::StringRef full_path, keel::StringRef a
     m_filter.clear();
 }
 
-void CurrentFolderPanel::reloadRootPreservingExpansion(keel::StringRef extra_expand_path) {
+void FilesystemTreeWidget::reloadRootPreservingExpansion(keel::StringRef extra_expand_path) {
     keel::Array<keel::String> expanded_paths;
     gatherExpandedDirs(m_rootChildren, expanded_paths);
     if (!extra_expand_path.empty() && !containsPath(expanded_paths, extra_expand_path)) {
@@ -372,7 +372,7 @@ void CurrentFolderPanel::reloadRootPreservingExpansion(keel::StringRef extra_exp
     m_needsReload = false;
 }
 
-void CurrentFolderPanel::syncToCwd(keel::StringRef cwd) {
+void FilesystemTreeWidget::syncToCwd(keel::StringRef cwd) {
     keel::String norm = cwd.empty() ? keel::String{} : keel::path_normalize(cwd);
     if (norm.empty()) {
         if (auto cur = keel::fs_current_dir(); cur.is_ok()) {
@@ -394,20 +394,20 @@ void CurrentFolderPanel::syncToCwd(keel::StringRef cwd) {
     }
 }
 
-void CurrentFolderPanel::syncToCwdIfNeeded(const EngineSession& session) {
+void FilesystemTreeWidget::syncToCwdIfNeeded(const EngineSession& session) {
     if (m_syncedCwdRev != session.cwdRevision() || m_needsReload || m_rootPath.empty()) {
         m_syncedCwdRev = session.cwdRevision();
         syncToCwd(session.cwd());
     }
 }
 
-void CurrentFolderPanel::render(
+void FilesystemTreeWidget::render(
     guikit::Context& ui,
     EngineSession& session,
     OpenFileCallback on_open_file,
     RunScriptCallback on_run_script,
     bool modal_layout,
-    keel::FunctionRef<void()> on_open_files_modal,
+    keel::FunctionRef<void()> on_open_filesystem,
     keel::FunctionRef<void()> on_fs_mutated,
     keel::FunctionRef<void(keel::StringRef)> on_cwd_changed
 ) {
@@ -417,7 +417,7 @@ void CurrentFolderPanel::render(
         enum class Kind : keel::u8 {
             None = 0,
             SetCwd,
-            OpenFilesModal,
+            OpenFilesystem,
             OpenFile,
             RunFile,
             LoadMat,
@@ -448,21 +448,21 @@ void CurrentFolderPanel::render(
             keel::discard(show_sub.Checkbox("Hidden Files", m_showHiddenFiles, {.keepOpen = true}));
         }
         if (auto sort_sub = menu.SubMenu(sort_label)) {
-            keel::discard(sort_sub.Radio("Name", m_sortKey, FolderSortKey::Name));
-            keel::discard(sort_sub.Radio("Date Modified", m_sortKey, FolderSortKey::DateModified));
-            keel::discard(sort_sub.Radio("Type", m_sortKey, FolderSortKey::Type));
-            keel::discard(sort_sub.Radio("Size", m_sortKey, FolderSortKey::Size));
+            keel::discard(sort_sub.Radio("Name", m_sortKey, FilesystemSortKey::Name));
+            keel::discard(sort_sub.Radio("Date Modified", m_sortKey, FilesystemSortKey::DateModified));
+            keel::discard(sort_sub.Radio("Type", m_sortKey, FilesystemSortKey::Type));
+            keel::discard(sort_sub.Radio("Size", m_sortKey, FilesystemSortKey::Size));
             sort_sub.Separator();
             keel::discard(sort_sub.Radio("Ascending", m_sortAsc, true));
             keel::discard(sort_sub.Radio("Descending", m_sortAsc, false));
         }
         if (auto grp_sub = menu.SubMenu("Group By")) {
-            if (grp_sub.Item("Stop Grouping", {.disabled = (m_groupMode == FolderGroupMode::None)})) {
-                m_groupMode = FolderGroupMode::None;
+            if (grp_sub.Item("Stop Grouping", {.disabled = (m_groupMode == FilesystemGroupMode::None)})) {
+                m_groupMode = FilesystemGroupMode::None;
             }
             grp_sub.Separator();
-            keel::discard(grp_sub.Radio("Type", m_groupMode, FolderGroupMode::Type));
-            keel::discard(grp_sub.Radio("Size", m_groupMode, FolderGroupMode::Size));
+            keel::discard(grp_sub.Radio("Type", m_groupMode, FilesystemGroupMode::Type));
+            keel::discard(grp_sub.Radio("Size", m_groupMode, FilesystemGroupMode::Size));
         }
     };
 
@@ -550,32 +550,32 @@ void CurrentFolderPanel::render(
                 }
 
                 if (auto sort_menu = guikit::MenuButton(ui, {
-                    .text = ui.Format("Sort: {}", folderSortKeyLabel(m_sortKey)),
+                    .text = ui.Format("Sort: {}", filesystemSortKeyLabel(m_sortKey)),
                     .trailingIcon = guikit::Icon::ChevronDown(),
                     .tooltip = "Sort files and folders",
                     .size = guikit::UiSize::Sm,
                     .style = guikit::ButtonStyle::Ghost
                 })) {
-                    keel::discard(sort_menu.Radio("Name", m_sortKey, FolderSortKey::Name));
-                    keel::discard(sort_menu.Radio("Date Modified", m_sortKey, FolderSortKey::DateModified));
-                    keel::discard(sort_menu.Radio("Type", m_sortKey, FolderSortKey::Type));
-                    keel::discard(sort_menu.Radio("Size", m_sortKey, FolderSortKey::Size));
+                    keel::discard(sort_menu.Radio("Name", m_sortKey, FilesystemSortKey::Name));
+                    keel::discard(sort_menu.Radio("Date Modified", m_sortKey, FilesystemSortKey::DateModified));
+                    keel::discard(sort_menu.Radio("Type", m_sortKey, FilesystemSortKey::Type));
+                    keel::discard(sort_menu.Radio("Size", m_sortKey, FilesystemSortKey::Size));
                     sort_menu.Separator();
                     keel::discard(sort_menu.Radio("Ascending", m_sortAsc, true));
                     keel::discard(sort_menu.Radio("Descending", m_sortAsc, false));
                 }
 
                 if (auto grp_menu = guikit::MenuButton(ui, {
-                    .text = ui.Format("Group: {}", folderGroupModeLabel(m_groupMode)),
+                    .text = ui.Format("Group: {}", filesystemGroupModeLabel(m_groupMode)),
                     .trailingIcon = guikit::Icon::ChevronDown(),
                     .tooltip = "Group files by category or size",
                     .size = guikit::UiSize::Sm,
                     .style = guikit::ButtonStyle::Ghost
                 })) {
-                    keel::discard(grp_menu.Radio("None", m_groupMode, FolderGroupMode::None));
+                    keel::discard(grp_menu.Radio("None", m_groupMode, FilesystemGroupMode::None));
                     grp_menu.Separator();
-                    keel::discard(grp_menu.Radio("Type", m_groupMode, FolderGroupMode::Type));
-                    keel::discard(grp_menu.Radio("Size", m_groupMode, FolderGroupMode::Size));
+                    keel::discard(grp_menu.Radio("Type", m_groupMode, FilesystemGroupMode::Type));
+                    keel::discard(grp_menu.Radio("Size", m_groupMode, FilesystemGroupMode::Size));
                 }
 
                 if (!m_errorMsg.empty()) {
@@ -606,7 +606,7 @@ void CurrentFolderPanel::render(
         // ── 2. Persistent Column Header (`Name` always visible + optional `Show` columns) ──
         const bool has_extra_cols = m_showDateModified || m_showType || m_showSize;
         guikit::TableColumn cols[4]{};
-        FolderSortKey col_keys[4]{};
+        FilesystemSortKey col_keys[4]{};
         keel::usize col_count = 0u;
         cols[col_count] = {
             .title = "Name",
@@ -616,7 +616,7 @@ void CurrentFolderPanel::render(
             .sortable = true,
             .resizable = has_extra_cols
         };
-        col_keys[col_count++] = FolderSortKey::Name;
+        col_keys[col_count++] = FilesystemSortKey::Name;
 
         if (m_showDateModified) {
             cols[col_count] = {
@@ -625,7 +625,7 @@ void CurrentFolderPanel::render(
                 .minWidth = 84.0f,
                 .sortable = true
             };
-            col_keys[col_count++] = FolderSortKey::DateModified;
+            col_keys[col_count++] = FilesystemSortKey::DateModified;
         }
         if (m_showType) {
             cols[col_count] = {
@@ -634,7 +634,7 @@ void CurrentFolderPanel::render(
                 .minWidth = 56.0f,
                 .sortable = true
             };
-            col_keys[col_count++] = FolderSortKey::Type;
+            col_keys[col_count++] = FilesystemSortKey::Type;
         }
         if (m_showSize) {
             cols[col_count] = {
@@ -644,7 +644,7 @@ void CurrentFolderPanel::render(
                 .align = guikit::Alignment::End,
                 .sortable = true
             };
-            col_keys[col_count++] = FolderSortKey::Size;
+            col_keys[col_count++] = FilesystemSortKey::Size;
         }
 
         keel::i32 bound_sort_col = -1;
@@ -713,7 +713,7 @@ void CurrentFolderPanel::render(
 
             keel::Array<keel::usize> rev_root_order;
             collectSortedVisible(m_rootChildren, rev_root_order);
-            if (m_groupMode == FolderGroupMode::None) {
+            if (m_groupMode == FilesystemGroupMode::None) {
                 for (keel::usize ri = 0u; ri < rev_root_order.size(); ++ri) {
                     scanNode(scanNode, *m_rootChildren[rev_root_order[ri]]);
                 }
@@ -1023,7 +1023,7 @@ void CurrentFolderPanel::render(
             keel::Array<keel::usize> root_order;
             collectSortedVisible(m_rootChildren, root_order);
 
-            if (m_groupMode == FolderGroupMode::None) {
+            if (m_groupMode == FilesystemGroupMode::None) {
                 for (keel::usize ri = 0u; ri < root_order.size(); ++ri) {
                     emitNodeEntry(emitNodeEntry, *m_rootChildren[root_order[ri]]);
                 }
@@ -1117,41 +1117,41 @@ void CurrentFolderPanel::render(
 
         ui.PushId("cf_bg_menu");
         if (auto bg_menu = guikit::ContextMenuOnRightClick(ui, body_res, {.size = guikit::UiSize::Sm})) {
-            if (!modal_layout && on_open_files_modal) {
-                if (bg_menu.Item("Open in Files Browser", {.icon = guikit::Icon::Folder()})) {
-                    action.kind = PendingAction::Kind::OpenFilesModal;
+            if (!modal_layout && on_open_filesystem) {
+                if (bg_menu.Item("Open Filesystem", {.icon = guikit::Icon::Folder()})) {
+                    action.kind = PendingAction::Kind::OpenFilesystem;
                 }
                 bg_menu.Separator();
             }
             const bool root_exact_on_path = !m_rootPath.empty() && session.isDirOnSearchPath(m_rootPath.as_ref());
             const bool root_any_on_path = !m_rootPath.empty() && session.hasSubtreeOnSearchPath(m_rootPath.as_ref());
-            if (auto add_root_sub = bg_menu.SubMenu("Add Current Folder to Path", {
+            if (auto add_root_sub = bg_menu.SubMenu("Add Working Directory to Path", {
                 .icon = guikit::Icon::Plus(),
                 .disabled = m_rootPath.empty()
             })) {
-                if (add_root_sub.Item("Current Folder", {.checked = root_exact_on_path, .hasCheck = true})) {
+                if (add_root_sub.Item("Working Directory", {.checked = root_exact_on_path, .hasCheck = true})) {
                     action.kind = PendingAction::Kind::AddPathDir;
                     action.path = m_rootPath.clone();
                 }
-                if (add_root_sub.Item("Current Folder and Subfolders")) {
+                if (add_root_sub.Item("Working Directory and Subfolders")) {
                     action.kind = PendingAction::Kind::AddPathSubfolders;
                     action.path = m_rootPath.clone();
                 }
             }
-            if (auto rm_root_sub = bg_menu.SubMenu("Remove Current Folder from Path", {
+            if (auto rm_root_sub = bg_menu.SubMenu("Remove Working Directory from Path", {
                 .disabled = m_rootPath.empty() || !root_any_on_path
             })) {
-                if (rm_root_sub.Item("Current Folder", {.disabled = !root_exact_on_path})) {
+                if (rm_root_sub.Item("Working Directory", {.disabled = !root_exact_on_path})) {
                     action.kind = PendingAction::Kind::RemovePathDir;
                     action.path = m_rootPath.clone();
                 }
-                if (rm_root_sub.Item("Current Folder and Subfolders", {.disabled = !root_any_on_path})) {
+                if (rm_root_sub.Item("Working Directory and Subfolders", {.disabled = !root_any_on_path})) {
                     action.kind = PendingAction::Kind::RemovePathSubfolders;
                     action.path = m_rootPath.clone();
                 }
             }
             bg_menu.Separator();
-            if (bg_menu.Item("Open Current Folder in Explorer", {
+            if (bg_menu.Item("Open Working Directory in Explorer", {
                 .icon = guikit::Icon::ExternalLink(),
                 .disabled = m_rootPath.empty() || !guikit::SupportsFileManagerReveal(ui)
             })) {
@@ -1439,9 +1439,9 @@ void CurrentFolderPanel::render(
 
     // Apply deferred action safely outside tree iteration
     switch (action.kind) {
-        case PendingAction::Kind::OpenFilesModal:
-            if (on_open_files_modal) {
-                on_open_files_modal();
+        case PendingAction::Kind::OpenFilesystem:
+            if (on_open_filesystem) {
+                on_open_filesystem();
             }
             break;
         case PendingAction::Kind::SetCwd: {

@@ -173,7 +173,7 @@ bool WorkspaceTableWidget::renderTable(
             pending_inspect = entry.name.clone();
         }
         if (on_inspect_in_window) {
-            if (menu.Item("Inspect in New Window", {
+            if (menu.Item("Open in Separate Window", {
                 .icon = guikit::Icon::ExternalLink(),
                 .disabled = !connected
             })) {
@@ -306,7 +306,7 @@ bool WorkspaceTableWidget::renderTable(
                                 ui.IsRightMouseClicked();
         if (auto body_menu = guikit::ContextMenuOnRightClick(ui, body_res, {.size = guikit::UiSize::Sm})) {
             if (!inspector_layout && on_inspect) {
-                if (body_menu.Item("Open in Inspector", {
+                if (body_menu.Item("Open Workspace", {
                     .icon = guikit::Icon::Table(),
                     .disabled = !connected
                 })) {

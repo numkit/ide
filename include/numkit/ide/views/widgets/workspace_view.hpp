@@ -33,7 +33,7 @@ struct InspectorDepthCache {
     keel::Array<InspectorChildOption> children{};
 };
 
-/// Active variable inspection session rendered inside either the IDE modal or standalone `numkit_inspector.exe`.
+/// Active variable inspection session rendered inside either `WorkspaceModal` or standalone `numkit_workspace`.
 struct InspectorDocument {
     InspectorDocument() = default;
     ~InspectorDocument() noexcept {
@@ -74,8 +74,8 @@ struct InspectorDocument {
     }
 };
 
-/// Host-supplied chrome and action callbacks for `VariableInspectorView`.
-struct InspectorViewOptions {
+/// Host-supplied chrome and action callbacks for `WorkspaceView`.
+struct WorkspaceViewOptions {
     bool show_title_bar = true;          ///< Render top 34 dp title bar (false when OS provides system title bar)
     bool bind_to_window = false;         ///< Bind title bar drag / maximize / OS window controls to host MainWindow
     bool show_var_switcher = true;
@@ -94,18 +94,18 @@ struct InspectorViewOptions {
     keel::FunctionRef<void()> on_restart_engine{};
 };
 
-/// Shared Variable Inspector UI view (zero host dependency: runs inside both `guikit::Modal` and `guikit::MainWindow`).
-class VariableInspectorView {
+/// Shared interactive Workspace & Variable Inspector view (zero host dependency: runs inside both `WorkspaceModal` and `numkit_workspace`).
+class WorkspaceView {
 public:
-    VariableInspectorView() = default;
-    ~VariableInspectorView() noexcept {
+    WorkspaceView() = default;
+    ~WorkspaceView() noexcept {
         if (m_alive) {
             *m_alive = false;
         }
     }
 
-    VariableInspectorView(const VariableInspectorView&) = delete;
-    VariableInspectorView& operator=(const VariableInspectorView&) = delete;
+    WorkspaceView(const WorkspaceView&) = delete;
+    WorkspaceView& operator=(const WorkspaceView&) = delete;
 
     /// Opens the root Workspace overview table inside the inspector.
     void openWorkspace();
@@ -126,7 +126,7 @@ public:
     void render(
         guikit::Context& ui,
         EngineSession& session,
-        const InspectorViewOptions& opts = {}
+        const WorkspaceViewOptions& opts = {}
     );
 
     [[nodiscard]] bool isWorkspaceRoot() const noexcept { return m_workspaceRootActive && m_doc == nullptr; }
@@ -198,7 +198,7 @@ public:
         m_listColsMask = (mask & kAllVarTableColMask);
     }
 
-    /// Builds window/header title such as `"Inspector V"` or `"Inspector s.arr(2).mat"`.
+    /// Builds window/header title such as `"NumKit Workspace"` or `"NumKit — Workspace (s.arr(2).mat)"`.
     [[nodiscard]] keel::String buildWindowTitle() const;
 
 private:

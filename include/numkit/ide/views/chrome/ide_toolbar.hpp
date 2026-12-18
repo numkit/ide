@@ -13,7 +13,7 @@
 
 namespace numkit::ide {
 
-/// Display host window type for Variable Inspector and Figure windows inside `IdeApp`.
+/// Display host window type for `Filesystem`, `Workspace`, and `Figures` surfaces inside `IdeApp`.
 enum class IdeSurfaceMode : keel::u8 {
     ModalDialog = 0u,
     SeparateWindow = 1u,
@@ -21,14 +21,15 @@ enum class IdeSurfaceMode : keel::u8 {
 
 /// Visibility and appearance toggles bound to the `View` menu inside `IdeToolbar`.
 struct IdeViewToggles {
-    bool* show_files = nullptr;
+    bool* show_filesystem = nullptr;
     bool* show_workspace = nullptr;
     bool* show_figures = nullptr;
-    bool* show_command = nullptr;
+    bool* show_terminal = nullptr;
     bool* auto_open_figures = nullptr;
-    IdeSurfaceMode* inspect_mode = nullptr;
-    IdeSurfaceMode* figure_mode = nullptr;
-    IdeSurfaceMode* files_mode = nullptr;
+    IdeSurfaceMode* workspace_mode = nullptr;
+    IdeSurfaceMode* figures_mode = nullptr;
+    IdeSurfaceMode* filesystem_mode = nullptr;
+    IdeSurfaceMode* terminal_mode = nullptr;
     guikit::ThemePreset theme_preset = guikit::ThemePreset::Dark;
     guikit::SyntaxPreset syntax_preset = guikit::SyntaxPreset::Auto;
     guikit::EditorScrollbarMode editor_scrollbar_mode = guikit::EditorScrollbarMode::Standard;
@@ -41,7 +42,8 @@ struct IdeViewToggles {
 struct IdeEngineToggles {
     bool* stop_on_error = nullptr;
     bool* auto_open_paused_file = nullptr;
-    bool* console_auto_execute_paste = nullptr;
+    bool* change_folder_on_run = nullptr;
+    bool* terminal_auto_execute_paste = nullptr;
 };
 
 /// Action callbacks dispatched by `IdeToolbar` menus and embedded control widgets.
@@ -61,13 +63,15 @@ struct IdeToolbarCallbacks {
     keel::Function<void(WireDebugAction action)> on_debug_action{};
     keel::Function<void(keel::StringRef current_dir)> on_open_virtual_folder_picker{};
     keel::Function<void(keel::StringRef new_dir)> on_cwd_changed{};
-    keel::Function<void()> on_open_inspector{};
+    keel::Function<void()> on_open_workspace{};
     keel::Function<void()> on_open_figures{};
-    keel::Function<void()> on_open_files{};
+    keel::Function<void()> on_open_filesystem{};
+    keel::Function<void()> on_open_terminal{};
     keel::Function<void(bool enabled)> on_select_auto_open_figures{};
-    keel::Function<void(IdeSurfaceMode mode)> on_select_inspect_mode{};
-    keel::Function<void(IdeSurfaceMode mode)> on_select_figure_mode{};
-    keel::Function<void(IdeSurfaceMode mode)> on_select_files_mode{};
+    keel::Function<void(IdeSurfaceMode mode)> on_select_workspace_mode{};
+    keel::Function<void(IdeSurfaceMode mode)> on_select_figures_mode{};
+    keel::Function<void(IdeSurfaceMode mode)> on_select_filesystem_mode{};
+    keel::Function<void(IdeSurfaceMode mode)> on_select_terminal_mode{};
     keel::Function<void(guikit::ThemePreset preset)> on_select_theme{};
     keel::Function<void(guikit::SyntaxPreset preset)> on_select_syntax_theme{};
     keel::Function<void(guikit::EditorScrollbarMode mode)> on_select_editor_scrollbar_mode{};
@@ -95,9 +99,10 @@ public:
     [[nodiscard]] WorkingDirBar& workingDirBar() noexcept { return m_workingDirBar; }
     [[nodiscard]] const WorkingDirBar& workingDirBar() const noexcept { return m_workingDirBar; }
 
-    [[nodiscard]] guikit::Id inspectorButtonId() const noexcept { return m_inspectorBtnId; }
-    [[nodiscard]] guikit::Id figureButtonId() const noexcept { return m_figureBtnId; }
-    [[nodiscard]] guikit::Id filesButtonId() const noexcept { return m_filesBtnId; }
+    [[nodiscard]] guikit::Id workspaceButtonId() const noexcept { return m_workspaceBtnId; }
+    [[nodiscard]] guikit::Id figuresButtonId() const noexcept { return m_figuresBtnId; }
+    [[nodiscard]] guikit::Id filesystemButtonId() const noexcept { return m_filesystemBtnId; }
+    [[nodiscard]] guikit::Id terminalButtonId() const noexcept { return m_terminalBtnId; }
     [[nodiscard]] guikit::Id leftSidebarButtonId() const noexcept { return m_leftSidebarBtnId; }
     [[nodiscard]] guikit::Id bottomPanelButtonId() const noexcept { return m_bottomPanelBtnId; }
     [[nodiscard]] guikit::Id rightSidebarButtonId() const noexcept { return m_rightSidebarBtnId; }
@@ -105,9 +110,10 @@ public:
 private:
     RunControlsBar m_runControls{};
     WorkingDirBar m_workingDirBar{};
-    guikit::Id m_inspectorBtnId{};
-    guikit::Id m_figureBtnId{};
-    guikit::Id m_filesBtnId{};
+    guikit::Id m_workspaceBtnId{};
+    guikit::Id m_figuresBtnId{};
+    guikit::Id m_filesystemBtnId{};
+    guikit::Id m_terminalBtnId{};
     guikit::Id m_leftSidebarBtnId{};
     guikit::Id m_bottomPanelBtnId{};
     guikit::Id m_rightSidebarBtnId{};

@@ -16,7 +16,7 @@ namespace numkit::ide {
 
 /// Shared interactive Workspace variable table (filtering, column sorting, header/body/row context menus,
 /// and variable rename modal), reused across both the docked `WorkspacePanel` (`inspector_layout = false`)
-/// and the root `Workspace` page inside `VariableInspectorView` (`inspector_layout = true`).
+/// and the root `Workspace` page inside `WorkspaceView` (`inspector_layout = true`).
 class WorkspaceTableWidget {
 public:
     using SortKey = VarTableSortKey;
