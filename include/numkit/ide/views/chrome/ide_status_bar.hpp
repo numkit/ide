@@ -9,17 +9,14 @@
 
 namespace numkit::ide {
 
-/// Bottom IDE status bar showing engine connection state, workspace footprint, CWD, frame metrics, and backend.
+/// Bottom IDE status bar showing engine state/telemetry on the left and UI frame metrics on the right.
 class IdeStatusBar {
 public:
     void render(
         guikit::Context& ui,
         const EngineSession& session,
         guikit::MainWindow* window,
-        keel::StringRef backend_summary,
-        keel::FunctionRef<void()> on_restart_engine = {},
-        keel::FunctionRef<void()> on_open_workspace = {},
-        keel::FunctionRef<void()> on_open_filesystem = {}
+        keel::FunctionRef<void()> on_restart_engine = {}
     ) const;
 };
 

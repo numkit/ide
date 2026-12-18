@@ -1319,7 +1319,7 @@ int main() {
         CHECK(pumpUntil(drv, app, [&]() {
             return app.session().isDebugPaused() &&
                    app.session().debugState().line == 2u &&
-                   drv.Exists("Paused (Debug)");
+                   drv.ContainsText("Engine: Paused");
         }));
         CHECK(!drv.Exists("Call Stack"));
         CHECK(!drv.Exists("Watches"));
@@ -1355,7 +1355,10 @@ int main() {
         app.session().debugStep({.action = WireDebugAction::Continue});
         CHECK(pumpUntil(drv, app, [&]() {
             return !app.session().isDebugPaused() && !app.session().isBusy() &&
-                   drv.Exists("B") && drv.Exists("Engine Connected (IPC)");
+                   drv.Exists("B") &&
+                   drv.ContainsText("Engine: Idle") &&
+                   drv.ContainsText("CPU:") &&
+                   drv.ContainsText("RAM:");
         }));
 
         // Command Window: unified MATLAB-style surface (single output+input area, no split input/Run button),
@@ -5235,7 +5238,7 @@ int main() {
             CHECK(!app.workspaceModal().isOpen());
             CHECK(!app.workspaceModal().view().hasTarget());
 
-            // 23h. Direct entry points: `View -> Open Variable Inspector` and clickable `N vars (...)` in IdeStatusBar
+            // 23h. Direct entry point: `View -> Open Workspace`, and cleaned IdeStatusBar shows only engine telemetry (no vars / backend)
             CHECK(drv.Click("View"));
             drv.Settle(2u);
             CHECK(drv.Exists("Open Workspace"));
@@ -5247,21 +5250,10 @@ int main() {
             drv.Settle(2u);
             CHECK(!app.workspaceModal().isOpen());
 
-            guikit::Rect status_vars_r{};
-            for (const guikit::FoundText& ft : drv.RenderedTexts()) {
-                if (ft.Text().contains(" vars (")) {
-                    status_vars_r = ft.bounds;
-                    break;
-                }
-            }
-            CHECK(status_vars_r.w > 1.0f);
-            drv.Click(status_vars_r.Center());
-            drv.Settle(2u);
-            CHECK(app.workspaceModal().isOpen());
-            CHECK(app.workspaceModal().view().isWorkspaceRoot());
-            drv.PressKey(guikit::Key::Escape);
-            drv.Settle(2u);
-            CHECK(!app.workspaceModal().isOpen());
+            CHECK(!drv.ContainsText(" vars ("));
+            CHECK(!drv.ContainsText("TestDriver"));
+            CHECK(drv.ContainsText("Engine: Idle | CPU:"));
+            CHECK(app.session().telemetry().ram_bytes > 0ULL);
         }
 
         // ── Test 24: Compact Toolbar Window Launchers `| [Inspector] [Figure] [Files] |`, Empty Figure Modal & FilesPanel ──
@@ -6939,8 +6931,91 @@ int main() {
         }
     }
 
+    // ── Test 32: Cleaned IdeStatusBar Live Engine Telemetry & GPU Format Contract ──
+    {
+        // 32a. Isolated IdeApp + live out-of-process ~450 ms CPU-heavy eval displays Busy + peak CPU > 0%,
+        //      settles back to Idle | CPU: 0.0%, and shows Engine: Disconnected + Restart Engine after stop().
+        {
+            IdeApp tel_app;
+            CHECK(tel_app.startEngine(numkit_exe.as_ref()));
+            guikit::TestDriver tel_drv({1360.0f, 840.0f});
+            tel_drv.Mount([&tel_app](guikit::Context& ui) {
+                tel_app.render(ui, nullptr);
+            }, 2u);
+
+            CHECK(pumpUntil(tel_drv, tel_app, [&]() {
+                return tel_app.session().isConnected() &&
+                       tel_app.session().telemetry().ram_bytes > 0ULL &&
+                       tel_drv.ContainsText("Engine: Idle | CPU: 0.0% | RAM:");
+            }, 5000ULL));
+
+            bool saw_busy_status = false;
+            keel::f32 peak_cpu = 0.0f;
+            keel::discard(tel_app.session().eval("tic_s32 = tic; while toc(tic_s32) < 0.45; [~, ~, ~] = svd(magic(90)); end"));
+            const keel::u64 busy_deadline = keel::monotonic_ms() + 10000ULL;
+            while (keel::monotonic_ms() < busy_deadline) {
+                tel_app.session().poll();
+                tel_drv.StepFrame();
+                if (tel_drv.ContainsText("Engine: Busy")) {
+                    saw_busy_status = true;
+                }
+                if (tel_app.session().telemetry().cpu_percent > peak_cpu) {
+                    peak_cpu = tel_app.session().telemetry().cpu_percent;
+                }
+                if (!tel_app.session().isBusy() && tel_app.session().telemetry().cpu_percent == 0.0f && peak_cpu > 0.0f) {
+                    break;
+                }
+                keel::sleep_ms(10ULL);
+            }
+            CHECK(saw_busy_status);
+            CHECK(peak_cpu > 0.0f);
+            CHECK(pumpUntil(tel_drv, tel_app, [&]() {
+                return !tel_app.session().isBusy() &&
+                       tel_app.session().telemetry().cpu_percent == 0.0f &&
+                       tel_app.session().telemetry().ram_bytes > 0ULL &&
+                       tel_drv.ContainsText("Engine: Idle | CPU: 0.0% | RAM:") &&
+                       !tel_drv.ContainsText("GPU:");
+            }, 4000ULL));
+
+            tel_app.session().stop();
+            tel_drv.Settle(2u);
+            CHECK(tel_drv.ContainsText("Engine: Disconnected"));
+            CHECK(tel_drv.Exists("Restart Engine"));
+        }
+
+        // 32b. In-memory IPC pair injecting `has_gpu = true` renders exact GPU segment in IdeStatusBar
+        {
+            keel::ipc::ChannelOptions opts{};
+            opts.magic = kIdeMagic;
+            auto pair = keel::ipc::IpcChannel::create_pair(opts);
+            CHECK(pair.is_ok());
+            if (pair.is_ok()) {
+                EngineSession gpu_sess;
+                IdeStatusBar gpu_bar;
+                gpu_sess.attachChannel(keel::move(pair.value().first));
+                EngineTelemetryEvent fake_tel;
+                fake_tel.cpu_percent = 62.5f;
+                fake_tel.ram_bytes = 512ULL * 1024ULL * 1024ULL;
+                fake_tel.has_gpu = true;
+                fake_tel.gpu_percent = 73.4f;
+                auto f = encode_engine_telemetry_evt(fake_tel);
+                CHECK(f.is_ok());
+                if (f.is_ok()) {
+                    CHECK(pair.value().second.send(f.value()).is_ok());
+                }
+                gpu_sess.poll();
+                guikit::TestDriver gpu_drv({1280.0f, 120.0f});
+                gpu_drv.Mount([&](guikit::Context& ui) {
+                    gpu_bar.render(ui, gpu_sess, nullptr);
+                }, 2u);
+                CHECK(gpu_drv.ContainsText("Engine: Idle | CPU: 62.5% | GPU: 73.4% | RAM: 512.0 MB"));
+                gpu_sess.stop();
+            }
+        }
+    }
+
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 31 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 32 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

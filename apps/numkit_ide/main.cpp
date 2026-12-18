@@ -85,7 +85,7 @@ int main(int argc, char* argv[]) {
     }));
 
     const keel::i32 exit_code = app.Run([&](guikit::Context& ui) {
-        ide.render(ui, &app, guikit::native::GetBackendSummary());
+        ide.render(ui, &app);
     });
     keel::discard(ide.saveSessionState(&app));
     return exit_code;

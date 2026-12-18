@@ -119,6 +119,7 @@ void splitSlashSegments(keel::StringRef norm, keel::Array<keel::StringRef>& out)
 } // namespace
 
 IdeApp::IdeApp() {
+    m_session.setTelemetryEnabled(true);
     ensureCompanionServerStarted();
     resetLayout();
 }
@@ -2031,6 +2032,7 @@ void IdeApp::render(
     guikit::MainWindow* window,
     keel::StringRef backend_summary
 ) {
+    keel::discard(backend_summary);
     m_activeWindow = window;
     applyPendingTheme(ui, window);
     if (window != nullptr) {
@@ -2042,6 +2044,10 @@ void IdeApp::render(
     }
     syncWorkspaceStatsScope();
     m_session.poll();
+    if (m_session.telemetryRevision() != m_lastObservedTelemetryRev) {
+        m_lastObservedTelemetryRev = m_session.telemetryRevision();
+        ui.RequestRepaint(1);
+    }
     syncObservedCwdChanges();
     if (const keel::String info_toast = m_editor.consumePendingInfoToast(); !info_toast.empty()) {
         keel::discard(guikit::ShowToast(ui, {
@@ -2605,20 +2611,11 @@ void IdeApp::render(
         auto restart_engine_fn = [this]() {
             keel::discard(startEngine());
         };
-        auto open_ws_fn = [this]() {
-            openWorkspace();
-        };
-        auto open_fs_fn = [this]() {
-            openFilesystem();
-        };
         m_statusBar.render(
             ui,
             m_session,
             window,
-            backend_summary,
-            keel::FunctionRef<void()>(restart_engine_fn),
-            keel::FunctionRef<void()>(open_ws_fn),
-            keel::FunctionRef<void()>(open_fs_fn)
+            keel::FunctionRef<void()>(restart_engine_fn)
         );
 
         // ── 5. Modals (Workspace, Figures, Filesystem & Folder Picker) ──────

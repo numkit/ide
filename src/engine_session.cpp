@@ -432,6 +432,9 @@ void EngineSession::attachChannel(keel::ipc::IpcChannel channel, WakeFn ui_wake)
     m_connected = m_channel.is_open();
     m_busy = false;
     m_lastError.clear();
+    if (m_connected && m_telemetryEnabled) {
+        sendTelemetrySubscription();
+    }
 }
 
 void EngineSession::stop() noexcept {
@@ -454,6 +457,9 @@ void EngineSession::stop() noexcept {
     m_connected = false;
     m_busy = false;
     m_activeEvalReqId = 0u;
+    m_lastTelemetryReqId = 0u;
+    m_telemetry = {};
+    ++m_telemetryRev;
     m_pendingEvalScriptFile.clear();
     m_clientEndpoint.clear();
     m_debugState = {};
@@ -551,6 +557,9 @@ void EngineSession::handleDisconnect(keel::StringRef reason) {
     m_externalBusy = false;
     m_externalDebugPaused = false;
     m_activeEvalReqId = 0u;
+    m_lastTelemetryReqId = 0u;
+    m_telemetry = {};
+    ++m_telemetryRev;
     m_pendingEvalScriptFile.clear();
     m_clientEndpoint.clear();
     if (m_debugState.paused) {
@@ -711,6 +720,33 @@ void EngineSession::setWorkspaceStatsScope(VarStatsScope scope) {
     m_workspaceStatsScope = scope;
     if (m_connected) {
         keel::discard(refreshWorkspace());
+    }
+}
+
+void EngineSession::sendTelemetrySubscription() {
+    if (!m_connected || !m_channel.is_open()) {
+        return;
+    }
+    const keel::u32 id = nextReqId();
+    m_lastTelemetryReqId = id;
+    if (auto f = encode_set_telemetry_req(id, m_telemetryEnabled); f.is_ok()) {
+        if (!m_channel.send(f.value()).is_ok()) {
+            handleDisconnect("Lost IPC connection");
+        }
+    }
+}
+
+void EngineSession::setTelemetryEnabled(bool enabled) {
+    if (m_telemetryEnabled == enabled) {
+        return;
+    }
+    m_telemetryEnabled = enabled;
+    if (!enabled) {
+        m_telemetry = {};
+        ++m_telemetryRev;
+    }
+    if (m_connected) {
+        sendTelemetrySubscription();
     }
 }
 
@@ -1785,7 +1821,19 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
             }
             break;
         }
+        case IdeMsgType::EngineTelemetryEvt: {
+            auto tel = decode_engine_telemetry_evt(frame.bytes());
+            if (tel.is_ok()) {
+                m_telemetry = tel.value();
+                ++m_telemetryRev;
+            }
+            break;
+        }
         case IdeMsgType::ErrorResp: {
+            if (m_lastTelemetryReqId != 0u && frame.request_id == m_lastTelemetryReqId) {
+                m_lastTelemetryReqId = 0u;
+                break;
+            }
             auto err = decode_error_resp(frame.bytes());
             const keel::StringRef msg = err.is_ok() ? err.value().message.as_ref() : keel::StringRef("Engine error");
             m_lastError = keel::String::from(msg);

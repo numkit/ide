@@ -49,6 +49,7 @@ enum class IdeMsgType : keel::u16 {
     ResolveDefinitionReq = 25u,
     GetSearchPathReq = 26u,
     ModifySearchPathReq = 27u,
+    SetTelemetryReq = 28u,
 
     // Responses & Push Events (Engine -> Client)
     PongResp = 101u,
@@ -72,6 +73,7 @@ enum class IdeMsgType : keel::u16 {
     FigureExportResp = 120u,
     ResolveDefinitionResp = 121u,
     SearchPathResp = 122u,
+    EngineTelemetryEvt = 123u,
     ErrorResp = 199u,
 };
 
@@ -629,6 +631,13 @@ struct SearchPathResponse {
     bool ok = true;
     keel::Array<keel::String> paths{};
     keel::String error_msg{};
+};
+
+struct EngineTelemetryEvent {
+    keel::f32 cpu_percent = 0.0f;
+    keel::u64 ram_bytes = 0u;
+    bool has_gpu = false;
+    keel::f32 gpu_percent = 0.0f;
 };
 
 enum class WireDebugAction : keel::u8 {
@@ -3574,6 +3583,47 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
         resp.paths.push_back(keel::String::from(p, alloc));
     }
     return resp;
+}
+
+// ── SetTelemetryReq / EngineTelemetryEvt ─────────────────────────────────────
+
+[[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_set_telemetry_req(
+    keel::u32 req_id,
+    bool enabled,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireWriter w(alloc);
+    w.write_bool(enabled);
+    return w.finish_frame(keel::to_underlying(IdeMsgType::SetTelemetryReq), req_id);
+}
+
+[[nodiscard]] inline keel::Result<bool> decode_set_telemetry_req(keel::ByteRef payload) noexcept {
+    keel::ipc::WireReader r(payload);
+    return r.read_bool();
+}
+
+[[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_engine_telemetry_evt(
+    const EngineTelemetryEvent& evt,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireWriter w(alloc);
+    w.write_f32(evt.cpu_percent);
+    w.write_u64(evt.ram_bytes);
+    w.write_bool(evt.has_gpu);
+    w.write_f32(evt.gpu_percent);
+    return w.finish_frame(keel::to_underlying(IdeMsgType::EngineTelemetryEvt), 0u);
+}
+
+[[nodiscard]] inline keel::Result<EngineTelemetryEvent> decode_engine_telemetry_evt(
+    keel::ByteRef payload
+) noexcept {
+    keel::ipc::WireReader r(payload);
+    EngineTelemetryEvent evt;
+    KEEL_TRY_ASSIGN(evt.cpu_percent, r.read_f32());
+    KEEL_TRY_ASSIGN(evt.ram_bytes, r.read_u64());
+    KEEL_TRY_ASSIGN(evt.has_gpu, r.read_bool());
+    KEEL_TRY_ASSIGN(evt.gpu_percent, r.read_f32());
+    return evt;
 }
 
 } // namespace numkit::ide

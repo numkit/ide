@@ -49,7 +49,7 @@ public:
     void render(
         guikit::Context& ui,
         guikit::MainWindow* window = nullptr,
-        keel::StringRef backend_summary = "Headless"
+        keel::StringRef backend_summary = {}
     );
 
     [[nodiscard]] EngineSession& session() noexcept { return m_session; }
@@ -281,6 +281,7 @@ private:
     keel::Array<keel::ChildProcess> m_terminalChildren{};
     guikit::MainWindow* m_activeWindow = nullptr;
     keel::u64 m_lastObservedCwdRev = 0u;
+    keel::u64 m_lastObservedTelemetryRev = 0u;
     keel::u64 m_lastBroadcastRecentDirsRev = 0u;
     keel::u64 m_lastBroadcastSearchPathsRev = 0u;
     bool m_termSyncInitialized = false;

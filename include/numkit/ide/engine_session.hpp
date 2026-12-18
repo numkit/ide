@@ -91,6 +91,11 @@ public:
     /// If already connected and the scope changes, sends an updated `GetWorkspaceReq`.
     void setWorkspaceStatsScope(VarStatsScope scope);
     [[nodiscard]] VarStatsScope workspaceStatsScope() const noexcept { return m_workspaceStatsScope; }
+    /// Enables or disables opt-in out-of-process engine CPU/GPU/RAM telemetry push events.
+    void setTelemetryEnabled(bool enabled);
+    [[nodiscard]] bool telemetryEnabled() const noexcept { return m_telemetryEnabled; }
+    [[nodiscard]] const EngineTelemetryEvent& telemetry() const noexcept { return m_telemetry; }
+    [[nodiscard]] keel::u64 telemetryRevision() const noexcept { return m_telemetryRev; }
     keel::u32 requestTile(const VarTileRequest& req, TileCallback on_done);
     keel::u32 requestStats(const VarStatsRequest& req, StatsCallback on_done);
     keel::u32 requestInspect(const InspectPathRequest& req, InspectCallback on_done);
@@ -185,6 +190,7 @@ private:
     static void onIpcWake(void* user_data) noexcept;
     void failAllPendingRequests(keel::StringRef reason);
     void handleDisconnect(keel::StringRef reason);
+    void sendTelemetrySubscription();
     void handleFrame(const keel::ipc::Frame& frame);
     [[nodiscard]] keel::u32 nextReqId() noexcept { return m_nextReqId++; }
 
@@ -251,6 +257,10 @@ private:
     keel::u32 m_activeEvalReqId = 0u;
     keel::u64 m_workspaceGen = 0u;
     VarStatsScope m_workspaceStatsScope = VarStatsScope::BasicOnly;
+    bool m_telemetryEnabled = false;
+    keel::u32 m_lastTelemetryReqId = 0u;
+    EngineTelemetryEvent m_telemetry{};
+    keel::u64 m_telemetryRev = 0u;
     keel::u64 m_cwdRev = 0u;
     keel::u64 m_userSearchPathRev = 0u;
     keel::u64 m_searchPathRev = 0u;
