@@ -132,6 +132,27 @@ int main(int argc, char* argv[]) {
     }
 
     numkit::ide::FilesystemView fs_view;
+    fs_view.setWatcherWakeCallback([&app]() {
+        app.WakeUp();
+    });
+    numkit::ide::FilesystemClipboard fs_clipboard{};
+    numkit::ide::IdeCompanionClient companion;
+    fs_view.tree().setSharedClipboard(
+        &fs_clipboard,
+        [&](const numkit::ide::FilesystemClipboard& clip) {
+            keel::discard(companion.sendFsClipboardChanged(clip));
+        }
+    );
+    fs_view.tree().setPathRelocatedCallback(
+        [&](keel::StringRef old_p, keel::StringRef new_p, bool is_dir) {
+            keel::discard(companion.sendFsPathRelocated(old_p, new_p, is_dir));
+        }
+    );
+    fs_view.tree().setPathDeletedCallback(
+        [&](keel::StringRef del_p, bool is_dir) {
+            keel::discard(companion.sendFsPathDeleted(del_p, is_dir));
+        }
+    );
     if (has_saved) {
         fs_view.tree().setShowDateModified(saved_session.filesystem_settings.show_date_modified);
         fs_view.tree().setShowType(saved_session.filesystem_settings.show_type);
@@ -156,7 +177,6 @@ int main(int argc, char* argv[]) {
         fs_view.revealFile(norm_rev.as_ref(), seed_dir.as_ref());
     }
 
-    numkit::ide::IdeCompanionClient companion;
     session.setSearchPathMutateDelegate([&](keel::StringRef dir, bool is_add, bool include_subfolders) {
         return companion.sendMutateSearchPath(dir, is_add, include_subfolders);
     });
@@ -191,6 +211,11 @@ int main(int argc, char* argv[]) {
                     fs_view.ownedWorkingDirBar().setRecentDirectories(snap.recent_dirs.as_ref());
                 }
                 session.syncConfiguredSearchPathsLocal(snap.user_search_paths.as_ref());
+                fs_clipboard.set(
+                    snap.fs_clipboard.op,
+                    snap.fs_clipboard.source_path.as_ref(),
+                    snap.fs_clipboard.is_dir
+                );
                 if (!snap.cwd.empty() && keel::fs_is_dir(snap.cwd.as_ref())) {
                     session.syncCwdLocal(snap.cwd.as_ref());
                     fs_view.refresh();
@@ -209,6 +234,10 @@ int main(int argc, char* argv[]) {
             },
             .on_fs_mutated = [&](keel::StringRef) {
                 fs_view.refresh();
+            },
+            .on_fs_clipboard_sync = [&](const numkit::ide::FilesystemClipboard& clip) {
+                fs_clipboard.set(clip.op, clip.source_path.as_ref(), clip.is_dir);
+                ui.RequestRepaint(2);
             },
             .on_reveal_file = [&](keel::StringRef full_path, keel::StringRef await_root_dir) {
                 if (!await_root_dir.empty() &&

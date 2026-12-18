@@ -8,7 +8,9 @@
 #include <keel/process.h>
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
+#include <keel/sync.h>
 #include <numkit/ide/engine_session.hpp>
+#include <numkit/ide/filesystem_ops.hpp>
 #include <numkit/ide/ide_companion.hpp>
 #include <numkit/ide/ide_session_state.hpp>
 #include <numkit/ide/views/chrome/ide_status_bar.hpp>
@@ -130,6 +132,8 @@ public:
 
     [[nodiscard]] IdeCompanionServer& companionServer() noexcept { return m_companion; }
     [[nodiscard]] const IdeCompanionServer& companionServer() const noexcept { return m_companion; }
+    [[nodiscard]] FilesystemClipboard& filesystemClipboard() noexcept { return m_fsClipboard; }
+    [[nodiscard]] const FilesystemClipboard& filesystemClipboard() const noexcept { return m_fsClipboard; }
 
     [[nodiscard]] guikit::ThemePreset themePreset() const noexcept { return m_themePreset; }
     void setThemePreset(guikit::ThemePreset preset) noexcept;
@@ -268,11 +272,15 @@ private:
     void syncDocumentTabsToLayout();
     void syncWorkspaceStatsScope() noexcept;
     void autoOpenPausedDebugFile();
+    void triggerUiWake() noexcept;
     [[nodiscard]] keel::u64 computeSessionDirtyHash() const noexcept;
 
     keel::Arc<bool> m_alive{keel::make_arc<bool>(true)};
     EngineSession m_session{};
     IdeCompanionServer m_companion{};
+    FilesystemWatcher m_fsWatcher{};
+    FilesystemClipboard m_fsClipboard{};
+    mutable keel::Mutex m_wakeMutex{};
     EngineSession::WakeFn m_savedWake{};
     keel::String m_exeHint{};
     keel::Array<keel::ChildProcess> m_workspaceChildren{};

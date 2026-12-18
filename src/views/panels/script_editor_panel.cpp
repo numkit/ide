@@ -8,6 +8,7 @@
 #include <keel/fs.h>
 #include <keel/math.h>
 #include <keel/number.h>
+#include <keel/utf8.h>
 
 namespace numkit::ide {
 
@@ -225,6 +226,127 @@ bool ScriptEditorPanel::restoreSavedFiles(
     return true;
 }
 
+void ScriptEditorPanel::notifyPathRelocated(keel::StringRef old_path, keel::StringRef new_path, bool is_dir) {
+    if (old_path.empty() || new_path.empty()) {
+        return;
+    }
+    keel::String old_norm = keel::path_normalize(old_path);
+    while (old_norm.size() > 1u && old_norm.back() == '/') {
+        old_norm = keel::String::from(old_norm.as_ref().substr(0u, old_norm.size() - 1u));
+    }
+    auto real_new = keel::fs_realpath(new_path);
+    keel::String new_norm = real_new.is_ok()
+        ? keel::move(real_new.value())
+        : keel::path_normalize(new_path);
+    while (new_norm.size() > 1u && new_norm.back() == '/') {
+        new_norm = keel::String::from(new_norm.as_ref().substr(0u, new_norm.size() - 1u));
+    }
+
+    for (keel::usize i = 0u; i < m_docs.size(); ++i) {
+        ScriptDocument& doc = *m_docs[i];
+        if (doc.file_path.empty()) {
+            continue;
+        }
+        const keel::String doc_norm = keel::path_normalize(doc.file_path.as_ref());
+        if (!is_dir) {
+            if (keel::ascii_equals_ignore_case(doc_norm.as_ref(), old_norm.as_ref()) ||
+                sameScriptPath(doc.file_path.as_ref(), new_norm.as_ref())) {
+                const keel::String prev_path = doc.file_path.clone();
+                doc.file_path = new_norm.clone();
+                doc.title = keel::String::from(keel::path_basename(new_norm.as_ref()));
+                remapNavHistoryTarget(prev_path.as_ref(), doc.file_path.as_ref());
+            }
+        } else {
+            const keel::StringRef doc_ref = doc_norm.as_ref();
+            const keel::StringRef old_ref = old_norm.as_ref();
+            if (doc_ref.size() > old_ref.size() &&
+                keel::ascii_equals_ignore_case(doc_ref.substr(0u, old_ref.size()), old_ref) &&
+                doc_ref[old_ref.size()] == '/') {
+                const keel::String prev_path = doc.file_path.clone();
+                const keel::StringRef rel_tail = doc_ref.substr(old_ref.size() + 1u);
+                keel::String rebound = keel::path_normalize(
+                    keel::path_join(new_norm.as_ref(), rel_tail).as_ref()
+                );
+                if (auto rp = keel::fs_realpath(rebound.as_ref()); rp.is_ok()) {
+                    rebound = keel::move(rp.value());
+                }
+                doc.file_path = keel::move(rebound);
+                doc.title = keel::String::from(keel::path_basename(doc.file_path.as_ref()));
+                remapNavHistoryTarget(prev_path.as_ref(), doc.file_path.as_ref());
+            }
+        }
+    }
+
+    auto remapClosedEntries = [&](keel::Array<EditorNavLocation>& stack) {
+        for (keel::usize i = 0u; i < stack.size(); ++i) {
+            if (stack[i].file_or_title.empty()) {
+                continue;
+            }
+            const keel::String entry_norm = keel::path_normalize(stack[i].file_or_title.as_ref());
+            if (!is_dir) {
+                if (keel::ascii_equals_ignore_case(entry_norm.as_ref(), old_norm.as_ref())) {
+                    stack[i].file_or_title = new_norm.clone();
+                }
+            } else {
+                const keel::StringRef entry_ref = entry_norm.as_ref();
+                const keel::StringRef old_ref = old_norm.as_ref();
+                if (entry_ref.size() > old_ref.size() &&
+                    keel::ascii_equals_ignore_case(entry_ref.substr(0u, old_ref.size()), old_ref) &&
+                    entry_ref[old_ref.size()] == '/') {
+                    const keel::StringRef rel_tail = entry_ref.substr(old_ref.size() + 1u);
+                    keel::String rebound = keel::path_normalize(
+                        keel::path_join(new_norm.as_ref(), rel_tail).as_ref()
+                    );
+                    if (auto rp = keel::fs_realpath(rebound.as_ref()); rp.is_ok()) {
+                        rebound = keel::move(rp.value());
+                    }
+                    stack[i].file_or_title = keel::move(rebound);
+                }
+            }
+        }
+    };
+    remapClosedEntries(m_navBack);
+    remapClosedEntries(m_navForward);
+}
+
+void ScriptEditorPanel::notifyPathDeleted(keel::StringRef deleted_path, bool is_dir) {
+    if (deleted_path.empty()) {
+        return;
+    }
+    keel::String del_norm = keel::path_normalize(deleted_path);
+    while (del_norm.size() > 1u && del_norm.back() == '/') {
+        del_norm = keel::String::from(del_norm.as_ref().substr(0u, del_norm.size() - 1u));
+    }
+
+    for (keel::usize i = m_docs.size(); i > 0u; --i) {
+        const keel::usize idx = i - 1u;
+        ScriptDocument& doc = *m_docs[idx];
+        if (doc.file_path.empty()) {
+            continue;
+        }
+        const keel::String doc_norm = keel::path_normalize(doc.file_path.as_ref());
+        bool matched = false;
+        if (!is_dir) {
+            matched = keel::ascii_equals_ignore_case(doc_norm.as_ref(), del_norm.as_ref()) ||
+                      sameScriptPath(doc.file_path.as_ref(), del_norm.as_ref());
+        } else {
+            const keel::StringRef doc_ref = doc_norm.as_ref();
+            const keel::StringRef del_ref = del_norm.as_ref();
+            matched = (doc_ref.size() > del_ref.size() &&
+                       keel::ascii_equals_ignore_case(doc_ref.substr(0u, del_ref.size()), del_ref) &&
+                       doc_ref[del_ref.size()] == '/');
+        }
+        if (!matched) {
+            continue;
+        }
+        if (!doc.isDirty()) {
+            closeDocument(idx);
+        } else {
+            doc.saved_revision = keel::Limits<keel::u64>::kMax;
+        }
+    }
+}
+
 bool ScriptEditorPanel::openLocation(
     keel::StringRef file_or_title,
     keel::usize line_1based,
@@ -367,9 +489,12 @@ void ScriptEditorPanel::remapNavHistoryTarget(keel::StringRef old_id, keel::Stri
     if (old_id.empty() || new_id.empty() || sameScriptPath(old_id, new_id)) {
         return;
     }
+    const keel::String old_norm = keel::path_normalize(old_id);
     auto remapStack = [&](keel::Array<EditorNavLocation>& stack) {
         for (keel::usize i = 0u; i < stack.size(); ++i) {
-            if (sameScriptPath(stack[i].file_or_title.as_ref(), old_id)) {
+            const keel::String entry_norm = keel::path_normalize(stack[i].file_or_title.as_ref());
+            if (sameScriptPath(stack[i].file_or_title.as_ref(), old_id) ||
+                keel::ascii_equals_ignore_case(entry_norm.as_ref(), old_norm.as_ref())) {
                 stack[i].file_or_title = keel::String::from(new_id);
             }
         }

@@ -9,6 +9,7 @@
 #include <keel/function_ref.h>
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
+#include <numkit/ide/filesystem_ops.hpp>
 #include <numkit/ide/views/widgets/filesystem_tree_widget.hpp>
 #include <numkit/ide/views/widgets/folder_picker_dialog.hpp>
 #include <numkit/ide/views/widgets/working_dir_bar.hpp>
@@ -52,6 +53,15 @@ public:
     /// Forces reloading the directory tree on the next frame.
     void refresh() noexcept { m_tree.refresh(); }
 
+    /// Enables or disables the view-owned reactive `FilesystemWatcher` (disable when host owns a shared watcher).
+    void setInternalWatcherEnabled(bool enabled) noexcept;
+
+    /// Sets the thread-safe UI wake callback forwarded to the view-owned `FilesystemWatcher`.
+    void setWatcherWakeCallback(FilesystemWatcher::WakeFn wake) { m_watcher.setWakeCallback(keel::move(wake)); }
+
+    /// Clears any pending watcher dirty flag after local mutations already refreshed the tree.
+    void clearWatcherDirty() noexcept { m_watcher.clearDirty(); }
+
     /// Expands subdirectories and highlights `full_path` (optionally awaiting async `await_root_dir` CWD sync).
     void revealFile(keel::StringRef full_path, keel::StringRef await_root_dir = {}) {
         m_tree.revealFile(full_path, await_root_dir);
@@ -80,6 +90,8 @@ private:
     FilesystemTreeWidget m_tree{};
     WorkingDirBar m_ownedWdBar{};
     FolderPickerDialog m_ownedFolderPicker{};
+    FilesystemWatcher m_watcher{};
+    bool m_internalWatcherEnabled = true;
 };
 
 } // namespace numkit::ide

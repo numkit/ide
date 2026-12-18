@@ -10,6 +10,7 @@
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
+#include <numkit/ide/filesystem_ops.hpp>
 
 namespace numkit::ide {
 
@@ -44,6 +45,26 @@ class FilesystemTreeWidget {
 public:
     using OpenFileCallback = keel::Function<void(keel::StringRef full_path)>;
     using RunScriptCallback = keel::Function<void(keel::StringRef full_path)>;
+    using ClipboardChangedCallback = keel::Function<void(const FilesystemClipboard&)>;
+    using PathRelocatedCallback = keel::Function<void(keel::StringRef old_path, keel::StringRef new_path, bool is_dir)>;
+    using PathDeletedCallback = keel::Function<void(keel::StringRef deleted_path, bool is_dir)>;
+
+    /// Binds an external shared clipboard (e.g. owned by `IdeApp` or `numkit_filesystem`) and change notifier.
+    void setSharedClipboard(FilesystemClipboard* shared_clip, ClipboardChangedCallback on_changed = {});
+
+    /// Registers a callback invoked whenever a file or folder is renamed or moved (`Cut + Paste`).
+    void setPathRelocatedCallback(PathRelocatedCallback on_relocated);
+
+    /// Registers a callback invoked whenever a file or folder is deleted via the Delete confirmation modal.
+    void setPathDeletedCallback(PathDeletedCallback on_deleted);
+
+    [[nodiscard]] const FilesystemClipboard& clipboard() const noexcept {
+        return (m_sharedClipboard != nullptr) ? *m_sharedClipboard : m_ownedClipboard;
+    }
+    [[nodiscard]] bool hasActiveCut() const noexcept {
+        return clipboard().op == FilesystemClipboardOp::Cut && clipboard().hasItem();
+    }
+    void clearActiveCut() noexcept;
 
     /// Forces reloading the cached directory tree from the active engine CWD.
     void refresh() noexcept { m_needsReload = true; }
@@ -68,7 +89,7 @@ public:
     );
 
     [[nodiscard]] bool isSubModalOpen() const noexcept {
-        return m_newFileOpen || m_newFolderOpen || m_renameOpen;
+        return m_newFileOpen || m_newFolderOpen || m_renameOpen || m_deleteConfirmOpen;
     }
 
     [[nodiscard]] keel::StringRef displayedPath() const noexcept { return m_rootPath.as_ref(); }
@@ -105,6 +126,13 @@ private:
     void reloadRootPreservingExpansion(keel::StringRef extra_expand_path = {});
     void syncToCwd(keel::StringRef cwd);
     void syncToCwdIfNeeded(const EngineSession& session);
+    [[nodiscard]] FilesystemClipboard& activeClipboard() noexcept {
+        return (m_sharedClipboard != nullptr) ? *m_sharedClipboard : m_ownedClipboard;
+    }
+    void setClipboardItem(FilesystemClipboardOp op, keel::StringRef path, bool is_dir);
+    void clearClipboard();
+    void updateClipboardOnRelocate(keel::StringRef old_path, keel::StringRef new_path, bool is_dir);
+    void clearClipboardIfMatchesOrInside(keel::StringRef target_path);
 
     keel::String m_rootPath{};
     keel::String m_filter{};
@@ -131,8 +159,20 @@ private:
     keel::String m_renameOldPath{};
     keel::String m_renameOldName{};
     keel::String m_renameNewName{};
+
+    bool m_deleteConfirmOpen = false;
+    keel::String m_deleteTargetPath{};
+    keel::String m_deleteTargetName{};
+    bool m_deleteIsDir = false;
+
     bool m_focusModalInput = false;
     keel::String m_errorMsg{};
+
+    FilesystemClipboard m_ownedClipboard{};
+    FilesystemClipboard* m_sharedClipboard = nullptr;
+    ClipboardChangedCallback m_onClipboardChanged{};
+    PathRelocatedCallback m_onPathRelocated{};
+    PathDeletedCallback m_onPathDeleted{};
 
     guikit::Id m_newFileBtnId{};
     guikit::Id m_newFolderBtnId{};
@@ -141,6 +181,10 @@ private:
     guikit::Rect m_lastTreeBounds{};
     keel::i32 m_selectedRowIdx = -1;
     keel::String m_selectedNodePath{};
+    keel::String m_selectedNodeName{};
+    bool m_selectedNodeIsDir = false;
+    keel::String m_preserveSelectedPath{};
+    bool m_preserveWasRename = false;
     keel::String m_pendingRevealPath{};
     keel::String m_pendingRevealRoot{};
 };

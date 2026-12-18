@@ -83,6 +83,12 @@ public:
     /// Closes the tab at `idx`.
     void closeDocument(keel::usize idx) noexcept;
 
+    /// Seamlessly rebinds open document tabs whose file (or parent folder) was renamed or moved on disk.
+    void notifyPathRelocated(keel::StringRef old_path, keel::StringRef new_path, bool is_dir);
+
+    /// Closes clean open tabs matching a deleted file/folder; keeps dirty tabs open and marked unsaved.
+    void notifyPathDeleted(keel::StringRef deleted_path, bool is_dir);
+
     /// Saves active (or indexed) document to disk; prompts via native file dialog if untitled and `window != nullptr`.
     bool saveDocument(keel::usize idx, guikit::MainWindow* window = nullptr, SavedCallback on_saved = {});
     bool saveActiveDocument(guikit::MainWindow* window = nullptr, SavedCallback on_saved = {});

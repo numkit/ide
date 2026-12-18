@@ -118,6 +118,7 @@ set(NUMKIT_IDE_CORE_SOURCES
     src/matrix_serializer.cpp
     src/tile_cache.cpp
     src/engine_session.cpp
+    src/filesystem_ops.cpp
     src/ide_companion.cpp
     src/ide_session_state.cpp
     src/views/chrome/title_bar.cpp

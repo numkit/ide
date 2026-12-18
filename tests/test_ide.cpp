@@ -7688,8 +7688,403 @@ int main() {
         fit_app.session().stop();
     }
 
+    // ── Test 35: Reactive FilesystemWatcher, Clipboard (Cut/Copy/Paste/Copy Path), Rename, Delete Confirm & Companion Sync ──
+    {
+        IdeApp fs_app;
+        CHECK(fs_app.startEngine(numkit_exe.as_ref()));
+        guikit::TestDriver fs_drv({1440.0f, 840.0f});
+        fs_drv.Mount([&fs_app](guikit::Context& ui) {
+            fs_app.render(ui, nullptr);
+        }, 2u);
+
+        CHECK(pumpUntil(fs_drv, fs_app, [&]() {
+            return fs_app.session().isConnected();
+        }, 5000ULL));
+
+        auto tmp_res = keel::fs_create_temp_dir("nk_fs_reactive_");
+        CHECK(tmp_res.is_ok());
+        if (tmp_res.is_ok()) {
+            const keel::String orig_cwd = keel::String::from(fs_app.session().cwd());
+            const keel::String tmp_root = keel::path_normalize(tmp_res.value().as_ref());
+            const keel::String orig_file = keel::path_normalize(keel::path_join(tmp_root.as_ref(), "orig.m").as_ref());
+            const keel::String ext_file = keel::path_normalize(keel::path_join(tmp_root.as_ref(), "ext_created.m").as_ref());
+            const keel::String pkg_dir = keel::path_normalize(keel::path_join(tmp_root.as_ref(), "pkg").as_ref());
+            const keel::String pkg_inner = keel::path_normalize(keel::path_join(pkg_dir.as_ref(), "inner.m").as_ref());
+
+            CHECK(keel::fs_write_text(orig_file.as_ref(), "a = 1;\n").is_ok());
+            CHECK(keel::fs_create_dir(pkg_dir.as_ref()).is_ok());
+            CHECK(keel::fs_write_text(pkg_inner.as_ref(), "b = 2;\n").is_ok());
+
+            keel::discard(fs_app.session().setCwd(tmp_root.as_ref()));
+            CHECK(pumpUntil(fs_drv, fs_app, [&]() {
+                return fs_app.filesystemPanel().displayedPath() == tmp_root.as_ref() &&
+                       fs_drv.Exists("orig.m") &&
+                       fs_drv.Exists("pkg");
+            }, 5000ULL));
+
+            auto clickInFsTree = [&](keel::StringRef label) -> bool {
+                const guikit::Rect tb = fs_app.filesystemPanel().treeBounds();
+                const keel::usize n = fs_drv.CountText(label);
+                for (keel::usize i = 0u; i < n; ++i) {
+                    const guikit::Rect r = fs_drv.GetBounds(label, i);
+                    if (tb.Contains(r.Center())) {
+                        fs_drv.Click(r.Center());
+                        return true;
+                    }
+                }
+                return false;
+            };
+
+            // Select `orig.m` and keep focus on the Filesystem TreeView
+            CHECK(clickInFsTree("orig.m"));
+            fs_drv.Settle(2u);
+            CHECK(fs_app.filesystemPanel().selectedPath() == orig_file);
+
+            // 35a. External disk create/remove updates FilesystemPanel automatically (no Refresh click!)
+            //      while preserving selection on `orig.m`.
+            CHECK(keel::fs_write_text(ext_file.as_ref(), "c = 3;\n").is_ok());
+            CHECK(pumpUntil(fs_drv, fs_app, [&]() {
+                return fs_drv.Exists("ext_created.m");
+            }, 5000ULL));
+            CHECK(fs_app.filesystemPanel().selectedPath() == orig_file);
+
+            CHECK(keel::fs_remove(ext_file.as_ref()).is_ok());
+            CHECK(pumpUntil(fs_drv, fs_app, [&]() {
+                return !fs_drv.Exists("ext_created.m");
+            }, 5000ULL));
+            CHECK(fs_app.filesystemPanel().selectedPath() == orig_file);
+
+            // 35b. Copy (`Ctrl+C`) + Paste (`Ctrl+V`) keeps system text clipboard untouched;
+            //      `Ctrl+Shift+C` writes path to system text clipboard; folder Copy+Paste duplicates recursively.
+            fs_drv.GetContext().SetClipboardText("keep_my_editor_code = 42;");
+            fs_drv.PressChord(guikit::Key::C, {.ctrl = true});
+            fs_drv.Settle(2u);
+            CHECK(fs_drv.GetContext().GetClipboardText() == "keep_my_editor_code = 42;");
+            CHECK(fs_app.filesystemClipboard().hasItem());
+            CHECK(fs_app.filesystemClipboard().op == FilesystemClipboardOp::Copy);
+
+            fs_drv.PressChord(guikit::Key::V, {.ctrl = true});
+            const keel::String orig_copy = keel::path_normalize(keel::path_join(tmp_root.as_ref(), "orig_copy.m").as_ref());
+            CHECK(pumpUntil(fs_drv, fs_app, [&]() {
+                return keel::fs_exists(orig_copy.as_ref()) && fs_drv.Exists("orig_copy.m");
+            }, 5000ULL));
+            CHECK(fs_app.filesystemPanel().selectedPath() == orig_copy);
+
+            fs_drv.PressChord(guikit::Key::C, {.ctrl = true, .shift = true});
+            fs_drv.Settle(2u);
+            CHECK(fs_drv.GetContext().GetClipboardText() == orig_copy);
+
+            // Duplicate folder `pkg` -> `pkg_copy` with `inner.m`
+            CHECK(clickInFsTree("pkg"));
+            fs_drv.Settle(2u);
+            fs_drv.PressChord(guikit::Key::C, {.ctrl = true});
+            fs_drv.Settle(1u);
+            fs_drv.PressChord(guikit::Key::V, {.ctrl = true});
+            const keel::String pkg_copy = keel::path_normalize(keel::path_join(tmp_root.as_ref(), "pkg_copy").as_ref());
+            const keel::String pkg_copy_inner = keel::path_normalize(keel::path_join(pkg_copy.as_ref(), "inner.m").as_ref());
+            CHECK(pumpUntil(fs_drv, fs_app, [&]() {
+                return keel::fs_is_dir(pkg_copy.as_ref()) && keel::fs_exists(pkg_copy_inner.as_ref()) &&
+                       fs_drv.Exists("pkg_copy");
+            }, 5000ULL));
+
+            // 35c. Cut (`Ctrl+X`) + Escape cancel; Cut+Paste move rebinds open editor tab;
+            //      F2 Rename folder migrates Search Path & rebinds open editor tab.
+            CHECK(fs_app.editorPanel().openFile(orig_file.as_ref()));
+            keel::discard(fs_app.session().addSearchPath(pkg_dir.as_ref(), false));
+            CHECK(pumpUntil(fs_drv, fs_app, [&]() {
+                return fs_app.session().isDirOnSearchPath(pkg_dir.as_ref());
+            }, 5000ULL));
+
+            CHECK(clickInFsTree("orig.m"));
+            fs_drv.Settle(2u);
+            fs_drv.PressChord(guikit::Key::X, {.ctrl = true});
+            fs_drv.Settle(2u);
+            CHECK(fs_app.filesystemPanel().tree().hasActiveCut());
+            CHECK(fs_drv.Exists("CUT"));
+
+            // Escape cancels active Cut
+            fs_drv.PressKey(guikit::Key::Escape);
+            fs_drv.Settle(2u);
+            CHECK(!fs_app.filesystemPanel().tree().hasActiveCut());
+
+            // Cut `orig.m` and Paste into folder `pkg`
+            fs_drv.PressChord(guikit::Key::X, {.ctrl = true});
+            fs_drv.Settle(1u);
+            CHECK(clickInFsTree("pkg"));
+            fs_drv.Settle(1u);
+            fs_drv.PressChord(guikit::Key::V, {.ctrl = true});
+            const keel::String moved_orig = keel::path_normalize(keel::path_join(pkg_dir.as_ref(), "orig.m").as_ref());
+            CHECK(pumpUntil(fs_drv, fs_app, [&]() {
+                return !keel::fs_exists(orig_file.as_ref()) && keel::fs_exists(moved_orig.as_ref());
+            }, 5000ULL));
+            {
+                bool rebound_to_pkg = false;
+                const auto docs = fs_app.editorPanel().documents();
+                for (keel::usize i = 0u; i < docs.size(); ++i) {
+                    if (keel::ascii_equals_ignore_case(
+                            keel::path_normalize(docs[i]->file_path.as_ref()).as_ref(),
+                            moved_orig.as_ref())) {
+                        rebound_to_pkg = true;
+                        break;
+                    }
+                }
+                CHECK(rebound_to_pkg);
+            }
+
+            // Rename folder `pkg` -> `pkg_renamed` via F2
+            CHECK(clickInFsTree("pkg"));
+            fs_drv.Settle(1u);
+            fs_drv.PressKey(guikit::Key::F2);
+            fs_drv.Settle(2u);
+            CHECK(fs_drv.ContainsText("Rename 'pkg'"));
+            fs_drv.TypeText("pkg_renamed");
+            fs_drv.PressKey(guikit::Key::Enter);
+            const keel::String pkg_renamed = keel::path_normalize(keel::path_join(tmp_root.as_ref(), "pkg_renamed").as_ref());
+            const keel::String moved_renamed_orig = keel::path_normalize(keel::path_join(pkg_renamed.as_ref(), "orig.m").as_ref());
+            CHECK(pumpUntil(fs_drv, fs_app, [&]() {
+                return keel::fs_is_dir(pkg_renamed.as_ref()) &&
+                       !keel::fs_exists(pkg_dir.as_ref()) &&
+                       fs_app.session().isDirOnSearchPath(pkg_renamed.as_ref()) &&
+                       !fs_app.session().isDirOnSearchPath(pkg_dir.as_ref());
+            }, 5000ULL));
+            {
+                bool rebound_to_renamed = false;
+                const auto docs = fs_app.editorPanel().documents();
+                for (keel::usize i = 0u; i < docs.size(); ++i) {
+                    if (keel::ascii_equals_ignore_case(
+                            keel::path_normalize(docs[i]->file_path.as_ref()).as_ref(),
+                            moved_renamed_orig.as_ref())) {
+                        rebound_to_renamed = true;
+                        break;
+                    }
+                }
+                CHECK(rebound_to_renamed);
+            }
+
+            // 35d. Delete confirmation modal (`Delete` + `Esc` cancel, then `Delete` + `Enter` confirm)
+            CHECK(clickInFsTree("orig_copy.m"));
+            fs_drv.Settle(1u);
+            fs_drv.PressKey(guikit::Key::Delete);
+            fs_drv.Settle(2u);
+            CHECK(fs_drv.Exists("Delete File"));
+            CHECK(keel::fs_exists(orig_copy.as_ref()));
+            fs_drv.PressKey(guikit::Key::Escape);
+            fs_drv.Settle(2u);
+            CHECK(!fs_app.filesystemPanel().isSubModalOpen());
+            CHECK(keel::fs_exists(orig_copy.as_ref()));
+
+            fs_drv.PressKey(guikit::Key::Delete);
+            fs_drv.Settle(2u);
+            CHECK(fs_drv.Exists("Delete File"));
+            fs_drv.PressKey(guikit::Key::Enter);
+            CHECK(pumpUntil(fs_drv, fs_app, [&]() {
+                return !keel::fs_exists(orig_copy.as_ref()) && !fs_drv.Exists("orig_copy.m");
+            }, 5000ULL));
+
+            // Companion IPC bidirectional FilesystemClipboard sync
+            IdeCompanionClient fs_comp;
+            CHECK(fs_comp.connect(fs_app.companionServer().endpoint(), IdeCompanionRole::Filesystem));
+            FilesystemClipboard comp_clip{};
+            bool got_clip_sync = false;
+            auto pollComp = [&]() {
+                fs_comp.poll(IdeCompanionClientCallbacks{
+                    .on_fs_clipboard_sync = [&](const FilesystemClipboard& c) {
+                        comp_clip.set(c.op, c.source_path.as_ref(), c.is_dir);
+                        got_clip_sync = true;
+                    }
+                });
+            };
+            CHECK(pumpUntil(fs_drv, fs_app, [&]() {
+                pollComp();
+                return fs_app.companionServer().hasConnectedRole(IdeCompanionRole::Filesystem);
+            }, 3000ULL));
+
+            CHECK(clickInFsTree("pkg_renamed"));
+            fs_drv.Settle(1u);
+            fs_drv.PressChord(guikit::Key::C, {.ctrl = true});
+            CHECK(pumpUntil(fs_drv, fs_app, [&]() {
+                pollComp();
+                return got_clip_sync &&
+                       comp_clip.op == FilesystemClipboardOp::Copy &&
+                       keel::ascii_equals_ignore_case(comp_clip.source_path.as_ref(), pkg_renamed.as_ref());
+            }, 3000ULL));
+
+            FilesystemClipboard from_comp{};
+            from_comp.set(FilesystemClipboardOp::Cut, moved_renamed_orig.as_ref(), false);
+            CHECK(fs_comp.sendFsClipboardChanged(from_comp));
+            CHECK(pumpUntil(fs_drv, fs_app, [&]() {
+                return fs_app.filesystemClipboard().op == FilesystemClipboardOp::Cut &&
+                       keel::ascii_equals_ignore_case(
+                           fs_app.filesystemClipboard().source_path.as_ref(),
+                           moved_renamed_orig.as_ref()
+                       );
+            }, 3000ULL));
+
+            // 35e. Companion clipboard preservation on broadcastEngineEndpoint,
+            //      auto-suggested default New File names + live validation,
+            //      filter-aware selection preservation, and clean/dirty tab deletion handling.
+            {
+                bool got_sync = false;
+                FilesystemClipboard sync_clip{};
+                fs_app.companionServer().broadcastEngineEndpoint(
+                    "ep_test",
+                    guikit::ThemePreset::Dark,
+                    tmp_root.as_ref(),
+                    {},
+                    {},
+                    guikit::SyntaxPreset::Auto,
+                    false,
+                    fs_app.filesystemClipboard()
+                );
+                CHECK(pumpUntil(fs_drv, fs_app, [&]() {
+                    fs_comp.poll(IdeCompanionClientCallbacks{
+                        .on_sync_state = [&](const IdeCompanionSyncSnapshot& snap) {
+                            sync_clip.set(
+                                snap.fs_clipboard.op,
+                                snap.fs_clipboard.source_path.as_ref(),
+                                snap.fs_clipboard.is_dir
+                            );
+                            got_sync = true;
+                        }
+                    });
+                    return got_sync;
+                }, 3000ULL));
+                CHECK(sync_clip.op == FilesystemClipboardOp::Cut);
+                CHECK(keel::ascii_equals_ignore_case(sync_clip.source_path.as_ref(), moved_renamed_orig.as_ref()));
+            }
+            fs_comp.disconnect();
+
+            // Auto-suggested default names: script1.m then script2.m
+            const keel::String script1_path = keel::path_normalize(keel::path_join(tmp_root.as_ref(), "script1.m").as_ref());
+            const keel::String script2_path = keel::path_normalize(keel::path_join(tmp_root.as_ref(), "script2.m").as_ref());
+            const keel::String script1_ren_path = keel::path_normalize(keel::path_join(tmp_root.as_ref(), "script1_ren.m").as_ref());
+            const keel::String script0_early_path = keel::path_normalize(keel::path_join(tmp_root.as_ref(), "script0_early.m").as_ref());
+
+            fs_drv.Click(fs_drv.GetBounds(fs_app.filesystemPanel().newFileButtonId()).Center());
+            fs_drv.Settle(2u);
+            CHECK(fs_drv.Exists("Create New File"));
+            fs_drv.PressKey(guikit::Key::Enter);
+            CHECK(pumpUntil(fs_drv, fs_app, [&]() {
+                return keel::fs_exists(script1_path.as_ref()) && fs_drv.Exists("script1.m");
+            }, 5000ULL));
+
+            fs_drv.Click(fs_drv.GetBounds(fs_app.filesystemPanel().newFileButtonId()).Center());
+            fs_drv.Settle(2u);
+            CHECK(fs_drv.Exists("Create New File"));
+            fs_drv.PressKey(guikit::Key::Enter);
+            CHECK(pumpUntil(fs_drv, fs_app, [&]() {
+                return keel::fs_exists(script2_path.as_ref()) && fs_drv.Exists("script2.m");
+            }, 5000ULL));
+
+            // Invalid name rejected inline inside New File modal
+            fs_drv.Click(fs_drv.GetBounds(fs_app.filesystemPanel().newFileButtonId()).Center());
+            fs_drv.Settle(2u);
+            CHECK(fs_drv.Exists("Create New File"));
+            fs_drv.PressKey(guikit::Key::Backspace);
+            fs_drv.TypeText("bad|name.m");
+            fs_drv.PressKey(guikit::Key::Enter);
+            fs_drv.Settle(2u);
+            CHECK(fs_app.filesystemPanel().isSubModalOpen());
+            CHECK(fs_drv.ContainsText("Name cannot contain"));
+            fs_drv.PressKey(guikit::Key::Escape);
+            fs_drv.Settle(2u);
+            CHECK(!fs_app.filesystemPanel().isSubModalOpen());
+
+            // Filter-aware selection preservation across external creation above selected row
+            const guikit::Vec2 filter_pt = fs_drv.GetBounds("Filter files...").Center();
+            fs_drv.Click(filter_pt);
+            fs_drv.Settle(1u);
+            fs_drv.TypeText("script");
+            fs_drv.Settle(2u);
+            CHECK(clickInFsTree("script2.m"));
+            fs_drv.Settle(2u);
+            CHECK(keel::ascii_equals_ignore_case(fs_app.filesystemPanel().selectedPath().data() ? fs_app.filesystemPanel().selectedPath() : keel::StringRef{}, script2_path.as_ref()));
+
+            CHECK(keel::fs_write_text(script0_early_path.as_ref(), "% early\n").is_ok());
+            CHECK(pumpUntil(fs_drv, fs_app, [&]() {
+                return fs_drv.Exists("script0_early.m");
+            }, 5000ULL));
+            CHECK(keel::ascii_equals_ignore_case(fs_app.filesystemPanel().selectedPath(), script2_path.as_ref()));
+
+            // Clear filter before rename/delete tab checks
+            fs_drv.Click(filter_pt);
+            fs_drv.Settle(1u);
+            fs_drv.PressChord(guikit::Key::A, {.ctrl = true});
+            fs_drv.PressKey(guikit::Key::Backspace);
+            fs_drv.Settle(2u);
+
+            // Rename script1.m -> script1_ren.m rebinds its open tab
+            auto findDocByPath = [&](keel::StringRef p) -> ScriptDocument* {
+                const auto docs = fs_app.editorPanel().documents();
+                for (keel::usize i = 0u; i < docs.size(); ++i) {
+                    if (keel::ascii_equals_ignore_case(
+                            keel::path_normalize(docs[i]->file_path.as_ref()).as_ref(), p)) {
+                        return docs[i].get();
+                    }
+                }
+                return nullptr;
+            };
+            CHECK(findDocByPath(script1_path.as_ref()) != nullptr);
+            CHECK(findDocByPath(script2_path.as_ref()) != nullptr);
+
+            CHECK(clickInFsTree("script1.m"));
+            fs_drv.Settle(1u);
+            fs_drv.PressKey(guikit::Key::F2);
+            fs_drv.Settle(2u);
+            fs_drv.PressChord(guikit::Key::A, {.ctrl = true});
+            fs_drv.TypeText("script1_ren.m");
+            fs_drv.PressKey(guikit::Key::Enter);
+            CHECK(pumpUntil(fs_drv, fs_app, [&]() {
+                return keel::fs_exists(script1_ren_path.as_ref()) &&
+                       findDocByPath(script1_ren_path.as_ref()) != nullptr;
+            }, 5000ULL));
+            CHECK(findDocByPath(script1_path.as_ref()) == nullptr);
+
+            // Deleting clean script1_ren.m closes its tab
+            CHECK(clickInFsTree("script1_ren.m"));
+            fs_drv.Settle(1u);
+            fs_drv.PressKey(guikit::Key::Delete);
+            fs_drv.Settle(2u);
+            fs_drv.PressKey(guikit::Key::Enter);
+            CHECK(pumpUntil(fs_drv, fs_app, [&]() {
+                return !keel::fs_exists(script1_ren_path.as_ref()) &&
+                       findDocByPath(script1_ren_path.as_ref()) == nullptr;
+            }, 5000ULL));
+
+            // Deleting dirty script2.m removes it from disk while keeping its tab open and dirty
+            ScriptDocument* s2_doc = findDocByPath(script2_path.as_ref());
+            CHECK(s2_doc != nullptr);
+            if (s2_doc != nullptr) {
+                s2_doc->text_doc.SetText("% unsaved edits\n");
+                CHECK(s2_doc->isDirty());
+            }
+            CHECK(clickInFsTree("script2.m"));
+            fs_drv.Settle(1u);
+            fs_drv.PressKey(guikit::Key::Delete);
+            fs_drv.Settle(2u);
+            fs_drv.PressKey(guikit::Key::Enter);
+            CHECK(pumpUntil(fs_drv, fs_app, [&]() {
+                return !keel::fs_exists(script2_path.as_ref());
+            }, 5000ULL));
+            ScriptDocument* s2_after = findDocByPath(script2_path.as_ref());
+            CHECK(s2_after != nullptr);
+            CHECK(s2_after != nullptr && s2_after->isDirty());
+
+            if (!orig_cwd.empty()) {
+                keel::discard(fs_app.session().setCwd(orig_cwd.as_ref()));
+                keel::discard(pumpUntil(fs_drv, fs_app, [&]() {
+                    return fs_app.filesystemPanel().displayedPath() == orig_cwd.as_ref();
+                }, 5000ULL));
+            }
+            fs_drv.Settle(2u);
+            keel::discard(keel::fs_remove_all(tmp_root.as_ref()));
+        }
+
+        fs_app.session().stop();
+    }
+
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 34 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 35 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

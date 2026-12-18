@@ -24,6 +24,9 @@ namespace {
     }
     w.write_u8(keel::as<keel::u8>(keel::to_underlying(snap.syntax_preset)));
     w.write_u8(snap.terminal_auto_execute_paste ? 1u : 0u);
+    w.write_u8(keel::as<keel::u8>(keel::to_underlying(snap.fs_clipboard.op)));
+    w.write_str(snap.fs_clipboard.source_path.as_ref());
+    w.write_u8(snap.fs_clipboard.is_dir ? 1u : 0u);
     return w.finish_frame(keel::to_underlying(IdeCompanionMsg::SyncState));
 }
 
@@ -69,6 +72,18 @@ namespace {
         }
         if (const auto ap = r.read_u8(); ap.is_ok()) {
             out.terminal_auto_execute_paste = (*ap != 0u);
+        }
+        out.fs_clipboard.clear();
+        if (const auto fop = r.read_u8(); fop.is_ok()) {
+            const auto fpath = r.read_str();
+            const auto fdir = r.read_u8();
+            if (fpath.is_ok() && fdir.is_ok() && *fop <= keel::to_underlying(FilesystemClipboardOp::Cut)) {
+                out.fs_clipboard.set(
+                    keel::from_underlying<FilesystemClipboardOp>(*fop),
+                    *fpath,
+                    *fdir != 0u
+                );
+            }
         }
     }
     return true;
@@ -715,6 +730,39 @@ void IdeCompanionServer::poll(const IdeCompanionHostCallbacks& cb) {
                     }
                     break;
                 }
+                case IdeCompanionMsg::FsClipboardChanged: {
+                    const auto fop = r.read_u8();
+                    const auto fpath = r.read_str();
+                    const auto fdir = r.read_u8();
+                    if (fop.is_ok() && fpath.is_ok() && fdir.is_ok() &&
+                        *fop <= keel::to_underlying(FilesystemClipboardOp::Cut)) {
+                        FilesystemClipboard clip{};
+                        clip.set(keel::from_underlying<FilesystemClipboardOp>(*fop), *fpath, *fdir != 0u);
+                        if (cb.on_fs_clipboard_changed) {
+                            cb.on_fs_clipboard_changed(cid, clip);
+                        } else {
+                            broadcastFsClipboard(clip, cid);
+                        }
+                    }
+                    break;
+                }
+                case IdeCompanionMsg::FsPathRelocated: {
+                    const auto old_p = r.read_str();
+                    const auto new_p = r.read_str();
+                    const auto fdir = r.read_u8();
+                    if (old_p.is_ok() && new_p.is_ok() && fdir.is_ok() && cb.on_fs_path_relocated) {
+                        cb.on_fs_path_relocated(*old_p, *new_p, *fdir != 0u);
+                    }
+                    break;
+                }
+                case IdeCompanionMsg::FsPathDeleted: {
+                    const auto del_p = r.read_str();
+                    const auto fdir = r.read_u8();
+                    if (del_p.is_ok() && fdir.is_ok() && cb.on_fs_path_deleted) {
+                        cb.on_fs_path_deleted(*del_p, *fdir != 0u);
+                    }
+                    break;
+                }
                 case IdeCompanionMsg::CwdVisited: {
                     if (const auto dir = r.read_str(); dir.is_ok()) {
                         const keel::String dir_copy = keel::String::from(*dir);
@@ -829,7 +877,8 @@ void IdeCompanionServer::broadcastEngineEndpoint(
     keel::ArrayRef<keel::String> recent_dirs,
     keel::ArrayRef<keel::String> user_search_paths,
     guikit::SyntaxPreset syntax_preset,
-    bool terminal_auto_execute_paste
+    bool terminal_auto_execute_paste,
+    const FilesystemClipboard& fs_clipboard
 ) {
     if (m_clients.empty()) {
         return;
@@ -848,6 +897,7 @@ void IdeCompanionServer::broadcastEngineEndpoint(
     for (keel::usize i = 0u; i < user_search_paths.size(); ++i) {
         snap.user_search_paths.push_back(user_search_paths[i].clone());
     }
+    snap.fs_clipboard.set(fs_clipboard.op, fs_clipboard.source_path.as_ref(), fs_clipboard.is_dir);
     sendSyncState(0u, snap);
 }
 
@@ -934,6 +984,19 @@ void IdeCompanionServer::broadcastFsMutated(keel::StringRef dir, keel::u64 exclu
     keel::ipc::WireWriter w;
     w.write_str(dir);
     if (const auto fr = w.finish_frame(keel::to_underlying(IdeCompanionMsg::FsMutatedNotify)); fr.is_ok()) {
+        sendFrameToAll(fr.value(), exclude_client_id);
+    }
+}
+
+void IdeCompanionServer::broadcastFsClipboard(const FilesystemClipboard& clip, keel::u64 exclude_client_id) {
+    if (m_clients.empty()) {
+        return;
+    }
+    keel::ipc::WireWriter w;
+    w.write_u8(keel::as<keel::u8>(keel::to_underlying(clip.op)));
+    w.write_str(clip.source_path.as_ref());
+    w.write_u8(clip.is_dir ? 1u : 0u);
+    if (const auto fr = w.finish_frame(keel::to_underlying(IdeCompanionMsg::FsClipboardSync)); fr.is_ok()) {
         sendFrameToAll(fr.value(), exclude_client_id);
     }
 }
@@ -1211,6 +1274,19 @@ void IdeCompanionClient::poll(const IdeCompanionClientCallbacks& cb) {
                 }
                 break;
             }
+            case IdeCompanionMsg::FsClipboardSync: {
+                const auto fop = r.read_u8();
+                const auto fpath = r.read_str();
+                const auto fdir = r.read_u8();
+                if (fop.is_ok() && fpath.is_ok() && fdir.is_ok() &&
+                    *fop <= keel::to_underlying(FilesystemClipboardOp::Cut) &&
+                    cb.on_fs_clipboard_sync) {
+                    FilesystemClipboard clip{};
+                    clip.set(keel::from_underlying<FilesystemClipboardOp>(*fop), *fpath, *fdir != 0u);
+                    cb.on_fs_clipboard_sync(clip);
+                }
+                break;
+            }
             case IdeCompanionMsg::RevealFile: {
                 const auto fp = r.read_str();
                 const auto root = r.read_str();
@@ -1317,6 +1393,35 @@ bool IdeCompanionClient::sendFsMutated(keel::StringRef dir) {
     keel::ipc::WireWriter w;
     w.write_str(dir);
     const auto fr = w.finish_frame(keel::to_underlying(IdeCompanionMsg::FsMutated));
+    return fr.is_ok() && m_channel.send(fr.value()).is_ok();
+}
+
+bool IdeCompanionClient::sendFsClipboardChanged(const FilesystemClipboard& clip) {
+    if (!isConnected()) return false;
+    keel::ipc::WireWriter w;
+    w.write_u8(keel::as<keel::u8>(keel::to_underlying(clip.op)));
+    w.write_str(clip.source_path.as_ref());
+    w.write_u8(clip.is_dir ? 1u : 0u);
+    const auto fr = w.finish_frame(keel::to_underlying(IdeCompanionMsg::FsClipboardChanged));
+    return fr.is_ok() && m_channel.send(fr.value()).is_ok();
+}
+
+bool IdeCompanionClient::sendFsPathRelocated(keel::StringRef old_path, keel::StringRef new_path, bool is_dir) {
+    if (!isConnected() || old_path.empty() || new_path.empty()) return false;
+    keel::ipc::WireWriter w;
+    w.write_str(old_path);
+    w.write_str(new_path);
+    w.write_u8(is_dir ? 1u : 0u);
+    const auto fr = w.finish_frame(keel::to_underlying(IdeCompanionMsg::FsPathRelocated));
+    return fr.is_ok() && m_channel.send(fr.value()).is_ok();
+}
+
+bool IdeCompanionClient::sendFsPathDeleted(keel::StringRef deleted_path, bool is_dir) {
+    if (!isConnected() || deleted_path.empty()) return false;
+    keel::ipc::WireWriter w;
+    w.write_str(deleted_path);
+    w.write_u8(is_dir ? 1u : 0u);
+    const auto fr = w.finish_frame(keel::to_underlying(IdeCompanionMsg::FsPathDeleted));
     return fr.is_ok() && m_channel.send(fr.value()).is_ok();
 }
 

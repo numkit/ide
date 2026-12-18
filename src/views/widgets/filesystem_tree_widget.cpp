@@ -312,6 +312,46 @@ void gatherExpandedDirs(
     return (dir_norm.back() == '/') || (target_norm[dir_norm.size()] == '/');
 }
 
+[[nodiscard]] keel::StringRef trimAsciiWhitespace(keel::StringRef s) noexcept {
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '\r' || s.front() == '\n')) {
+        s = s.substr(1u);
+    }
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n')) {
+        s = s.substr(0u, s.size() - 1u);
+    }
+    return s;
+}
+
+void migrateSearchPathOnRelocate(
+    EngineSession& session,
+    keel::StringRef old_path,
+    keel::StringRef new_path
+) {
+    if (!session.hasSubtreeOnSearchPath(old_path)) {
+        return;
+    }
+    const bool was_exact_path = session.isDirOnSearchPath(old_path);
+    const auto active_list = session.isConnected()
+        ? session.searchPaths()
+        : session.configuredSearchPaths();
+    const keel::String old_norm = keel::path_normalize(old_path);
+    keel::usize subtree_hits = 0u;
+    for (keel::usize pi = 0u; pi < active_list.size(); ++pi) {
+        const keel::String cand_norm = keel::path_normalize(active_list[pi].as_ref());
+        const bool match = (cand_norm == old_norm) ||
+            keel::fs_is_strict_subpath(old_norm.as_ref(), cand_norm.as_ref()) ||
+            keel::fs_same_file(old_norm.as_ref(), cand_norm.as_ref());
+        if (match) {
+            ++subtree_hits;
+        }
+    }
+    const bool had_subfolders_path = (!was_exact_path) || (subtree_hits > 1u);
+    keel::discard(session.removeSearchPath(old_path, true));
+    if (keel::fs_is_dir(new_path)) {
+        keel::discard(session.addSearchPath(new_path, had_subfolders_path));
+    }
+}
+
 void restoreExpandedDirs(
     keel::Array<keel::Arc<CachedDirNode>>& nodes,
     const keel::Array<keel::String>& expanded_paths
@@ -359,7 +399,99 @@ void FilesystemTreeWidget::revealFile(keel::StringRef full_path, keel::StringRef
     m_filter.clear();
 }
 
+void FilesystemTreeWidget::setSharedClipboard(
+    FilesystemClipboard* shared_clip,
+    ClipboardChangedCallback on_changed
+) {
+    m_sharedClipboard = shared_clip;
+    m_onClipboardChanged = keel::move(on_changed);
+}
+
+void FilesystemTreeWidget::setPathRelocatedCallback(PathRelocatedCallback on_relocated) {
+    m_onPathRelocated = keel::move(on_relocated);
+}
+
+void FilesystemTreeWidget::setPathDeletedCallback(PathDeletedCallback on_deleted) {
+    m_onPathDeleted = keel::move(on_deleted);
+}
+
+void FilesystemTreeWidget::setClipboardItem(FilesystemClipboardOp op, keel::StringRef path, bool is_dir) {
+    FilesystemClipboard& clip = activeClipboard();
+    clip.set(op, path, is_dir);
+    if (m_onClipboardChanged) {
+        m_onClipboardChanged(clip);
+    }
+}
+
+void FilesystemTreeWidget::clearClipboard() {
+    FilesystemClipboard& clip = activeClipboard();
+    if (!clip.hasItem()) {
+        return;
+    }
+    clip.clear();
+    if (m_onClipboardChanged) {
+        m_onClipboardChanged(clip);
+    }
+}
+
+void FilesystemTreeWidget::clearActiveCut() noexcept {
+    FilesystemClipboard& clip = activeClipboard();
+    if (clip.op == FilesystemClipboardOp::Cut) {
+        clip.clear();
+        if (m_onClipboardChanged) {
+            m_onClipboardChanged(clip);
+        }
+    }
+}
+
+void FilesystemTreeWidget::updateClipboardOnRelocate(
+    keel::StringRef old_path,
+    keel::StringRef new_path,
+    bool is_dir
+) {
+    FilesystemClipboard& clip = activeClipboard();
+    if (!clip.hasItem()) {
+        return;
+    }
+    const keel::String old_norm = keel::path_normalize(old_path);
+    const keel::String new_norm = keel::path_normalize(new_path);
+    const keel::String clip_norm = keel::path_normalize(clip.source_path.as_ref());
+    if (keel::ascii_equals_ignore_case(clip_norm.as_ref(), old_norm.as_ref()) ||
+        keel::fs_same_file(clip_norm.as_ref(), old_norm.as_ref())) {
+        clip.source_path = new_norm.clone();
+        if (m_onClipboardChanged) {
+            m_onClipboardChanged(clip);
+        }
+    } else if (is_dir && isStrictSubpathIgnoreCase(old_norm.as_ref(), clip_norm.as_ref())) {
+        keel::StringRef old_ref = old_norm.as_ref();
+        while (old_ref.size() > 1u && old_ref.back() == '/') {
+            old_ref = old_ref.substr(0u, old_ref.size() - 1u);
+        }
+        const keel::StringRef tail = clip_norm.as_ref().substr(old_ref.size() + 1u);
+        clip.source_path = keel::path_normalize(keel::path_join(new_norm.as_ref(), tail).as_ref());
+        if (m_onClipboardChanged) {
+            m_onClipboardChanged(clip);
+        }
+    }
+}
+
+void FilesystemTreeWidget::clearClipboardIfMatchesOrInside(keel::StringRef target_path) {
+    FilesystemClipboard& clip = activeClipboard();
+    if (!clip.hasItem()) {
+        return;
+    }
+    const keel::String target_norm = keel::path_normalize(target_path);
+    const keel::String clip_norm = keel::path_normalize(clip.source_path.as_ref());
+    if (keel::ascii_equals_ignore_case(clip_norm.as_ref(), target_norm.as_ref()) ||
+        isStrictSubpathIgnoreCase(target_norm.as_ref(), clip_norm.as_ref())) {
+        clearClipboard();
+    }
+}
+
 void FilesystemTreeWidget::reloadRootPreservingExpansion(keel::StringRef extra_expand_path) {
+    if (m_pendingRevealPath.empty() && !m_selectedNodePath.empty()) {
+        m_preserveSelectedPath = m_selectedNodePath.clone();
+    }
     keel::Array<keel::String> expanded_paths;
     gatherExpandedDirs(m_rootChildren, expanded_paths);
     if (!extra_expand_path.empty() && !containsPath(expanded_paths, extra_expand_path)) {
@@ -381,6 +513,12 @@ void FilesystemTreeWidget::syncToCwd(keel::StringRef cwd) {
     }
     if (norm != m_rootPath) {
         m_rootPath = norm.clone();
+        m_selectedRowIdx = -1;
+        m_selectedNodePath.clear();
+        m_selectedNodeName.clear();
+        m_selectedNodeIsDir = false;
+        m_preserveSelectedPath.clear();
+        m_preserveWasRename = false;
         collectEntries(m_rootPath.as_ref(), m_rootChildren);
         m_needsReload = false;
         if (!m_pendingRevealRoot.empty() &&
@@ -425,7 +563,8 @@ void FilesystemTreeWidget::render(
             StartNewFile,
             StartNewFolder,
             StartRename,
-            DeletePath,
+            StartDelete,
+            PasteInto,
             OpenExplorerDir,
             RevealExplorerItem,
             CopyPath,
@@ -439,6 +578,11 @@ void FilesystemTreeWidget::render(
         keel::String name{};
         bool is_dir = false;
     } action;
+
+    const guikit::KeyChord copy_path_chord = guikit::KeyChord::Primary(guikit::Key::C, true);
+    const guikit::KeyChord del_chord(guikit::Key::Delete);
+    const guikit::KeyChord refresh_chord(guikit::Key::F5);
+    const bool can_paste = activeClipboard().hasItem();
 
     auto emitViewSubmenus = [&](guikit::MenuScope& menu, keel::StringRef sort_label) {
         if (auto show_sub = menu.SubMenu("Show")) {
@@ -682,6 +826,87 @@ void FilesystemTreeWidget::render(
             });
         };
 
+        auto nameMatchesFilter = [&](keel::StringRef name) -> bool {
+            return m_filter.empty() ||
+                   keel::utf8_find_case_insensitive(name, m_filter.as_ref()) != keel::kInvalidIndex;
+        };
+
+        auto nodeOrDescendantMatchesFilter = [&](auto& self_match_fn, CachedDirNode& node) -> bool {
+            if (nameMatchesFilter(node.name.as_ref())) {
+                return true;
+            }
+            if (!node.is_dir) {
+                return false;
+            }
+            if (!node.loaded) {
+                populateDirectory(node);
+            }
+            for (keel::usize ci = 0u; ci < node.children.size(); ++ci) {
+                if (!m_showHiddenFiles && isHiddenEntry(node.children[ci]->name.as_ref())) {
+                    continue;
+                }
+                if (self_match_fn(self_match_fn, *node.children[ci])) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        auto findVisibleRowIndexForPath = [&](keel::StringRef target_norm, bool apply_filter) -> keel::i32 {
+            keel::i32 cur_idx = (has_parent_dir && !apply_filter) ? 1 : 0;
+            keel::i32 found_idx = -1;
+
+            auto scanNode = [&](auto& self_scan, CachedDirNode& node, bool ancestor_matched) -> void {
+                const bool self_match = !apply_filter || ancestor_matched || nameMatchesFilter(node.name.as_ref());
+                if (apply_filter && !self_match && !nodeOrDescendantMatchesFilter(nodeOrDescendantMatchesFilter, node)) {
+                    return;
+                }
+                const keel::i32 this_idx = cur_idx++;
+                if (found_idx < 0 && keel::ascii_equals_ignore_case(node.full_path.as_ref(), target_norm)) {
+                    found_idx = this_idx;
+                }
+                if (node.is_dir && (node.expanded || apply_filter)) {
+                    if (!node.loaded) {
+                        populateDirectory(node);
+                    }
+                    keel::Array<keel::usize> child_order;
+                    collectSortedVisible(node.children, child_order);
+                    for (keel::usize ci = 0u; ci < child_order.size(); ++ci) {
+                        self_scan(self_scan, *node.children[child_order[ci]], self_match);
+                    }
+                }
+            };
+
+            keel::Array<keel::usize> scan_root_order;
+            collectSortedVisible(m_rootChildren, scan_root_order);
+            if (m_groupMode == FilesystemGroupMode::None) {
+                for (keel::usize ri = 0u; ri < scan_root_order.size(); ++ri) {
+                    scanNode(scanNode, *m_rootChildren[scan_root_order[ri]], false);
+                }
+            } else {
+                constexpr keel::usize kMaxBuckets = 5u;
+                for (keel::usize b = 0u; b < kMaxBuckets; ++b) {
+                    keel::usize bucket_count = 0u;
+                    for (keel::usize ri = 0u; ri < scan_root_order.size(); ++ri) {
+                        CachedDirNode& child = *m_rootChildren[scan_root_order[ri]];
+                        if (classifyGroupBucket(child, m_groupMode) == b &&
+                            (!apply_filter || nodeOrDescendantMatchesFilter(nodeOrDescendantMatchesFilter, child))) {
+                            ++bucket_count;
+                        }
+                    }
+                    if (bucket_count == 0u) continue;
+                    ++cur_idx; // Group header row
+                    for (keel::usize ri = 0u; ri < scan_root_order.size(); ++ri) {
+                        CachedDirNode& child = *m_rootChildren[scan_root_order[ri]];
+                        if (classifyGroupBucket(child, m_groupMode) == b) {
+                            scanNode(scanNode, child, false);
+                        }
+                    }
+                }
+            }
+            return found_idx;
+        };
+
         bool revealed_this_frame = false;
         const bool root_ready_for_reveal =
             m_pendingRevealRoot.empty() ||
@@ -691,58 +916,40 @@ void FilesystemTreeWidget::render(
 
         if (!m_pendingRevealPath.empty() && root_ready_for_reveal) {
             expandAncestorsForReveal(m_rootChildren, m_pendingRevealPath.as_ref());
-            keel::i32 cur_idx = (has_parent_dir && m_filter.empty()) ? 1 : 0;
-            keel::i32 found_idx = -1;
-            const keel::StringRef target_rev = m_pendingRevealPath.as_ref();
-
-            auto scanNode = [&](auto& self_scan, CachedDirNode& node) -> void {
-                const keel::i32 this_idx = cur_idx++;
-                if (found_idx < 0 && keel::ascii_equals_ignore_case(node.full_path.as_ref(), target_rev)) {
-                    found_idx = this_idx;
-                }
-                if (node.is_dir && node.expanded) {
-                    if (!node.loaded) {
-                        populateDirectory(node);
-                    }
-                    keel::Array<keel::usize> child_order;
-                    collectSortedVisible(node.children, child_order);
-                    for (keel::usize ci = 0u; ci < child_order.size(); ++ci) {
-                        self_scan(self_scan, *node.children[child_order[ci]]);
-                    }
-                }
-            };
-
-            keel::Array<keel::usize> rev_root_order;
-            collectSortedVisible(m_rootChildren, rev_root_order);
-            if (m_groupMode == FilesystemGroupMode::None) {
-                for (keel::usize ri = 0u; ri < rev_root_order.size(); ++ri) {
-                    scanNode(scanNode, *m_rootChildren[rev_root_order[ri]]);
-                }
-            } else {
-                constexpr keel::usize kMaxBuckets = 5u;
-                for (keel::usize b = 0u; b < kMaxBuckets; ++b) {
-                    keel::usize bucket_count = 0u;
-                    for (keel::usize ri = 0u; ri < rev_root_order.size(); ++ri) {
-                        if (classifyGroupBucket(*m_rootChildren[rev_root_order[ri]], m_groupMode) == b) {
-                            ++bucket_count;
-                        }
-                    }
-                    if (bucket_count == 0u) continue;
-                    ++cur_idx; // Group header row
-                    for (keel::usize ri = 0u; ri < rev_root_order.size(); ++ri) {
-                        CachedDirNode& child = *m_rootChildren[rev_root_order[ri]];
-                        if (classifyGroupBucket(child, m_groupMode) == b) {
-                            scanNode(scanNode, child);
-                        }
-                    }
-                }
-            }
+            const keel::i32 found_idx = findVisibleRowIndexForPath(m_pendingRevealPath.as_ref(), false);
             if (found_idx >= 0) {
                 m_selectedRowIdx = found_idx;
                 revealed_this_frame = true;
             }
             m_pendingRevealPath.clear();
             m_pendingRevealRoot.clear();
+            m_preserveSelectedPath.clear();
+            m_preserveWasRename = false;
+        } else if (!m_preserveSelectedPath.empty()) {
+            if (!keel::fs_exists(m_preserveSelectedPath.as_ref())) {
+                m_selectedRowIdx = -1;
+                m_selectedNodePath.clear();
+                m_selectedNodeName.clear();
+                m_selectedNodeIsDir = false;
+            } else if (m_filter.empty()) {
+                const keel::i32 found_idx = findVisibleRowIndexForPath(m_preserveSelectedPath.as_ref(), false);
+                m_selectedRowIdx = found_idx;
+                if (found_idx < 0) {
+                    m_selectedNodePath.clear();
+                    m_selectedNodeName.clear();
+                    m_selectedNodeIsDir = false;
+                }
+            } else if (m_preserveWasRename) {
+                const keel::i32 found_idx = findVisibleRowIndexForPath(m_preserveSelectedPath.as_ref(), true);
+                m_selectedRowIdx = found_idx;
+                if (found_idx < 0) {
+                    m_selectedNodePath.clear();
+                    m_selectedNodeName.clear();
+                    m_selectedNodeIsDir = false;
+                }
+            }
+            m_preserveSelectedPath.clear();
+            m_preserveWasRename = false;
         }
 
         guikit::TreeViewOptions tv_opts;
@@ -801,6 +1008,8 @@ void FilesystemTreeWidget::render(
             tree_id = tree.GetId();
             m_lastTreeId = tree_id;
             m_selectedNodePath.clear();
+            m_selectedNodeName.clear();
+            m_selectedNodeIsDir = false;
 
             if (tree.SortChanged() &&
                 bound_sort_col >= 0 && keel::as<keel::usize>(bound_sort_col) < col_count) {
@@ -846,13 +1055,17 @@ void FilesystemTreeWidget::render(
                 if (node.is_dir) {
                     const bool exact_on_path = session.isDirOnSearchPath(node.full_path.as_ref());
                     const bool any_on_path = session.hasSubtreeOnSearchPath(node.full_path.as_ref());
+                    const bool is_cut = activeClipboard().isCutTarget(node.full_path.as_ref());
                     guikit::TreeItemScope item = tree.Item(node.expanded, node.name.as_ref(), {
-                        .badge = exact_on_path ? keel::StringRef("PATH") : keel::StringRef{},
+                        .badge = is_cut ? keel::StringRef("CUT") : (exact_on_path ? keel::StringRef("PATH") : keel::StringRef{}),
                         .icon = guikit::Icon::Folder(),
+                        .color = is_cut ? guikit::StateColor{ui.GetTheme().palette.textMuted} : guikit::StateColor{},
                         .forceBranch = true
                     });
                     if (item.selected) {
                         m_selectedNodePath = node.full_path.clone();
+                        m_selectedNodeName = node.name.clone();
+                        m_selectedNodeIsDir = true;
                     }
                     if (has_extra_cols) {
                         item.RowCells([&]() {
@@ -865,6 +1078,11 @@ void FilesystemTreeWidget::render(
                     }
                     if (item->rightClicked) {
                         item_right_clicked = true;
+                        m_selectedRowIdx = tree.VisibleItemCount() - 1;
+                        m_selectedNodePath = node.full_path.clone();
+                        m_selectedNodeName = node.name.clone();
+                        m_selectedNodeIsDir = true;
+                        ui.RequestFocus(tree_id, guikit::FocusReason::Pointer);
                     }
                     if (auto menu = guikit::ContextMenuOnRightClick(ui, item.GetResponse(), {.size = guikit::UiSize::Sm})) {
                         if (menu.Item("Open Folder as CWD", {.icon = guikit::Icon::Folder()})) {
@@ -898,7 +1116,18 @@ void FilesystemTreeWidget::render(
                             action.kind = PendingAction::Kind::OpenExplorerDir;
                             action.path = node.full_path.clone();
                         }
-                        if (menu.Item("Copy Path", {.icon = guikit::Icon::Copy()})) {
+                        menu.Separator();
+                        if (menu.Item("Cut", {.action = guikit::KeyAction::Cut})) {
+                            setClipboardItem(FilesystemClipboardOp::Cut, node.full_path.as_ref(), true);
+                        }
+                        if (menu.Item("Copy", {.action = guikit::KeyAction::Copy, .icon = guikit::Icon::Copy()})) {
+                            setClipboardItem(FilesystemClipboardOp::Copy, node.full_path.as_ref(), true);
+                        }
+                        if (menu.Item("Paste", {.action = guikit::KeyAction::Paste, .disabled = !can_paste})) {
+                            action.kind = PendingAction::Kind::PasteInto;
+                            action.path = node.full_path.clone();
+                        }
+                        if (menu.Item("Copy Path", {.chord = copy_path_chord, .icon = guikit::Icon::Copy()})) {
                             action.kind = PendingAction::Kind::CopyPath;
                             action.path = node.full_path.clone();
                         }
@@ -911,16 +1140,21 @@ void FilesystemTreeWidget::render(
                             action.kind = PendingAction::Kind::StartNewFolder;
                             action.path = node.full_path.clone();
                         }
-                        if (menu.Item("Rename...", {.icon = guikit::Icon::Edit()})) {
+                        if (menu.Item("Rename...", {.action = guikit::KeyAction::Rename, .icon = guikit::Icon::Edit()})) {
                             action.kind = PendingAction::Kind::StartRename;
                             action.path = node.full_path.clone();
                             action.name = node.name.clone();
                             action.is_dir = true;
                         }
                         menu.Separator();
-                        if (menu.Item("Delete Folder", {.icon = guikit::Icon::Trash(), .variant = guikit::UiVariant::Danger})) {
-                            action.kind = PendingAction::Kind::DeletePath;
+                        if (menu.Item("Delete Folder", {
+                            .chord = del_chord,
+                            .icon = guikit::Icon::Trash(),
+                            .variant = guikit::UiVariant::Danger
+                        })) {
+                            action.kind = PendingAction::Kind::StartDelete;
                             action.path = node.full_path.clone();
+                            action.name = node.name.clone();
                             action.is_dir = true;
                         }
                     }
@@ -936,12 +1170,16 @@ void FilesystemTreeWidget::render(
                     }
                 } else {
                     const keel::StringRef ext = keel::path_extension(node.name.as_ref());
+                    const bool is_cut = activeClipboard().isCutTarget(node.full_path.as_ref());
                     guikit::TreeItemScope leaf = tree.Leaf(node.name.as_ref(), {
-                        .badge = m_showType ? keel::StringRef{} : extensionBadge(ext),
-                        .icon = (ext == ".m" || ext == ".nk") ? guikit::Icon::Edit() : guikit::Icon{}
+                        .badge = is_cut ? keel::StringRef("CUT") : (m_showType ? keel::StringRef{} : extensionBadge(ext)),
+                        .icon = (ext == ".m" || ext == ".nk") ? guikit::Icon::Edit() : guikit::Icon{},
+                        .color = is_cut ? guikit::StateColor{ui.GetTheme().palette.textMuted} : guikit::StateColor{}
                     });
                     if (leaf.selected) {
                         m_selectedNodePath = node.full_path.clone();
+                        m_selectedNodeName = node.name.clone();
+                        m_selectedNodeIsDir = false;
                     }
                     if (leaf) {
                         emitTrailingMetaCells(&node);
@@ -959,9 +1197,14 @@ void FilesystemTreeWidget::render(
                     }
                     if (leaf->rightClicked) {
                         item_right_clicked = true;
+                        m_selectedRowIdx = tree.VisibleItemCount() - 1;
+                        m_selectedNodePath = node.full_path.clone();
+                        m_selectedNodeName = node.name.clone();
+                        m_selectedNodeIsDir = false;
+                        ui.RequestFocus(tree_id, guikit::FocusReason::Pointer);
                     }
                     if (auto menu = guikit::ContextMenuOnRightClick(ui, leaf.GetResponse(), {.size = guikit::UiSize::Sm})) {
-                        if (menu.Item("Open in Editor", {.icon = guikit::Icon::Edit()})) {
+                        if (menu.Item("Open in Editor", {.shortcut = "Enter", .icon = guikit::Icon::Edit()})) {
                             action.kind = PendingAction::Kind::OpenFile;
                             action.path = node.full_path.clone();
                         }
@@ -990,13 +1233,24 @@ void FilesystemTreeWidget::render(
                             action.kind = PendingAction::Kind::RevealExplorerItem;
                             action.path = node.full_path.clone();
                         }
-                        if (menu.Item("Copy Path", {.icon = guikit::Icon::Copy()})) {
+                        const keel::StringRef file_dir = keel::path_dirname(node.full_path.as_ref());
+                        const keel::StringRef target_dir = file_dir.empty() ? m_rootPath.as_ref() : file_dir;
+                        menu.Separator();
+                        if (menu.Item("Cut", {.action = guikit::KeyAction::Cut})) {
+                            setClipboardItem(FilesystemClipboardOp::Cut, node.full_path.as_ref(), false);
+                        }
+                        if (menu.Item("Copy", {.action = guikit::KeyAction::Copy, .icon = guikit::Icon::Copy()})) {
+                            setClipboardItem(FilesystemClipboardOp::Copy, node.full_path.as_ref(), false);
+                        }
+                        if (menu.Item("Paste", {.action = guikit::KeyAction::Paste, .disabled = !can_paste})) {
+                            action.kind = PendingAction::Kind::PasteInto;
+                            action.path = keel::String::from(target_dir);
+                        }
+                        if (menu.Item("Copy Path", {.chord = copy_path_chord, .icon = guikit::Icon::Copy()})) {
                             action.kind = PendingAction::Kind::CopyPath;
                             action.path = node.full_path.clone();
                         }
                         menu.Separator();
-                        const keel::StringRef file_dir = keel::path_dirname(node.full_path.as_ref());
-                        const keel::StringRef target_dir = file_dir.empty() ? m_rootPath.as_ref() : file_dir;
                         if (menu.Item("New File...", {.icon = guikit::Icon::Plus()})) {
                             action.kind = PendingAction::Kind::StartNewFile;
                             action.path = keel::String::from(target_dir);
@@ -1005,16 +1259,21 @@ void FilesystemTreeWidget::render(
                             action.kind = PendingAction::Kind::StartNewFolder;
                             action.path = keel::String::from(target_dir);
                         }
-                        if (menu.Item("Rename...", {.icon = guikit::Icon::Edit()})) {
+                        if (menu.Item("Rename...", {.action = guikit::KeyAction::Rename, .icon = guikit::Icon::Edit()})) {
                             action.kind = PendingAction::Kind::StartRename;
                             action.path = node.full_path.clone();
                             action.name = node.name.clone();
                             action.is_dir = false;
                         }
                         menu.Separator();
-                        if (menu.Item("Delete File", {.icon = guikit::Icon::Trash(), .variant = guikit::UiVariant::Danger})) {
-                            action.kind = PendingAction::Kind::DeletePath;
+                        if (menu.Item("Delete File", {
+                            .chord = del_chord,
+                            .icon = guikit::Icon::Trash(),
+                            .variant = guikit::UiVariant::Danger
+                        })) {
+                            action.kind = PendingAction::Kind::StartDelete;
                             action.path = node.full_path.clone();
+                            action.name = node.name.clone();
                             action.is_dir = false;
                         }
                     }
@@ -1066,14 +1325,55 @@ void FilesystemTreeWidget::render(
                 }
             }
 
-            // Backspace in focused TreeView navigates to parent directory
+            // Focused TreeView keyboard shortcuts
             if (action.kind == PendingAction::Kind::None &&
-                has_parent_dir &&
                 ui.IsFocused(tree_id) &&
                 !ui.WantsTextInput() &&
-                ui.ConsumeKey(guikit::Key::Backspace)) {
-                action.kind = PendingAction::Kind::SetCwd;
-                action.path = keel::String::from(parent_dir);
+                !ui.GetOpenPopupId().IsValid() &&
+                !isSubModalOpen()) {
+                const bool has_sel_item = !m_selectedNodePath.empty();
+                if (ui.ConsumeShortcut(copy_path_chord)) {
+                    const keel::StringRef cp = has_sel_item ? m_selectedNodePath.as_ref() : m_rootPath.as_ref();
+                    if (!cp.empty()) {
+                        action.kind = PendingAction::Kind::CopyPath;
+                        action.path = keel::String::from(cp);
+                    }
+                } else if (has_sel_item && ui.ConsumeAction(guikit::KeyAction::Cut)) {
+                    setClipboardItem(FilesystemClipboardOp::Cut, m_selectedNodePath.as_ref(), m_selectedNodeIsDir);
+                    ui.RequestRepaint(2);
+                } else if (has_sel_item && ui.ConsumeAction(guikit::KeyAction::Copy)) {
+                    setClipboardItem(FilesystemClipboardOp::Copy, m_selectedNodePath.as_ref(), m_selectedNodeIsDir);
+                    ui.RequestRepaint(2);
+                } else if (can_paste && !m_rootPath.empty() && ui.ConsumeAction(guikit::KeyAction::Paste)) {
+                    action.kind = PendingAction::Kind::PasteInto;
+                    if (!has_sel_item) {
+                        action.path = m_rootPath.clone();
+                    } else if (m_selectedNodeIsDir) {
+                        action.path = m_selectedNodePath.clone();
+                    } else {
+                        const keel::StringRef fdir = keel::path_dirname(m_selectedNodePath.as_ref());
+                        action.path = keel::String::from(fdir.empty() ? m_rootPath.as_ref() : fdir);
+                    }
+                } else if (has_sel_item && ui.ConsumeAction(guikit::KeyAction::Rename)) {
+                    action.kind = PendingAction::Kind::StartRename;
+                    action.path = m_selectedNodePath.clone();
+                    action.name = m_selectedNodeName.clone();
+                    action.is_dir = m_selectedNodeIsDir;
+                } else if (has_sel_item && ui.ConsumeKey(guikit::Key::Delete)) {
+                    action.kind = PendingAction::Kind::StartDelete;
+                    action.path = m_selectedNodePath.clone();
+                    action.name = m_selectedNodeName.clone();
+                    action.is_dir = m_selectedNodeIsDir;
+                } else if (ui.ConsumeKey(guikit::Key::F5)) {
+                    m_needsReload = true;
+                    ui.RequestRepaint(2);
+                } else if (activeClipboard().op == FilesystemClipboardOp::Cut && ui.ConsumeKey(guikit::Key::Escape)) {
+                    clearClipboard();
+                    ui.RequestRepaint(2);
+                } else if (has_parent_dir && ui.ConsumeKey(guikit::Key::Backspace)) {
+                    action.kind = PendingAction::Kind::SetCwd;
+                    action.path = keel::String::from(parent_dir);
+                }
             }
 
             tree_raw_res = tree.GetResponse();
@@ -1159,7 +1459,15 @@ void FilesystemTreeWidget::render(
                 action.kind = PendingAction::Kind::OpenExplorerDir;
                 action.path = m_rootPath.clone();
             }
+            if (bg_menu.Item("Paste", {
+                .action = guikit::KeyAction::Paste,
+                .disabled = m_rootPath.empty() || !can_paste
+            })) {
+                action.kind = PendingAction::Kind::PasteInto;
+                action.path = m_rootPath.clone();
+            }
             if (bg_menu.Item("Copy Folder Path", {
+                .chord = copy_path_chord,
                 .icon = guikit::Icon::Copy(),
                 .disabled = m_rootPath.empty()
             })) {
@@ -1181,7 +1489,7 @@ void FilesystemTreeWidget::render(
                 action.kind = PendingAction::Kind::StartNewFolder;
                 action.path = m_rootPath.clone();
             }
-            if (bg_menu.Item("Refresh", {.icon = guikit::Icon::Refresh()})) {
+            if (bg_menu.Item("Refresh", {.chord = refresh_chord, .icon = guikit::Icon::Refresh()})) {
                 m_needsReload = true;
             }
             bg_menu.Separator();
@@ -1208,46 +1516,64 @@ void FilesystemTreeWidget::render(
                         ui.RequestFocus(r.id, guikit::FocusReason::Keyboard);
                         m_focusModalInput = false;
                     }
-                    bool create = r.submitted;
+                    const keel::StringRef base_dir = m_createTargetDir.empty()
+                        ? m_rootPath.as_ref()
+                        : m_createTargetDir.as_ref();
+                    const keel::StringRef trimmed = trimAsciiWhitespace(m_newFileName.as_ref());
+                    const keel::StringRef val_err = trimmed.empty()
+                        ? keel::StringRef{}
+                        : filesystemValidateEntryName(trimmed);
+                    const keel::String full = (!trimmed.empty() && val_err.empty() && !base_dir.empty())
+                        ? keel::path_normalize(keel::path_join(base_dir, trimmed).as_ref())
+                        : keel::String{};
+                    const bool collision = !full.empty() && keel::fs_exists(full.as_ref());
+                    if (!trimmed.empty() && !val_err.empty()) {
+                        guikit::Text(ui, val_err, {
+                            .role = guikit::TextRole::BodySmall,
+                            .variant = guikit::UiVariant::Danger
+                        });
+                    } else if (collision) {
+                        guikit::Text(ui, ui.Format("'{}' already exists in this folder.", trimmed), {
+                            .role = guikit::TextRole::BodySmall,
+                            .variant = guikit::UiVariant::Danger
+                        });
+                    }
+                    const bool can_create = !trimmed.empty() && val_err.empty() && !collision && !base_dir.empty();
+                    bool create = r.submitted && can_create;
                     if (auto row = guikit::Row(ui, {.gap = 8.0f, .justify = guikit::Justify::End})) {
                         if (guikit::Button(ui, "Cancel", {.size = guikit::UiSize::Sm, .style = guikit::ButtonStyle::Ghost})) {
                             m_newFileOpen = false;
                         }
                         if (guikit::Button(ui, "Create", {
-                            .disabled = m_newFileName.empty(),
+                            .disabled = !can_create,
                             .size = guikit::UiSize::Sm,
                             .variant = guikit::UiVariant::Primary
                         })) {
                             create = true;
                         }
                     }
-                    const keel::StringRef base_dir = m_createTargetDir.empty()
-                        ? m_rootPath.as_ref()
-                        : m_createTargetDir.as_ref();
-                    if (create && !m_newFileName.empty() && !base_dir.empty()) {
-                        const keel::String full = keel::path_normalize(
-                            keel::path_join(base_dir, m_newFileName.as_ref()).as_ref()
-                        );
-                        if (!keel::fs_exists(full.as_ref())) {
-                            const keel::StringRef ext = keel::path_extension(full.as_ref());
-                            const keel::StringRef initial_text =
-                                (ext == ".m" || ext == ".nk") ? "% New NumKit script\n" : "";
-                            const keel::Error err = keel::fs_write_text(full.as_ref(), initial_text);
-                            if (!err.is_ok()) {
-                                m_errorMsg = keel::String::from("Failed to create file");
-                            } else {
-                                m_errorMsg.clear();
-                                if (on_fs_mutated) {
-                                    on_fs_mutated();
-                                }
-                            }
-                        }
-                        reloadRootPreservingExpansion(base_dir);
-                        m_newFileOpen = false;
+                    if (create && can_create && !full.empty()) {
                         const keel::StringRef ext = keel::path_extension(full.as_ref());
-                        if (on_open_file && keel::fs_exists(full.as_ref()) &&
-                            (isEditableTextExtension(ext) || ext.empty())) {
-                            on_open_file(full.as_ref());
+                        const keel::StringRef initial_text =
+                            (ext == ".m" || ext == ".nk") ? "% New NumKit script\n" : "";
+                        const keel::Error err = keel::fs_write_text(full.as_ref(), initial_text);
+                        if (!err.is_ok()) {
+                            m_errorMsg = keel::String::from("Failed to create file");
+                        } else {
+                            m_errorMsg.clear();
+                            m_selectedNodePath = full.clone();
+                            m_selectedNodeName = keel::String::from(trimmed);
+                            m_selectedNodeIsDir = false;
+                            m_preserveSelectedPath = full.clone();
+                            m_preserveWasRename = false;
+                            reloadRootPreservingExpansion(base_dir);
+                            m_newFileOpen = false;
+                            if (on_fs_mutated) {
+                                on_fs_mutated();
+                            }
+                            if (on_open_file && (isEditableTextExtension(ext) || ext.empty())) {
+                                on_open_file(full.as_ref());
+                            }
                         }
                     }
                 }
@@ -1272,31 +1598,53 @@ void FilesystemTreeWidget::render(
                         ui.RequestFocus(r.id, guikit::FocusReason::Keyboard);
                         m_focusModalInput = false;
                     }
-                    bool create = r.submitted;
+                    const keel::StringRef base_dir = m_createTargetDir.empty()
+                        ? m_rootPath.as_ref()
+                        : m_createTargetDir.as_ref();
+                    const keel::StringRef trimmed = trimAsciiWhitespace(m_newFolderName.as_ref());
+                    const keel::StringRef val_err = trimmed.empty()
+                        ? keel::StringRef{}
+                        : filesystemValidateEntryName(trimmed);
+                    const keel::String full = (!trimmed.empty() && val_err.empty() && !base_dir.empty())
+                        ? keel::path_normalize(keel::path_join(base_dir, trimmed).as_ref())
+                        : keel::String{};
+                    const bool collision = !full.empty() && keel::fs_exists(full.as_ref());
+                    if (!trimmed.empty() && !val_err.empty()) {
+                        guikit::Text(ui, val_err, {
+                            .role = guikit::TextRole::BodySmall,
+                            .variant = guikit::UiVariant::Danger
+                        });
+                    } else if (collision) {
+                        guikit::Text(ui, ui.Format("'{}' already exists in this folder.", trimmed), {
+                            .role = guikit::TextRole::BodySmall,
+                            .variant = guikit::UiVariant::Danger
+                        });
+                    }
+                    const bool can_create = !trimmed.empty() && val_err.empty() && !collision && !base_dir.empty();
+                    bool create = r.submitted && can_create;
                     if (auto row = guikit::Row(ui, {.gap = 8.0f, .justify = guikit::Justify::End})) {
                         if (guikit::Button(ui, "Cancel", {.size = guikit::UiSize::Sm, .style = guikit::ButtonStyle::Ghost})) {
                             m_newFolderOpen = false;
                         }
                         if (guikit::Button(ui, "Create", {
-                            .disabled = m_newFolderName.empty(),
+                            .disabled = !can_create,
                             .size = guikit::UiSize::Sm,
                             .variant = guikit::UiVariant::Primary
                         })) {
                             create = true;
                         }
                     }
-                    const keel::StringRef base_dir = m_createTargetDir.empty()
-                        ? m_rootPath.as_ref()
-                        : m_createTargetDir.as_ref();
-                    if (create && !m_newFolderName.empty() && !base_dir.empty()) {
-                        const keel::String full = keel::path_normalize(
-                            keel::path_join(base_dir, m_newFolderName.as_ref()).as_ref()
-                        );
+                    if (create && can_create && !full.empty()) {
                         const keel::Error err = keel::fs_create_dir(full.as_ref());
                         if (!err.is_ok()) {
                             m_errorMsg = keel::String::from("Failed to create folder");
                         } else {
                             m_errorMsg.clear();
+                            m_selectedNodePath = full.clone();
+                            m_selectedNodeName = keel::String::from(trimmed);
+                            m_selectedNodeIsDir = true;
+                            m_preserveSelectedPath = full.clone();
+                            m_preserveWasRename = false;
                             reloadRootPreservingExpansion(base_dir);
                             m_newFolderOpen = false;
                             if (on_fs_mutated) {
@@ -1326,60 +1674,150 @@ void FilesystemTreeWidget::render(
                         ui.RequestFocus(r.id, guikit::FocusReason::Keyboard);
                         m_focusModalInput = false;
                     }
-                    bool commit = r.submitted;
+                    const keel::StringRef dir = keel::path_dirname(m_renameOldPath.as_ref());
+                    const keel::StringRef trimmed = trimAsciiWhitespace(m_renameNewName.as_ref());
+                    const keel::StringRef val_err = trimmed.empty()
+                        ? keel::StringRef{}
+                        : filesystemValidateEntryName(trimmed);
+                    const keel::String dst = (!trimmed.empty() && val_err.empty())
+                        ? keel::path_normalize(keel::path_join(dir, trimmed).as_ref())
+                        : keel::String{};
+                    const bool unchanged = (trimmed == m_renameOldName.as_ref());
+                    const bool collision = !unchanged && !dst.empty() &&
+                                           keel::fs_exists(dst.as_ref()) &&
+                                           !keel::fs_same_file(m_renameOldPath.as_ref(), dst.as_ref());
+                    if (!trimmed.empty() && !val_err.empty()) {
+                        guikit::Text(ui, val_err, {
+                            .role = guikit::TextRole::BodySmall,
+                            .variant = guikit::UiVariant::Danger
+                        });
+                    } else if (collision) {
+                        guikit::Text(ui, ui.Format("'{}' already exists in this folder.", trimmed), {
+                            .role = guikit::TextRole::BodySmall,
+                            .variant = guikit::UiVariant::Danger
+                        });
+                    }
+                    const bool can_commit = !trimmed.empty() && !unchanged && val_err.empty() && !collision;
+                    bool commit = r.submitted && can_commit;
                     if (auto row = guikit::Row(ui, {.gap = 8.0f, .justify = guikit::Justify::End})) {
                         if (guikit::Button(ui, "Cancel", {.size = guikit::UiSize::Sm, .style = guikit::ButtonStyle::Ghost})) {
                             m_renameOpen = false;
                         }
                         if (guikit::Button(ui, "Rename", {
-                            .disabled = m_renameNewName.empty(),
+                            .disabled = !can_commit,
                             .size = guikit::UiSize::Sm,
                             .variant = guikit::UiVariant::Primary
                         })) {
                             commit = true;
                         }
                     }
-                    if (commit && !m_renameNewName.empty()) {
-                        const keel::StringRef dir = keel::path_dirname(m_renameOldPath.as_ref());
-                        const keel::String dst = keel::path_normalize(keel::path_join(dir, m_renameNewName.as_ref()).as_ref());
+                    if (commit && can_commit && !dst.empty()) {
                         const bool rename_is_dir = keel::fs_is_dir(m_renameOldPath.as_ref());
-                        bool was_exact_path = false;
-                        bool had_subfolders_path = false;
-                        if (rename_is_dir && session.hasSubtreeOnSearchPath(m_renameOldPath.as_ref())) {
-                            was_exact_path = session.isDirOnSearchPath(m_renameOldPath.as_ref());
-                            const auto active_list = session.isConnected()
-                                ? session.searchPaths()
-                                : session.configuredSearchPaths();
-                            const keel::String old_norm = keel::path_normalize(m_renameOldPath.as_ref());
-                            keel::usize subtree_hits = 0u;
-                            for (keel::usize pi = 0u; pi < active_list.size(); ++pi) {
-                                const keel::String cand_norm = keel::path_normalize(active_list[pi].as_ref());
-                                const bool match = (cand_norm == old_norm) ||
-                                    keel::fs_is_strict_subpath(old_norm.as_ref(), cand_norm.as_ref()) ||
-                                    keel::fs_same_file(old_norm.as_ref(), cand_norm.as_ref());
-                                if (match) {
-                                    ++subtree_hits;
-                                }
-                            }
-                            had_subfolders_path = (!was_exact_path) || (subtree_hits > 1u);
-                        }
-                        const keel::Error err = keel::fs_rename(m_renameOldPath.as_ref(), dst.as_ref());
-                        if (!err.is_ok()) {
-                            m_errorMsg = keel::String::from("Rename failed");
+                        const bool final_collision =
+                            keel::fs_exists(dst.as_ref()) &&
+                            !keel::fs_same_file(m_renameOldPath.as_ref(), dst.as_ref());
+                        if (final_collision) {
+                            m_errorMsg = keel::String::from(ui.Format("'{}' already exists", trimmed));
                         } else {
-                            if (was_exact_path || had_subfolders_path) {
-                                keel::discard(session.removeSearchPath(m_renameOldPath.as_ref(), true));
-                                if (keel::fs_is_dir(dst.as_ref())) {
-                                    keel::discard(session.addSearchPath(dst.as_ref(), had_subfolders_path));
+                            const keel::Error err = keel::fs_rename(m_renameOldPath.as_ref(), dst.as_ref());
+                            if (!err.is_ok()) {
+                                m_errorMsg = keel::String::from("Rename failed");
+                            } else {
+                                if (rename_is_dir) {
+                                    migrateSearchPathOnRelocate(session, m_renameOldPath.as_ref(), dst.as_ref());
                                 }
-                            }
-                            m_errorMsg.clear();
-                            m_needsReload = true;
-                            if (on_fs_mutated) {
-                                on_fs_mutated();
+                                if (m_onPathRelocated) {
+                                    m_onPathRelocated(m_renameOldPath.as_ref(), dst.as_ref(), rename_is_dir);
+                                }
+                                updateClipboardOnRelocate(m_renameOldPath.as_ref(), dst.as_ref(), rename_is_dir);
+                                m_selectedNodePath = dst.clone();
+                                m_selectedNodeName = keel::String::from(trimmed);
+                                m_selectedNodeIsDir = rename_is_dir;
+                                m_preserveSelectedPath = dst.clone();
+                                m_preserveWasRename = true;
+                                m_errorMsg.clear();
+                                reloadRootPreservingExpansion(dir);
+                                if (on_fs_mutated) {
+                                    on_fs_mutated();
+                                }
+                                ui.RequestRepaint(2);
                             }
                         }
                         m_renameOpen = false;
+                    }
+                }
+            }
+        }
+
+        if (m_deleteConfirmOpen) {
+            if (auto modal = guikit::Modal(ui, m_deleteConfirmOpen)) {
+                if (auto card = guikit::Card(ui, {
+                    .gap = 10.0f,
+                    .padding = guikit::Padding::All(16.0f),
+                    .width = 360.0f,
+                    .surface = guikit::SurfaceRole::Raised
+                })) {
+                    guikit::Heading(ui, {.label = m_deleteIsDir ? "Delete Folder" : "Delete File"});
+                    guikit::Text(
+                        ui,
+                        m_deleteIsDir
+                            ? ui.Format("Delete folder '{}' and all of its contents?", m_deleteTargetName)
+                            : ui.Format("Delete '{}'?", m_deleteTargetName),
+                        {.role = guikit::TextRole::BodySmall, .variant = guikit::UiVariant::Secondary}
+                    );
+                    bool confirm_delete = false;
+                    if (auto row = guikit::Row(ui, {.gap = 8.0f, .justify = guikit::Justify::End})) {
+                        if (guikit::Button(ui, "Cancel", {.size = guikit::UiSize::Sm, .style = guikit::ButtonStyle::Ghost})) {
+                            m_deleteConfirmOpen = false;
+                        }
+                        const guikit::Response del_btn = guikit::Button(ui, "Delete", {
+                            .size = guikit::UiSize::Sm,
+                            .variant = guikit::UiVariant::Danger
+                        });
+                        if (m_focusModalInput) {
+                            ui.RequestFocus(del_btn.id, guikit::FocusReason::Keyboard);
+                            m_focusModalInput = false;
+                        }
+                        if (del_btn) {
+                            confirm_delete = true;
+                        }
+                    }
+                    if (!confirm_delete &&
+                        !ui.GetOpenPopupId().IsValid() &&
+                        (ui.ConsumeKey(guikit::Key::Enter) || ui.ConsumeKey(guikit::Key::NumpadEnter))) {
+                        confirm_delete = true;
+                    }
+                    if (confirm_delete && !m_deleteTargetPath.empty()) {
+                        const keel::Error err = m_deleteIsDir
+                            ? keel::fs_remove_all(m_deleteTargetPath.as_ref())
+                            : keel::fs_remove(m_deleteTargetPath.as_ref());
+                        if (!err.is_ok()) {
+                            m_errorMsg = keel::String::from("Delete failed");
+                        } else {
+                            if (m_deleteIsDir && session.hasSubtreeOnSearchPath(m_deleteTargetPath.as_ref())) {
+                                keel::discard(session.removeSearchPath(m_deleteTargetPath.as_ref(), true));
+                            }
+                            if (m_onPathDeleted) {
+                                m_onPathDeleted(m_deleteTargetPath.as_ref(), m_deleteIsDir);
+                            }
+                            clearClipboardIfMatchesOrInside(m_deleteTargetPath.as_ref());
+                            if (!m_selectedNodePath.empty() &&
+                                (keel::ascii_equals_ignore_case(m_selectedNodePath.as_ref(), m_deleteTargetPath.as_ref()) ||
+                                 isStrictSubpathIgnoreCase(m_deleteTargetPath.as_ref(), m_selectedNodePath.as_ref()))) {
+                                m_selectedNodePath.clear();
+                                m_selectedNodeName.clear();
+                                m_selectedNodeIsDir = false;
+                                m_selectedRowIdx = -1;
+                                m_preserveSelectedPath.clear();
+                            }
+                            m_errorMsg.clear();
+                            reloadRootPreservingExpansion();
+                            if (on_fs_mutated) {
+                                on_fs_mutated();
+                            }
+                            ui.RequestRepaint(2);
+                        }
+                        m_deleteConfirmOpen = false;
                     }
                 }
             }
@@ -1475,20 +1913,28 @@ void FilesystemTreeWidget::render(
             keel::discard(session.eval(keel::format("load('{}');", esc).as_ref(), false));
             break;
         }
-        case PendingAction::Kind::StartNewFile:
+        case PendingAction::Kind::StartNewFile: {
             m_createTargetDir = keel::move(action.path);
-            m_newFileName = keel::String::from("script1.m");
+            const keel::StringRef seed_dir = m_createTargetDir.empty()
+                ? m_rootPath.as_ref()
+                : m_createTargetDir.as_ref();
+            m_newFileName = filesystemSuggestDefaultName(seed_dir, "script", ".m", true);
             m_errorMsg.clear();
             m_newFileOpen = true;
             m_focusModalInput = true;
             break;
-        case PendingAction::Kind::StartNewFolder:
+        }
+        case PendingAction::Kind::StartNewFolder: {
             m_createTargetDir = keel::move(action.path);
-            m_newFolderName = keel::String::from("new_folder");
+            const keel::StringRef seed_dir = m_createTargetDir.empty()
+                ? m_rootPath.as_ref()
+                : m_createTargetDir.as_ref();
+            m_newFolderName = filesystemSuggestDefaultName(seed_dir, "new_folder", {}, false);
             m_errorMsg.clear();
             m_newFolderOpen = true;
             m_focusModalInput = true;
             break;
+        }
         case PendingAction::Kind::StartRename:
             m_renameOldPath = keel::move(action.path);
             m_renameOldName = keel::move(action.name);
@@ -1497,21 +1943,46 @@ void FilesystemTreeWidget::render(
             m_renameOpen = true;
             m_focusModalInput = true;
             break;
-        case PendingAction::Kind::DeletePath: {
-            const keel::Error err = action.is_dir
-                ? keel::fs_remove_all(action.path.as_ref())
-                : keel::fs_remove(action.path.as_ref());
-            if (!err.is_ok()) {
-                m_errorMsg = keel::String::from("Delete failed");
+        case PendingAction::Kind::StartDelete:
+            m_deleteTargetPath = keel::move(action.path);
+            m_deleteTargetName = keel::move(action.name);
+            m_deleteIsDir = action.is_dir;
+            m_errorMsg.clear();
+            m_deleteConfirmOpen = true;
+            m_focusModalInput = true;
+            break;
+        case PendingAction::Kind::PasteInto: {
+            FilesystemPasteResult res = filesystemExecutePaste(activeClipboard(), action.path.as_ref());
+            if (!res.ok) {
+                m_errorMsg = keel::move(res.error_msg);
             } else {
-                if (action.is_dir && session.hasSubtreeOnSearchPath(action.path.as_ref())) {
-                    keel::discard(session.removeSearchPath(action.path.as_ref(), true));
-                }
                 m_errorMsg.clear();
-                m_needsReload = true;
-                if (on_fs_mutated) {
-                    on_fs_mutated();
+                if (res.was_noop) {
+                    if (activeClipboard().op == FilesystemClipboardOp::Cut) {
+                        clearClipboard();
+                    }
+                } else {
+                    if (res.was_move) {
+                        clearClipboard();
+                        if (res.is_dir) {
+                            migrateSearchPathOnRelocate(session, res.source_path.as_ref(), res.dest_path.as_ref());
+                        }
+                        if (m_onPathRelocated) {
+                            m_onPathRelocated(res.source_path.as_ref(), res.dest_path.as_ref(), res.is_dir);
+                        }
+                    }
+                    const keel::StringRef dest_parent = keel::path_dirname(res.dest_path.as_ref());
+                    reloadRootPreservingExpansion(dest_parent);
+                    m_selectedNodePath = res.dest_path.clone();
+                    m_selectedNodeName = keel::String::from(keel::path_basename(res.dest_path.as_ref()));
+                    m_selectedNodeIsDir = res.is_dir;
+                    m_pendingRevealPath = res.dest_path.clone();
+                    m_pendingRevealRoot.clear();
+                    if (on_fs_mutated) {
+                        on_fs_mutated();
+                    }
                 }
+                ui.RequestRepaint(2);
             }
             break;
         }

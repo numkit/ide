@@ -120,6 +120,22 @@ void splitSlashSegments(keel::StringRef norm, keel::Array<keel::StringRef>& out)
 
 IdeApp::IdeApp() {
     m_session.setTelemetryEnabled(true);
+    auto on_clip_changed = [this](const FilesystemClipboard& clip) {
+        m_companion.broadcastFsClipboard(clip);
+    };
+    auto on_path_relocated = [this](keel::StringRef old_p, keel::StringRef new_p, bool is_dir) {
+        m_editor.notifyPathRelocated(old_p, new_p, is_dir);
+    };
+    auto on_path_deleted = [this](keel::StringRef del_p, bool is_dir) {
+        m_editor.notifyPathDeleted(del_p, is_dir);
+        syncDocumentTabsToLayout();
+    };
+    m_filesystem.tree().setSharedClipboard(&m_fsClipboard, on_clip_changed);
+    m_filesystemModal.tree().setSharedClipboard(&m_fsClipboard, on_clip_changed);
+    m_filesystem.tree().setPathRelocatedCallback(on_path_relocated);
+    m_filesystemModal.tree().setPathRelocatedCallback(on_path_relocated);
+    m_filesystem.tree().setPathDeletedCallback(on_path_deleted);
+    m_filesystemModal.tree().setPathDeletedCallback(on_path_deleted);
     ensureCompanionServerStarted();
     resetLayout();
 }
@@ -131,8 +147,13 @@ IdeApp::~IdeApp() {
     if (m_alive) {
         *m_alive = false;
     }
+    m_fsWatcher.stop();
     m_companion.stop();
     m_session.stop();
+    {
+        keel::LockGuard<keel::Mutex> lock(m_wakeMutex);
+        m_savedWake = {};
+    }
 }
 
 void IdeApp::resetLayout() {
@@ -696,13 +717,18 @@ void IdeApp::applyPendingTheme(guikit::Context& ui, guikit::MainWindow* window) 
     }
 }
 
+void IdeApp::triggerUiWake() noexcept {
+    keel::LockGuard<keel::Mutex> lock(m_wakeMutex);
+    if (m_savedWake) {
+        m_savedWake();
+    }
+}
+
 void IdeApp::ensureCompanionServerStarted() {
-    EngineSession::WakeFn* wake_ptr = &m_savedWake;
-    auto wake_fn = [wake_ptr]() {
-        if (*wake_ptr) {
-            (*wake_ptr)();
-        }
+    auto wake_fn = [this]() {
+        triggerUiWake();
     };
+    m_fsWatcher.setWakeCallback(wake_fn);
     if (!m_companion.isRunning()) {
         keel::discard(m_companion.start(keel::move(wake_fn)));
     } else {
@@ -737,6 +763,7 @@ IdeCompanionSyncSnapshot IdeApp::buildCompanionSnapshot(keel::StringRef engine_e
     for (keel::usize i = 0u; i < cfg_paths.size(); ++i) {
         snap.user_search_paths.push_back(cfg_paths[i].clone());
     }
+    snap.fs_clipboard.set(m_fsClipboard.op, m_fsClipboard.source_path.as_ref(), m_fsClipboard.is_dir);
     return snap;
 }
 
@@ -906,6 +933,21 @@ void IdeApp::pollCompanionServer(guikit::Context& ui, guikit::MainWindow* window
         },
         .on_terminal_request_resync = [this](keel::u64 client_id, keel::u32 resync_seq) {
             pushTerminalFullSnapshotToClient(client_id, resync_seq);
+        },
+        .on_fs_clipboard_changed = [this, &ui](keel::u64 client_id, const FilesystemClipboard& clip) {
+            m_fsClipboard.set(clip.op, clip.source_path.as_ref(), clip.is_dir);
+            m_companion.broadcastFsClipboard(m_fsClipboard, client_id);
+            ui.RequestRepaint(2);
+        },
+        .on_fs_path_relocated = [this, &ui](keel::StringRef old_p, keel::StringRef new_p, bool is_dir) {
+            m_editor.notifyPathRelocated(old_p, new_p, is_dir);
+            syncDocumentTabsToLayout();
+            ui.RequestRepaint(2);
+        },
+        .on_fs_path_deleted = [this, &ui](keel::StringRef del_p, bool is_dir) {
+            m_editor.notifyPathDeleted(del_p, is_dir);
+            syncDocumentTabsToLayout();
+            ui.RequestRepaint(2);
         }
     });
 
@@ -926,16 +968,20 @@ bool IdeApp::startEngine(keel::StringRef explicit_exe, EngineSession::WakeFn ui_
     if (!explicit_exe.empty()) {
         m_exeHint = keel::String::from(explicit_exe);
     }
-    if (ui_wake) {
-        m_savedWake = keel::move(ui_wake);
+    bool has_wake = false;
+    {
+        keel::LockGuard<keel::Mutex> lock(m_wakeMutex);
+        if (ui_wake) {
+            m_savedWake = keel::move(ui_wake);
+        }
+        has_wake = static_cast<bool>(m_savedWake);
     }
     ensureCompanionServerStarted();
 
     EngineSession::WakeFn wake_copy;
-    if (m_savedWake) {
-        EngineSession::WakeFn* wake_ptr = &m_savedWake;
-        wake_copy = [wake_ptr]() {
-            if (*wake_ptr) (*wake_ptr)();
+    if (has_wake) {
+        wake_copy = [this]() {
+            triggerUiWake();
         };
     }
     auto res = m_session.start(m_exeHint.as_ref(), keel::move(wake_copy));
@@ -2062,6 +2108,14 @@ void IdeApp::render(
     m_activeWindow = window;
     applyPendingTheme(ui, window);
     if (window != nullptr) {
+        {
+            keel::LockGuard<keel::Mutex> lock(m_wakeMutex);
+            if (!m_savedWake) {
+                m_savedWake = [window]() {
+                    window->WakeUp();
+                };
+            }
+        }
         const keel::i32 rw = window->GetRestoredLogicalWidth();
         const keel::i32 rh = window->GetRestoredLogicalHeight();
         if (rw >= 320) m_lastWindowWidth = rw;
@@ -2075,6 +2129,17 @@ void IdeApp::render(
         ui.RequestRepaint(1);
     }
     syncObservedCwdChanges();
+    {
+        const keel::StringRef watch_dir = !m_session.cwd().empty()
+            ? m_session.cwd()
+            : m_filesystem.displayedPath();
+        m_fsWatcher.setWatchedDir(watch_dir);
+        if (m_fsWatcher.consumeDirty()) {
+            m_filesystem.refresh();
+            m_filesystemModal.refresh();
+            ui.RequestRepaint(2);
+        }
+    }
     if (const keel::String info_toast = m_editor.consumePendingInfoToast(); !info_toast.empty()) {
         keel::discard(guikit::ShowToast(ui, {
             .message = ui.AllocString(info_toast.as_ref()),
@@ -2337,6 +2402,7 @@ void IdeApp::render(
                         openFilesystem();
                     };
                     auto docked_fs_mutated_fn = [this]() {
+                        m_fsWatcher.clearDirty();
                         m_filesystemModal.refresh();
                         m_companion.broadcastFsMutated(m_session.cwd());
                     };
@@ -2668,6 +2734,7 @@ void IdeApp::render(
         );
 
         auto modal_fs_mutated_fn = [this]() {
+            m_fsWatcher.clearDirty();
             m_filesystem.refresh();
             m_companion.broadcastFsMutated(m_session.cwd());
         };

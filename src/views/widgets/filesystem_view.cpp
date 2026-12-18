@@ -17,6 +17,13 @@ FilesystemView::FilesystemView() {
     m_tree.setShowSize(true);
 }
 
+void FilesystemView::setInternalWatcherEnabled(bool enabled) noexcept {
+    m_internalWatcherEnabled = enabled;
+    if (!enabled) {
+        m_watcher.stop();
+    }
+}
+
 keel::String FilesystemView::buildWindowTitle(const EngineSession& session) const {
     const keel::StringRef cur_path = !session.cwd().empty()
         ? session.cwd()
@@ -45,6 +52,14 @@ void FilesystemView::render(
     const keel::StringRef cur_dir = !session.cwd().empty()
         ? session.cwd()
         : m_tree.displayedPath();
+
+    if (m_internalWatcherEnabled) {
+        m_watcher.setWatchedDir(cur_dir);
+        if (m_watcher.consumeDirty()) {
+            m_tree.refresh();
+            ui.RequestRepaint(2);
+        }
+    }
 
     if (auto shell = guikit::Card(ui, {
         .gap = 0.0f,
@@ -203,6 +218,14 @@ void FilesystemView::render(
                 opts.on_cwd_changed(new_dir);
             }
         };
+        auto tree_fs_mutated_fn = [this, &opts]() {
+            if (m_internalWatcherEnabled) {
+                m_watcher.clearDirty();
+            }
+            if (opts.on_fs_mutated) {
+                opts.on_fs_mutated();
+            }
+        };
 
         ui.PushId("filesystem_view_tree");
         m_tree.render(
@@ -220,7 +243,7 @@ void FilesystemView::render(
             },
             /*modal_layout=*/true,
             {},
-            opts.on_fs_mutated,
+            keel::FunctionRef<void()>(tree_fs_mutated_fn),
             keel::FunctionRef<void(keel::StringRef)>(tree_cwd_changed_fn),
             opts.window_metrics_text
         );

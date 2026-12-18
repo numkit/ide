@@ -11,6 +11,7 @@
 #include <keel/string.h>
 #include <keel/sync.h>
 #include <keel/thread.h>
+#include <numkit/ide/filesystem_ops.hpp>
 
 namespace numkit::ide {
 
@@ -42,6 +43,9 @@ enum class IdeCompanionMsg : keel::u16 {
     TerminalSetAutoPaste = 11u,
     TerminalSetZoom = 12u,
     TerminalRequestResync = 13u,
+    FsClipboardChanged = 14u,
+    FsPathRelocated = 15u,
+    FsPathDeleted = 16u,
 
     // Host (`IdeApp`) -> Client
     SyncState = 101u,
@@ -58,6 +62,7 @@ enum class IdeCompanionMsg : keel::u16 {
     TerminalAutoPasteChanged = 112u,
     TerminalTranscriptSync = 113u,
     TerminalZoomChanged = 114u,
+    FsClipboardSync = 115u,
 };
 
 /// Wire-serializable snapshot of one `guikit::ConsoleLine` for lossless `Terminal` mirroring.
@@ -151,6 +156,7 @@ struct IdeCompanionSyncSnapshot {
     keel::String cwd{};
     keel::Array<keel::String> recent_dirs{};
     keel::Array<keel::String> user_search_paths{};
+    FilesystemClipboard fs_clipboard{};
 };
 
 /// Host-side callbacks dispatched on `IdeApp`'s UI thread during `IdeCompanionServer::poll()`.
@@ -168,6 +174,9 @@ struct IdeCompanionHostCallbacks {
     keel::Function<void(bool enabled)> on_terminal_set_auto_paste{};
     keel::Function<void(keel::f32 zoom)> on_terminal_set_zoom{};
     keel::Function<void(keel::u64 client_id, keel::u32 resync_seq)> on_terminal_request_resync{};
+    keel::Function<void(keel::u64 client_id, const FilesystemClipboard& clip)> on_fs_clipboard_changed{};
+    keel::Function<void(keel::StringRef old_path, keel::StringRef new_path, bool is_dir)> on_fs_path_relocated{};
+    keel::Function<void(keel::StringRef deleted_path, bool is_dir)> on_fs_path_deleted{};
 };
 
 /// Non-blocking multi-client IPC server hosted inside `IdeApp` to coordinate standalone
@@ -216,7 +225,8 @@ public:
         keel::ArrayRef<keel::String> recent_dirs,
         keel::ArrayRef<keel::String> user_search_paths = {},
         guikit::SyntaxPreset syntax_preset = guikit::SyntaxPreset::Auto,
-        bool terminal_auto_execute_paste = false
+        bool terminal_auto_execute_paste = false,
+        const FilesystemClipboard& fs_clipboard = {}
     );
 
     /// Broadcasts a live UI theme change to all open companion windows.
@@ -236,6 +246,9 @@ public:
 
     /// Broadcasts a filesystem mutation notification so open `Filesystem` windows reload their directory tree.
     void broadcastFsMutated(keel::StringRef dir = {}, keel::u64 exclude_client_id = 0u);
+
+    /// Broadcasts the shared `FilesystemClipboard` state (`Copy` / `Cut`) to open `Filesystem` windows.
+    void broadcastFsClipboard(const FilesystemClipboard& clip, keel::u64 exclude_client_id = 0u);
 
     /// Broadcasts an offline/local working-directory change so companion windows stay synchronized even without engine.
     void broadcastCwdChanged(keel::StringRef dir, keel::u64 exclude_client_id = 0u);
@@ -297,6 +310,7 @@ struct IdeCompanionClientCallbacks {
     keel::Function<void(keel::f32 zoom)> on_terminal_zoom_changed{};
     keel::Function<void(const IdeCompanionTerminalSync& sync)> on_terminal_sync{};
     keel::Function<void(keel::StringRef dir)> on_fs_mutated{};
+    keel::Function<void(const FilesystemClipboard& clip)> on_fs_clipboard_sync{};
     keel::Function<void(keel::StringRef full_path, keel::StringRef await_root_dir)> on_reveal_file{};
     keel::Function<void()> on_focus_window{};
     keel::Function<void(keel::StringRef dir)> on_cwd_changed{};
@@ -330,6 +344,9 @@ public:
     bool sendOpenFile(keel::StringRef path, keel::u32 line = 0u, keel::u32 col = 1u);
     bool sendRunScript(keel::StringRef path);
     bool sendFsMutated(keel::StringRef dir = {});
+    bool sendFsClipboardChanged(const FilesystemClipboard& clip);
+    bool sendFsPathRelocated(keel::StringRef old_path, keel::StringRef new_path, bool is_dir);
+    bool sendFsPathDeleted(keel::StringRef deleted_path, bool is_dir);
     bool sendCwdVisited(keel::StringRef dir);
     bool sendRequestRestartEngine();
     bool sendMutateSearchPath(keel::StringRef dir, bool is_add, bool include_subfolders);

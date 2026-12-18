@@ -22,7 +22,7 @@ public:
     using CwdChangedCallback = WorkingDirBar::CwdChangedCallback;
     using PopOutCallback = keel::Function<void(keel::StringRef current_dir, keel::StringRef selected_path)>;
 
-    FilesystemModal() = default;
+    FilesystemModal();
 
     /// Opens the Filesystem modal and refreshes the directory listing.
     void open() noexcept;

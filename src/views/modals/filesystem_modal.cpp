@@ -4,6 +4,10 @@
 
 namespace numkit::ide {
 
+FilesystemModal::FilesystemModal() {
+    m_view.setInternalWatcherEnabled(false);
+}
+
 void FilesystemModal::open() noexcept {
     m_open = true;
     m_view.refresh();
@@ -29,7 +33,13 @@ void FilesystemModal::render(
     keel::FunctionRef<void()> on_restart_engine
 ) {
     const bool modal_busy = m_open && (m_view.isModalBusy() || external_modal_busy);
-    const ModalSurfaceFrame frame = prepareModalSurfaceFrame(ui, m_open, m_fullscreen, modal_busy);
+    const bool has_active_cut = m_open && m_view.tree().hasActiveCut();
+    const bool has_popup = ui.GetOpenPopupId().IsValid();
+    const ModalSurfaceFrame frame = prepareModalSurfaceFrame(ui, m_open, m_fullscreen, modal_busy, has_active_cut);
+    if (has_active_cut && !modal_busy && !has_popup && !ui.WantsTextInput() && ui.ConsumeKey(guikit::Key::Escape)) {
+        m_view.tree().clearActiveCut();
+        ui.RequestRepaint(2);
+    }
 
     const bool was_open = m_open;
     bool close_after_open = false;
