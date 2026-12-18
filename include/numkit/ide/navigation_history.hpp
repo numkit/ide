@@ -3,6 +3,7 @@
 #include <keel/array.h>
 #include <keel/core.h>
 #include <keel/string.h>
+#include <keel/utf8.h>
 
 namespace numkit::ide {
 
@@ -125,6 +126,33 @@ public:
         m_recent.clear();
         m_cursor = 0u;
         ++m_recentRev;
+    }
+
+    /// Removes all matching entries (case-insensitive) from the MRU list. Returns true if anything was removed.
+    bool removeRecent(keel::StringRef location) {
+        if (location.empty()) {
+            return false;
+        }
+        bool removed = false;
+        keel::usize write_idx = 0u;
+        for (keel::usize i = 0u; i < m_recent.size(); ++i) {
+            if (m_recent[i].as_ref() == location ||
+                keel::ascii_equals_ignore_case(m_recent[i].as_ref(), location)) {
+                removed = true;
+            } else {
+                if (write_idx != i) {
+                    m_recent[write_idx] = keel::move(m_recent[i]);
+                }
+                ++write_idx;
+            }
+        }
+        while (m_recent.size() > write_idx) {
+            m_recent.pop_back();
+        }
+        if (removed) {
+            ++m_recentRev;
+        }
+        return removed;
     }
 
     /// Inserts or promotes `location` to the front of the MRU list without altering the Back/Forward stack.

@@ -176,6 +176,31 @@ void FilesystemView::render(
             );
             ui.PopId();
 
+            if (!isModalBusy() &&
+                !opts.external_modal_busy &&
+                !ui.GetOpenPopupId().IsValid() &&
+                ui.ConsumeShortcut(guikit::KeyChord::Primary(guikit::Key::O, true))) {
+                wd_bar.promptAndSelectDirectory(
+                    ui,
+                    session,
+                    opts.window,
+                    [this, &opts, use_internal_picker](keel::StringRef dir) {
+                        if (use_internal_picker) {
+                            m_ownedFolderPicker.open(dir);
+                        } else if (opts.on_open_virtual_picker) {
+                            opts.on_open_virtual_picker(dir);
+                        }
+                    },
+                    [this, &opts](keel::StringRef new_dir) {
+                        m_tree.refresh();
+                        if (opts.on_cwd_changed) {
+                            opts.on_cwd_changed(new_dir);
+                        }
+                    },
+                    "Open Folder"
+                );
+            }
+
             if (!session.isConnected() && opts.show_disconnected_banner) {
                 keel::discard(guikit::Tag(ui, "Engine disconnected", {
                     .size = guikit::UiSize::Sm,

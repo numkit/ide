@@ -25,6 +25,7 @@ struct FilesystemViewOptions {
     bool show_close_button = false;
     bool is_fullscreen = false;
     bool show_disconnected_banner = true;
+    bool external_modal_busy = false;
     keel::StringRef window_metrics_text{};
     guikit::AxisSize width{guikit::SizeMode::Stretch};
     guikit::AxisSize height{guikit::SizeMode::Stretch};

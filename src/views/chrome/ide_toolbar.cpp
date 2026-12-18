@@ -1,8 +1,10 @@
 #include <numkit/ide/views/chrome/ide_toolbar.hpp>
 
 #include <guikit/actions/button.hpp>
+#include <guikit/backend/system_dialogs.hpp>
 #include <guikit/surfaces/menu_bar.hpp>
 #include <guikit/surfaces/toolbar.hpp>
+#include <keel/utf8.h>
 
 namespace numkit::ide {
 
@@ -26,13 +28,23 @@ void IdeToolbar::render(
             .size = guikit::UiSize::Sm
         })) {
             if (auto file = mb.Menu("File")) {
+                const auto& host = ui.GetWindowHostService();
+                const bool supports_native_dialogs = host.supportsFileDialogs
+                    ? host.supportsFileDialogs()
+                    : (window != nullptr && !host.showFileDialog);
+                auto showOpenFileDialog = [&](guikit::FileDialogOptions fopts) -> guikit::FileDialogResult {
+                    return host.showFileDialog
+                        ? guikit::ShowOpenFileDialog(ui, fopts)
+                        : (window != nullptr ? window->ShowFileDialog(fopts) : guikit::FileDialogResult{});
+                };
+
                 if (file.Item("New Script", {.action = guikit::KeyAction::New, .icon = guikit::Icon::Plus()})) {
                     if (cb.on_new_script) {
                         cb.on_new_script();
                     }
                 }
-                if (window != nullptr) {
-                    if (file.Item("Open Script...", {.action = guikit::KeyAction::Open, .icon = guikit::Icon::Folder()})) {
+                if (supports_native_dialogs) {
+                    if (file.Item("Open Script...", {.action = guikit::KeyAction::Open, .icon = guikit::Icon::Edit()})) {
                         const guikit::FileDialogFilter filters[2] = {
                             {.name = "NumKit / MATLAB Scripts", .pattern = "*.m;*.nk"},
                             {.name = "All Files", .pattern = "*.*"}
@@ -42,12 +54,76 @@ void IdeToolbar::render(
                         fopts.title = "Open Script";
                         fopts.defaultPath = session.cwd();
                         fopts.filters = keel::ArrayRef<guikit::FileDialogFilter>(filters, 2u);
-                        const guikit::FileDialogResult sel = window->ShowFileDialog(fopts);
+                        const guikit::FileDialogResult sel = showOpenFileDialog(fopts);
                         if (sel.accepted && !sel.paths.empty() && cb.on_open_script) {
                             cb.on_open_script(sel.paths[0u].as_ref());
                         }
                     }
                 }
+                if (file.Item("Open Folder...", {
+                    .chord = guikit::KeyChord::Primary(guikit::Key::O, true),
+                    .icon = guikit::Icon::Folder()
+                })) {
+                    m_workingDirBar.promptAndSelectDirectory(
+                        ui,
+                        session,
+                        window,
+                        [&cb](keel::StringRef dir) {
+                            if (cb.on_open_virtual_folder_picker) {
+                                cb.on_open_virtual_folder_picker(dir);
+                            }
+                        },
+                        [&cb](keel::StringRef new_dir) {
+                            if (cb.on_cwd_changed) {
+                                cb.on_cwd_changed(new_dir);
+                            }
+                        },
+                        "Open Folder"
+                    );
+                }
+                const keel::ArrayRef<keel::String> recent_dirs = m_workingDirBar.recentDirectories();
+                if (auto rec_menu = file.SubMenu("Open Recent Folder", {
+                    .icon = guikit::Icon::Folder(),
+                    .disabled = recent_dirs.empty()
+                })) {
+                    const keel::String cur_cwd_norm = !session.cwd().empty()
+                        ? keel::path_normalize(session.cwd())
+                        : keel::String::from(m_workingDirBar.currentPath());
+                    keel::String chosen_recent{};
+                    for (keel::usize i = 0u; i < recent_dirs.size(); ++i) {
+                        const keel::String disp = WorkingDirBar::formatDisplayPath(recent_dirs[i].as_ref());
+                        const bool is_cur = !cur_cwd_norm.empty() &&
+                            keel::ascii_equals_ignore_case(recent_dirs[i].as_ref(), cur_cwd_norm.as_ref());
+                        ui.PushId(keel::as<keel::i32>(i));
+                        if (rec_menu.Item(disp.as_ref(), {
+                            .checked = is_cur,
+                            .hasCheck = true
+                        })) {
+                            chosen_recent = recent_dirs[i].clone();
+                        }
+                        ui.PopId();
+                    }
+                    if (!chosen_recent.empty()) {
+                        m_workingDirBar.selectDirectory(
+                            ui,
+                            session,
+                            chosen_recent.as_ref(),
+                            [&cb](keel::StringRef new_dir) {
+                                if (cb.on_cwd_changed) {
+                                    cb.on_cwd_changed(new_dir);
+                                }
+                            }
+                        );
+                    }
+                    rec_menu.Separator();
+                    if (rec_menu.Item("Clear Recent Folders", {
+                        .icon = guikit::Icon::Trash(),
+                        .disabled = (recent_dirs.size() <= 1u)
+                    })) {
+                        m_workingDirBar.clearRecentDirectories();
+                    }
+                }
+                file.Separator();
                 if (file.Item("Save Script", {
                     .action = guikit::KeyAction::Save,
                     .icon = guikit::Icon::Save(),
@@ -83,13 +159,13 @@ void IdeToolbar::render(
                         cb.on_close_all_scripts();
                     }
                 }
-                if (window != nullptr) {
+                if (supports_native_dialogs) {
                     file.Separator();
                     if (file.Item("Select numkit Executable...", {.icon = guikit::Icon::Folder()})) {
                         guikit::FileDialogOptions fopts;
                         fopts.kind = guikit::FileDialogKind::OpenFile;
                         fopts.title = "Select numkit executable";
-                        const guikit::FileDialogResult sel = window->ShowFileDialog(fopts);
+                        const guikit::FileDialogResult sel = showOpenFileDialog(fopts);
                         if (sel.accepted && !sel.paths.empty() && cb.on_select_engine_exe) {
                             cb.on_select_engine_exe(sel.paths[0u].as_ref());
                         }

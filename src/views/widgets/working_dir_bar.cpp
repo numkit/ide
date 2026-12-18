@@ -3,7 +3,9 @@
 #include <guikit/actions/button.hpp>
 #include <guikit/backend/system_dialogs.hpp>
 #include <guikit/fields/address_bar.hpp>
+#include <guikit/overlays/toast.hpp>
 #include <keel/algo.h>
+#include <keel/format.h>
 #include <keel/fs.h>
 #include <keel/utf8.h>
 
@@ -326,6 +328,96 @@ void WorkingDirBar::syncToCwdIfNeeded(const EngineSession& session) {
     }
 }
 
+void WorkingDirBar::applyPendingCwd(
+    guikit::Context& ui,
+    EngineSession& session,
+    keel::StringRef new_cwd,
+    bool update_input_text,
+    const CwdChangedCallback& on_cwd_changed
+) {
+    if (new_cwd.empty()) {
+        return;
+    }
+    if (!keel::fs_is_dir(new_cwd)) {
+        keel::discard(m_history.removeRecent(new_cwd));
+        m_pathInput = formatNativePath(m_rootPath.as_ref());
+        const keel::String msg = keel::format("Folder '{}' does not exist.", formatNativePath(new_cwd));
+        keel::discard(guikit::ShowToast(ui, {
+            .title = "Cannot Open Folder",
+            .message = ui.AllocString(msg.as_ref()),
+            .variant = guikit::UiVariant::Danger,
+            .duration = 4.0f
+        }));
+        ui.RequestRepaint(2);
+        return;
+    }
+    if (session.isConnected()) {
+        keel::discard(session.setCwd(new_cwd));
+    } else {
+        session.setInitialCwd(new_cwd);
+        syncToCwdIfNeeded(session);
+    }
+    if (update_input_text) {
+        m_pathInput = formatNativePath(new_cwd);
+    }
+    if (on_cwd_changed) {
+        on_cwd_changed(new_cwd);
+    }
+}
+
+keel::String WorkingDirBar::formatDisplayPath(keel::StringRef normalized_path) {
+    return formatNativePath(normalized_path);
+}
+
+void WorkingDirBar::selectDirectory(
+    guikit::Context& ui,
+    EngineSession& session,
+    keel::StringRef dir,
+    CwdChangedCallback on_cwd_changed
+) {
+    if (dir.empty()) {
+        return;
+    }
+    const keel::String norm = keel::path_normalize(dir);
+    applyPendingCwd(ui, session, norm.as_ref(), false, on_cwd_changed);
+}
+
+void WorkingDirBar::promptAndSelectDirectory(
+    guikit::Context& ui,
+    EngineSession& session,
+    guikit::MainWindow* window,
+    BrowseVirtualCallback on_open_virtual_picker,
+    CwdChangedCallback on_cwd_changed,
+    keel::StringRef dialog_title
+) {
+    syncToCwdIfNeeded(session);
+
+    const auto& host = ui.GetWindowHostService();
+    const bool supports_native_dialogs = host.supportsFileDialogs
+        ? host.supportsFileDialogs()
+        : (window != nullptr && !host.showFileDialog);
+
+    if (supports_native_dialogs) {
+        guikit::FileDialogOptions fopts;
+        fopts.kind = guikit::FileDialogKind::SelectFolder;
+        fopts.title = dialog_title;
+        fopts.defaultPath = m_rootPath.as_ref();
+        const guikit::FileDialogResult res = host.showFileDialog
+            ? guikit::ShowSelectFolderDialog(ui, fopts)
+            : (window != nullptr ? window->ShowFileDialog(fopts) : guikit::FileDialogResult{});
+        if (res.supported) {
+            if (res.accepted && !res.paths.empty()) {
+                const keel::String chosen = keel::path_normalize(res.paths[0u].as_ref());
+                applyPendingCwd(ui, session, chosen.as_ref(), false, on_cwd_changed);
+            }
+        } else if (on_open_virtual_picker) {
+            on_open_virtual_picker(m_rootPath.as_ref());
+        }
+    } else if (on_open_virtual_picker) {
+        on_open_virtual_picker(m_rootPath.as_ref());
+    }
+}
+
 void WorkingDirBar::render(
     guikit::Context& ui,
     EngineSession& session,
@@ -511,39 +603,21 @@ void WorkingDirBar::render(
     });
     m_browseBtnId = browse_res.id;
     if (browse_res) {
-        if (supports_native_dialogs) {
-            guikit::FileDialogOptions fopts;
-            fopts.kind = guikit::FileDialogKind::SelectFolder;
-            fopts.title = "Choose Working Directory";
-            fopts.defaultPath = m_rootPath.as_ref();
-            const guikit::FileDialogResult res = host.showFileDialog
-                ? guikit::ShowSelectFolderDialog(ui, fopts)
-                : (window != nullptr ? window->ShowFileDialog(fopts) : guikit::FileDialogResult{});
-            if (res.supported) {
-                if (res.accepted && !res.paths.empty()) {
-                    pending_cwd = keel::path_normalize(res.paths[0u].as_ref());
+        promptAndSelectDirectory(
+            ui,
+            session,
+            window,
+            keel::move(on_open_virtual_picker),
+            [&on_cwd_changed](keel::StringRef new_dir) {
+                if (on_cwd_changed) {
+                    on_cwd_changed(new_dir);
                 }
-            } else if (on_open_virtual_picker) {
-                on_open_virtual_picker(m_rootPath.as_ref());
             }
-        } else if (on_open_virtual_picker) {
-            on_open_virtual_picker(m_rootPath.as_ref());
-        }
+        );
     }
 
     if (!pending_cwd.empty()) {
-        if (session.isConnected()) {
-            keel::discard(session.setCwd(pending_cwd.as_ref()));
-        } else if (keel::fs_is_dir(pending_cwd.as_ref())) {
-            session.setInitialCwd(pending_cwd.as_ref());
-            syncToCwdIfNeeded(session);
-        }
-        if (from_history_step) {
-            m_pathInput = formatNativePath(pending_cwd.as_ref());
-        }
-        if (on_cwd_changed) {
-            on_cwd_changed(pending_cwd.as_ref());
-        }
+        applyPendingCwd(ui, session, pending_cwd.as_ref(), from_history_step, on_cwd_changed);
     }
 }
 

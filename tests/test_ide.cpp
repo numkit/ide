@@ -8083,8 +8083,255 @@ int main() {
         fs_app.session().stop();
     }
 
+    // ── Test 36: File -> Open Folder... (`Ctrl+Shift+O`) with native dialog, Back history & virtual fallback ──
+    {
+        IdeApp of_app;
+        CHECK(of_app.startEngine(numkit_exe.as_ref()));
+        guikit::TestDriver of_drv({1440.0f, 840.0f});
+        of_drv.Mount([&of_app](guikit::Context& ui) {
+            of_app.render(ui, nullptr);
+        }, 2u);
+
+        CHECK(pumpUntil(of_drv, of_app, [&]() {
+            return of_app.session().isConnected();
+        }, 5000ULL));
+
+        auto dir_a_res = keel::fs_create_temp_dir("nk_open_folder_a_");
+        auto dir_b_res = keel::fs_create_temp_dir("nk_open_folder_b_");
+        CHECK(dir_a_res.is_ok());
+        CHECK(dir_b_res.is_ok());
+        if (dir_a_res.is_ok() && dir_b_res.is_ok()) {
+            const keel::String orig_cwd = keel::String::from(of_app.session().cwd());
+            const keel::String dir_a = keel::path_normalize(dir_a_res.value().as_ref());
+            const keel::String dir_b = keel::path_normalize(dir_b_res.value().as_ref());
+            const keel::String file_a = keel::path_normalize(keel::path_join(dir_a.as_ref(), "in_a.m").as_ref());
+            const keel::String file_b = keel::path_normalize(keel::path_join(dir_b.as_ref(), "in_b.m").as_ref());
+
+            CHECK(keel::fs_write_text(file_a.as_ref(), "va = 1;\n").is_ok());
+            CHECK(keel::fs_write_text(file_b.as_ref(), "vb = 2;\n").is_ok());
+
+            bool native_dialogs = true;
+            keel::String mock_pick = dir_a.clone();
+            guikit::FileDialogKind last_kind = guikit::FileDialogKind::OpenFile;
+            keel::String last_title{};
+            keel::u32 dialog_calls = 0u;
+
+            guikit::WindowHostService mock_host{};
+            mock_host.supportsFileDialogs = [&native_dialogs]() { return native_dialogs; };
+            mock_host.showFileDialog = [&](const guikit::FileDialogOptions& opts) {
+                ++dialog_calls;
+                last_kind = opts.kind;
+                last_title = keel::String::from(opts.title);
+                guikit::FileDialogResult res{};
+                res.supported = true;
+                res.accepted = !mock_pick.empty();
+                if (res.accepted) {
+                    res.paths.push_back(mock_pick.clone());
+                }
+                return res;
+            };
+            of_drv.GetContext().SetWindowHostService(keel::move(mock_host));
+            of_drv.Settle(2u);
+
+            // 36a. File -> Open Folder... via menu click sets live engine CWD + WorkingDirBar + FilesystemPanel
+            CHECK(of_drv.Click("File"));
+            CHECK(of_drv.Exists("Open Folder..."));
+            CHECK(of_drv.Click("Open Folder..."));
+            CHECK(dialog_calls == 1u);
+            CHECK(last_kind == guikit::FileDialogKind::SelectFolder);
+            CHECK(last_title == "Open Folder");
+            CHECK(pumpUntil(of_drv, of_app, [&]() {
+                return keel::ascii_equals_ignore_case(keel::path_normalize(of_app.session().cwd()).as_ref(), dir_a.as_ref()) &&
+                       keel::ascii_equals_ignore_case(of_app.toolbar().workingDirBar().currentPath(), dir_a.as_ref()) &&
+                       keel::ascii_equals_ignore_case(of_app.filesystemPanel().displayedPath(), dir_a.as_ref()) &&
+                       of_drv.Exists("in_a.m");
+            }, 5000ULL));
+
+            CHECK(of_app.session().eval("chk36 = exist('in_a.m', 'file');", false) != 0u);
+            CHECK(pumpUntil(of_drv, of_app, [&]() {
+                if (of_app.session().isBusy()) return false;
+                const auto ws = of_app.session().workspace();
+                for (keel::usize i = 0u; i < ws.size(); ++i) {
+                    if (ws[i].name == "chk36" && ws[i].preview == "2") {
+                        return true;
+                    }
+                }
+                return false;
+            }, 5000ULL));
+
+            // 36b. Ctrl+Shift+O global menu accelerator switches to dir_b and Back navigates back to dir_a
+            mock_pick = dir_b.clone();
+            of_drv.PressChord(guikit::Key::O, {.ctrl = true, .shift = true});
+            CHECK(pumpUntil(of_drv, of_app, [&]() {
+                return dialog_calls == 2u &&
+                       keel::ascii_equals_ignore_case(keel::path_normalize(of_app.session().cwd()).as_ref(), dir_b.as_ref()) &&
+                       keel::ascii_equals_ignore_case(of_app.toolbar().workingDirBar().currentPath(), dir_b.as_ref()) &&
+                       keel::ascii_equals_ignore_case(of_app.filesystemPanel().displayedPath(), dir_b.as_ref()) &&
+                       of_drv.Exists("in_b.m");
+            }, 5000ULL));
+
+            of_drv.Click(of_drv.GetBounds(of_app.toolbar().workingDirBar().backButtonId()).Center());
+            CHECK(pumpUntil(of_drv, of_app, [&]() {
+                return keel::ascii_equals_ignore_case(keel::path_normalize(of_app.session().cwd()).as_ref(), dir_a.as_ref()) &&
+                       keel::ascii_equals_ignore_case(of_app.filesystemPanel().displayedPath(), dir_a.as_ref()) &&
+                       of_drv.Exists("in_a.m");
+            }, 5000ULL));
+
+            // 36b-ii. Stale filter clears automatically when switching folders via Open Folder...
+            of_drv.Click(of_drv.GetBounds("Filter files...").Center());
+            of_drv.Settle(1u);
+            of_drv.TypeText("in_a");
+            of_drv.Settle(2u);
+            CHECK(of_drv.Exists("in_a.m"));
+            mock_pick = dir_b.clone();
+            of_drv.PressChord(guikit::Key::O, {.ctrl = true, .shift = true});
+            CHECK(pumpUntil(of_drv, of_app, [&]() {
+                return keel::ascii_equals_ignore_case(keel::path_normalize(of_app.session().cwd()).as_ref(), dir_b.as_ref()) &&
+                       keel::ascii_equals_ignore_case(of_app.filesystemPanel().displayedPath(), dir_b.as_ref()) &&
+                       of_drv.Exists("in_b.m");
+            }, 5000ULL));
+            of_drv.Click(of_drv.GetBounds("in_b.m").Center());
+            of_drv.Settle(2u);
+            CHECK(of_drv.Exists("Filter files..."));
+
+            // 36b-iii. File -> Open Recent Folder submenu switches back to dir_a, and Clear Recent Folders keeps active dir
+            const keel::String dir_a_disp = WorkingDirBar::formatDisplayPath(dir_a.as_ref());
+            CHECK(of_drv.Click("File"));
+            CHECK(of_drv.MoveTo("Open Recent Folder"));
+            of_drv.GetContext().AdvanceTime(0.30);
+            of_drv.Settle(2u);
+            CHECK(of_drv.Exists(dir_a_disp.as_ref()));
+            CHECK(of_drv.Click(dir_a_disp.as_ref()));
+            CHECK(pumpUntil(of_drv, of_app, [&]() {
+                return keel::ascii_equals_ignore_case(keel::path_normalize(of_app.session().cwd()).as_ref(), dir_a.as_ref()) &&
+                       keel::ascii_equals_ignore_case(of_app.filesystemPanel().displayedPath(), dir_a.as_ref()) &&
+                       of_drv.Exists("in_a.m");
+            }, 5000ULL));
+
+            CHECK(of_drv.Click("File"));
+            CHECK(of_drv.MoveTo("Open Recent Folder"));
+            of_drv.GetContext().AdvanceTime(0.30);
+            of_drv.Settle(2u);
+            CHECK(of_drv.Click("Clear Recent Folders"));
+            of_drv.Settle(2u);
+            CHECK(of_app.toolbar().workingDirBar().recentDirectories().size() == 1u);
+
+            // 36b-iv. Unified File -> Open Script... routes through WindowHostService even when MainWindow* is null
+            mock_pick = file_b.clone();
+            CHECK(of_drv.Click("File"));
+            CHECK(of_drv.Exists("Open Script..."));
+            CHECK(of_drv.Click("Open Script..."));
+            CHECK(last_kind == guikit::FileDialogKind::OpenFile);
+            {
+                bool file_b_open = false;
+                const auto docs = of_app.editorPanel().documents();
+                for (keel::usize i = 0u; i < docs.size(); ++i) {
+                    if (keel::ascii_equals_ignore_case(
+                            keel::path_normalize(docs[i]->file_path.as_ref()).as_ref(),
+                            file_b.as_ref())) {
+                        file_b_open = true;
+                        break;
+                    }
+                }
+                CHECK(file_b_open);
+            }
+
+            // 36b-v. Ctrl+Shift+O works inside FilesystemModal (shared FilesystemView)
+            mock_pick = dir_b.clone();
+            of_app.filesystemModal().open();
+            of_drv.Settle(2u);
+            of_drv.PressChord(guikit::Key::O, {.ctrl = true, .shift = true});
+            CHECK(pumpUntil(of_drv, of_app, [&]() {
+                return keel::ascii_equals_ignore_case(keel::path_normalize(of_app.session().cwd()).as_ref(), dir_b.as_ref()) &&
+                       keel::ascii_equals_ignore_case(of_app.filesystemModal().tree().displayedPath(), dir_b.as_ref());
+            }, 5000ULL));
+            of_app.filesystemModal().close();
+            of_drv.Settle(2u);
+
+            // 36b-vi. Ctrl+Shift+O works inside TerminalModal (shared TerminalView)
+            mock_pick = dir_a.clone();
+            of_app.terminalModal().open();
+            of_drv.Settle(2u);
+            of_drv.PressChord(guikit::Key::O, {.ctrl = true, .shift = true});
+            CHECK(pumpUntil(of_drv, of_app, [&]() {
+                return keel::ascii_equals_ignore_case(keel::path_normalize(of_app.session().cwd()).as_ref(), dir_a.as_ref());
+            }, 5000ULL));
+            of_app.terminalModal().close();
+            of_drv.Settle(2u);
+
+            // 36b-vii. Deleted folder in Open Recent Folder shows Danger toast and prunes dead MRU entry
+            auto dir_gone_res = keel::fs_create_temp_dir("nk_open_folder_gone_");
+            CHECK(dir_gone_res.is_ok());
+            if (dir_gone_res.is_ok()) {
+                const keel::String dir_gone = keel::path_normalize(dir_gone_res.value().as_ref());
+                mock_pick = dir_gone.clone();
+                of_drv.PressChord(guikit::Key::O, {.ctrl = true, .shift = true});
+                CHECK(pumpUntil(of_drv, of_app, [&]() {
+                    return keel::ascii_equals_ignore_case(keel::path_normalize(of_app.session().cwd()).as_ref(), dir_gone.as_ref());
+                }, 5000ULL));
+
+                mock_pick = dir_a.clone();
+                of_drv.PressChord(guikit::Key::O, {.ctrl = true, .shift = true});
+                CHECK(pumpUntil(of_drv, of_app, [&]() {
+                    return keel::ascii_equals_ignore_case(keel::path_normalize(of_app.session().cwd()).as_ref(), dir_a.as_ref());
+                }, 5000ULL));
+
+                CHECK(keel::fs_remove_all(dir_gone.as_ref()).is_ok());
+                guikit::ClearToasts(of_drv.GetContext());
+                const keel::String dir_gone_disp = WorkingDirBar::formatDisplayPath(dir_gone.as_ref());
+                CHECK(of_drv.Click("File"));
+                CHECK(of_drv.MoveTo("Open Recent Folder"));
+                of_drv.GetContext().AdvanceTime(0.30);
+                of_drv.Settle(2u);
+                CHECK(of_drv.Click(dir_gone_disp.as_ref()));
+                of_drv.Settle(2u);
+                CHECK(of_drv.Exists("Cannot Open Folder"));
+                CHECK(keel::ascii_equals_ignore_case(keel::path_normalize(of_app.session().cwd()).as_ref(), dir_a.as_ref()));
+                bool still_in_mru = false;
+                const auto rec_after = of_app.toolbar().workingDirBar().recentDirectories();
+                for (keel::usize i = 0u; i < rec_after.size(); ++i) {
+                    if (keel::ascii_equals_ignore_case(rec_after[i].as_ref(), dir_gone.as_ref())) {
+                        still_in_mru = true;
+                        break;
+                    }
+                }
+                CHECK(!still_in_mru);
+            }
+
+            // 36b-viii. File -> Open Script... failure displays "Cannot Open Script" Danger toast
+            guikit::ClearToasts(of_drv.GetContext());
+            mock_pick = keel::path_normalize(keel::path_join(dir_a.as_ref(), "ghost_missing.m").as_ref());
+            CHECK(of_drv.Click("File"));
+            CHECK(of_drv.Click("Open Script..."));
+            of_drv.Settle(2u);
+            CHECK(of_drv.Exists("Cannot Open Script"));
+
+            // 36c. Virtual FS / headless fallback opens in-app FolderPickerDialog modal
+            native_dialogs = false;
+            of_drv.Settle(2u);
+            CHECK(of_drv.Click("File"));
+            CHECK(of_drv.Click("Open Folder..."));
+            CHECK(of_app.folderPicker().isOpen());
+            CHECK(of_drv.Click("Cancel"));
+            of_drv.Settle(2u);
+            CHECK(!of_app.folderPicker().isOpen());
+
+            if (!orig_cwd.empty()) {
+                keel::discard(of_app.session().setCwd(orig_cwd.as_ref()));
+                keel::discard(pumpUntil(of_drv, of_app, [&]() {
+                    return of_app.filesystemPanel().displayedPath() == orig_cwd.as_ref();
+                }, 5000ULL));
+            }
+            of_drv.Settle(2u);
+            keel::discard(keel::fs_remove_all(dir_a.as_ref()));
+            keel::discard(keel::fs_remove_all(dir_b.as_ref()));
+        }
+
+        of_app.session().stop();
+    }
+
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 35 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 36 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

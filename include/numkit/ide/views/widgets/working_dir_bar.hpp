@@ -29,6 +29,31 @@ public:
         CwdChangedCallback on_cwd_changed = {}
     );
 
+    /// Opens the native OS folder selection dialog (or falls back to `on_open_virtual_picker`)
+    /// and applies the chosen directory as the active working directory (`session.setCwd` when
+    /// connected, or `session.setInitialCwd` offline), updating navigation history and invoking
+    /// `on_cwd_changed`.
+    void promptAndSelectDirectory(
+        guikit::Context& ui,
+        EngineSession& session,
+        guikit::MainWindow* window,
+        BrowseVirtualCallback on_open_virtual_picker = {},
+        CwdChangedCallback on_cwd_changed = {},
+        keel::StringRef dialog_title = "Choose Working Directory"
+    );
+
+    /// Switches the active working directory directly to `dir` (without opening a picker dialog).
+    void selectDirectory(
+        guikit::Context& ui,
+        EngineSession& session,
+        keel::StringRef dir,
+        CwdChangedCallback on_cwd_changed = {}
+    );
+
+    void clearRecentDirectories() { m_history.setRecent({}); }
+
+    [[nodiscard]] static keel::String formatDisplayPath(keel::StringRef normalized_path);
+
     [[nodiscard]] keel::StringRef currentPath() const noexcept { return m_rootPath.as_ref(); }
 
     [[nodiscard]] bool canGoBack() const noexcept { return m_history.canGoBack(); }
@@ -61,6 +86,13 @@ private:
     };
 
     void syncToCwdIfNeeded(const EngineSession& session);
+    void applyPendingCwd(
+        guikit::Context& ui,
+        EngineSession& session,
+        keel::StringRef new_cwd,
+        bool update_input_text,
+        const CwdChangedCallback& on_cwd_changed
+    );
     void rebuildSegments();
     void populateCompletions(keel::StringRef query, keel::Array<guikit::AddressBarEntry>& out);
 

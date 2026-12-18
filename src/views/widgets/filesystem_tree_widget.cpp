@@ -512,7 +512,12 @@ void FilesystemTreeWidget::syncToCwd(keel::StringRef cwd) {
         }
     }
     if (norm != m_rootPath) {
+        const bool had_prior_root = !m_rootPath.empty();
         m_rootPath = norm.clone();
+        if (had_prior_root) {
+            m_filter.clear();
+            m_errorMsg.clear();
+        }
         m_selectedRowIdx = -1;
         m_selectedNodePath.clear();
         m_selectedNodeName.clear();

@@ -69,6 +69,7 @@ void TerminalModal::render(
         vopts.show_fullscreen_button = true;
         vopts.show_close_button = true;
         vopts.is_fullscreen = m_fullscreen;
+        vopts.external_modal_busy = external_modal_busy;
         vopts.width = frame.width;
         vopts.height = frame.height;
         vopts.border = frame.border;

@@ -2246,9 +2246,20 @@ void IdeApp::render(
                     m_editor.newUntitled();
                     syncDocumentTabsToLayout();
                 },
-                .on_open_script = [this](keel::StringRef path) {
+                .on_open_script = [this, &ui](keel::StringRef path) {
                     if (m_editor.openFile(path)) {
                         syncDocumentTabsToLayout();
+                    } else {
+                        const keel::String err_msg = !m_editor.lastError().empty()
+                            ? keel::String::from(m_editor.lastError())
+                            : keel::format("Failed to open '{}'", path);
+                        keel::discard(guikit::ShowToast(ui, {
+                            .title = "Cannot Open Script",
+                            .message = ui.AllocString(err_msg.as_ref()),
+                            .variant = guikit::UiVariant::Danger,
+                            .duration = 4.0f
+                        }));
+                        ui.RequestRepaint(2);
                     }
                 },
                 .on_save_script = [this, window]() {
