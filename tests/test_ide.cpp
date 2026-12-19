@@ -1833,17 +1833,17 @@ int main() {
         // Native desktop mode: Browse opens native SelectFolder dialog
         drv.Click(drv.GetBounds(app.toolbar().workingDirBar().browseButtonId()).Center());
         CHECK(native_select_folder_called);
-        CHECK(!app.folderPicker().isOpen());
+        CHECK(!app.folderPicker().IsOpen());
 
-        // Web / Virtual FS mode (supportsFileDialogs == false): Browse opens in-app FolderPickerDialog modal
+        // Web / Virtual FS mode (supportsFileDialogs == false): Browse opens in-app FolderPickerModal
         native_dialogs = false;
         drv.Settle(2u);
         drv.Click(drv.GetBounds(app.toolbar().workingDirBar().browseButtonId()).Center());
-        CHECK(app.folderPicker().isOpen());
+        CHECK(app.folderPicker().IsOpen());
         CHECK(drv.Exists("Choose Working Directory"));
         CHECK(drv.Exists("Select Folder"));
         CHECK(drv.Click("Cancel"));
-        CHECK(!app.folderPicker().isOpen());
+        CHECK(!app.folderPicker().IsOpen());
 
         // Server-side title bar fallback keeps menu bar + CWD bar without CSD caption drag region
         csd_enabled = false;
@@ -2987,20 +2987,20 @@ int main() {
             CHECK(!parseInspectExpressionPath("123", parsed_root, parsed_path));
 
             // 12b. NavigationHistory unit checks (Back/Forward + MRU deduplication)
-            NavigationHistory hist;
-            CHECK(!hist.canGoBack() && !hist.canGoForward());
-            hist.visit("A");
-            hist.visit("B");
-            hist.visit("C");
-            CHECK(hist.canGoBack() && !hist.canGoForward());
-            CHECK(hist.recent().size() == 3u && hist.recent()[0u] == "C" && hist.recent()[2u] == "A");
-            CHECK(hist.goBack() == "B");
-            CHECK(hist.canGoBack() && hist.canGoForward());
-            CHECK(hist.goForward() == "C");
-            CHECK(hist.goBack() == "B");
-            hist.visit("D"); // truncates forward C
-            CHECK(!hist.canGoForward());
-            CHECK(hist.recent().size() == 4u && hist.recent()[0u] == "D");
+            guikit::NavigationHistory hist;
+            CHECK(!hist.CanGoBack() && !hist.CanGoForward());
+            hist.Visit("A");
+            hist.Visit("B");
+            hist.Visit("C");
+            CHECK(hist.CanGoBack() && !hist.CanGoForward());
+            CHECK(hist.Recent().size() == 3u && hist.Recent()[0u] == "C" && hist.Recent()[2u] == "A");
+            CHECK(hist.GoBack() == "B");
+            CHECK(hist.CanGoBack() && hist.CanGoForward());
+            CHECK(hist.GoForward() == "C");
+            CHECK(hist.GoBack() == "B");
+            hist.Visit("D"); // truncates forward C
+            CHECK(!hist.CanGoForward());
+            CHECK(hist.Recent().size() == 4u && hist.Recent()[0u] == "D");
 
             // 12c. IdeSessionState JSON round-trip of recent_working_dirs
             IdeSessionState dir_st{};
@@ -7760,8 +7760,8 @@ int main() {
             fs_drv.PressChord(guikit::Key::C, {.ctrl = true});
             fs_drv.Settle(2u);
             CHECK(fs_drv.GetContext().GetClipboardText() == "keep_my_editor_code = 42;");
-            CHECK(fs_app.filesystemClipboard().hasItem());
-            CHECK(fs_app.filesystemClipboard().op == FilesystemClipboardOp::Copy);
+            CHECK(fs_app.filesystemClipboard().HasFiles());
+            CHECK(fs_app.filesystemClipboard().op == guikit::FileClipboardOp::Copy);
 
             fs_drv.PressChord(guikit::Key::V, {.ctrl = true});
             const keel::String orig_copy = keel::path_normalize(keel::path_join(tmp_root.as_ref(), "orig_copy.m").as_ref());
@@ -7881,15 +7881,15 @@ int main() {
                 return !keel::fs_exists(orig_copy.as_ref()) && !fs_drv.Exists("orig_copy.m");
             }, 5000ULL));
 
-            // Companion IPC bidirectional FilesystemClipboard sync
+            // Companion IPC bidirectional FileClipboardData sync
             IdeCompanionClient fs_comp;
             CHECK(fs_comp.connect(fs_app.companionServer().endpoint(), IdeCompanionRole::Filesystem));
-            FilesystemClipboard comp_clip{};
+            guikit::FileClipboardData comp_clip{};
             bool got_clip_sync = false;
             auto pollComp = [&]() {
                 fs_comp.poll(IdeCompanionClientCallbacks{
-                    .on_fs_clipboard_sync = [&](const FilesystemClipboard& c) {
-                        comp_clip.set(c.op, c.source_path.as_ref(), c.is_dir);
+                    .on_fs_clipboard_sync = [&](const guikit::FileClipboardData& c) {
+                        comp_clip = c.Clone();
                         got_clip_sync = true;
                     }
                 });
@@ -7905,17 +7905,17 @@ int main() {
             CHECK(pumpUntil(fs_drv, fs_app, [&]() {
                 pollComp();
                 return got_clip_sync &&
-                       comp_clip.op == FilesystemClipboardOp::Copy &&
-                       keel::ascii_equals_ignore_case(comp_clip.source_path.as_ref(), pkg_renamed.as_ref());
+                       comp_clip.op == guikit::FileClipboardOp::Copy &&
+                       keel::ascii_equals_ignore_case(comp_clip.FirstPath(), pkg_renamed.as_ref());
             }, 3000ULL));
 
-            FilesystemClipboard from_comp{};
-            from_comp.set(FilesystemClipboardOp::Cut, moved_renamed_orig.as_ref(), false);
+            guikit::FileClipboardData from_comp{};
+            from_comp.SetSingle(guikit::FileClipboardOp::Cut, moved_renamed_orig.as_ref());
             CHECK(fs_comp.sendFsClipboardChanged(from_comp));
             CHECK(pumpUntil(fs_drv, fs_app, [&]() {
-                return fs_app.filesystemClipboard().op == FilesystemClipboardOp::Cut &&
+                return fs_app.filesystemClipboard().op == guikit::FileClipboardOp::Cut &&
                        keel::ascii_equals_ignore_case(
-                           fs_app.filesystemClipboard().source_path.as_ref(),
+                           fs_app.filesystemClipboard().FirstPath(),
                            moved_renamed_orig.as_ref()
                        );
             }, 3000ULL));
@@ -7925,7 +7925,7 @@ int main() {
             //      filter-aware selection preservation, and clean/dirty tab deletion handling.
             {
                 bool got_sync = false;
-                FilesystemClipboard sync_clip{};
+                guikit::FileClipboardData sync_clip{};
                 fs_app.companionServer().broadcastEngineEndpoint(
                     "ep_test",
                     guikit::ThemePreset::Dark,
@@ -7939,18 +7939,14 @@ int main() {
                 CHECK(pumpUntil(fs_drv, fs_app, [&]() {
                     fs_comp.poll(IdeCompanionClientCallbacks{
                         .on_sync_state = [&](const IdeCompanionSyncSnapshot& snap) {
-                            sync_clip.set(
-                                snap.fs_clipboard.op,
-                                snap.fs_clipboard.source_path.as_ref(),
-                                snap.fs_clipboard.is_dir
-                            );
+                            sync_clip = snap.fs_clipboard.Clone();
                             got_sync = true;
                         }
                     });
                     return got_sync;
                 }, 3000ULL));
-                CHECK(sync_clip.op == FilesystemClipboardOp::Cut);
-                CHECK(keel::ascii_equals_ignore_case(sync_clip.source_path.as_ref(), moved_renamed_orig.as_ref()));
+                CHECK(sync_clip.op == guikit::FileClipboardOp::Cut);
+                CHECK(keel::ascii_equals_ignore_case(sync_clip.FirstPath(), moved_renamed_orig.as_ref()));
             }
             fs_comp.disconnect();
 
@@ -8306,15 +8302,15 @@ int main() {
             of_drv.Settle(2u);
             CHECK(of_drv.Exists("Cannot Open Script"));
 
-            // 36c. Virtual FS / headless fallback opens in-app FolderPickerDialog modal
+            // 36c. Virtual FS / headless fallback opens in-app FolderPickerModal
             native_dialogs = false;
             of_drv.Settle(2u);
             CHECK(of_drv.Click("File"));
             CHECK(of_drv.Click("Open Folder..."));
-            CHECK(of_app.folderPicker().isOpen());
+            CHECK(of_app.folderPicker().IsOpen());
             CHECK(of_drv.Click("Cancel"));
             of_drv.Settle(2u);
-            CHECK(!of_app.folderPicker().isOpen());
+            CHECK(!of_app.folderPicker().IsOpen());
 
             if (!orig_cwd.empty()) {
                 keel::discard(of_app.session().setCwd(orig_cwd.as_ref()));

@@ -12,7 +12,7 @@
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
 #include <numkit/ide/ide_protocol.hpp>
-#include <numkit/ide/navigation_history.hpp>
+#include <guikit/core/navigation_history.hpp>
 #include <numkit/ide/views/widgets/matrix_grid_view.hpp>
 #include <numkit/ide/views/widgets/struct_inspector_view.hpp>
 #include <numkit/ide/views/widgets/workspace_table_widget.hpp>
@@ -134,8 +134,8 @@ public:
     [[nodiscard]] bool hasTarget() const noexcept { return m_workspaceRootActive || m_doc != nullptr; }
     [[nodiscard]] bool hasDocument() const noexcept { return m_doc != nullptr; }
     [[nodiscard]] bool canGoBack() const noexcept { return m_doc != nullptr && !m_doc->path.empty(); }
-    [[nodiscard]] bool canHistoryBack() const noexcept { return m_navHistory.canGoBack(); }
-    [[nodiscard]] bool canHistoryForward() const noexcept { return m_navHistory.canGoForward(); }
+    [[nodiscard]] bool canHistoryBack() const noexcept { return m_navHistory.CanGoBack(); }
+    [[nodiscard]] bool canHistoryForward() const noexcept { return m_navHistory.CanGoForward(); }
     [[nodiscard]] bool isEditingCell() const noexcept {
         return m_doc != nullptr && m_doc->matrix_view.isEditingCell();
     }
@@ -234,7 +234,7 @@ private:
     keel::Array<InspectorDepthCache> m_completeCache{};
     keel::Array<keel::String> m_pendingCompleteKeys{};
     keel::u64 m_completeRevision = 0u;
-    NavigationHistory m_navHistory{};
+    guikit::NavigationHistory m_navHistory{};
     MatrixCopySettings m_copySettings{};
     MatrixStatsSettings m_statsSettings{};
     InspectorColumnWidthSettings m_colWidthSettings{};

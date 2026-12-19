@@ -120,7 +120,7 @@ void splitSlashSegments(keel::StringRef norm, keel::Array<keel::StringRef>& out)
 
 IdeApp::IdeApp() {
     m_session.setTelemetryEnabled(true);
-    auto on_clip_changed = [this](const FilesystemClipboard& clip) {
+    auto on_clip_changed = [this](const guikit::FileClipboardData& clip) {
         m_companion.broadcastFsClipboard(clip);
     };
     auto on_path_relocated = [this](keel::StringRef old_p, keel::StringRef new_p, bool is_dir) {
@@ -728,7 +728,7 @@ void IdeApp::ensureCompanionServerStarted() {
     auto wake_fn = [this]() {
         triggerUiWake();
     };
-    m_fsWatcher.setWakeCallback(wake_fn);
+    m_fsWatcher.set_wake_callback(wake_fn);
     if (!m_companion.isRunning()) {
         keel::discard(m_companion.start(keel::move(wake_fn)));
     } else {
@@ -763,7 +763,7 @@ IdeCompanionSyncSnapshot IdeApp::buildCompanionSnapshot(keel::StringRef engine_e
     for (keel::usize i = 0u; i < cfg_paths.size(); ++i) {
         snap.user_search_paths.push_back(cfg_paths[i].clone());
     }
-    snap.fs_clipboard.set(m_fsClipboard.op, m_fsClipboard.source_path.as_ref(), m_fsClipboard.is_dir);
+    snap.fs_clipboard = m_fsClipboard.Clone();
     return snap;
 }
 
@@ -934,8 +934,13 @@ void IdeApp::pollCompanionServer(guikit::Context& ui, guikit::MainWindow* window
         .on_terminal_request_resync = [this](keel::u64 client_id, keel::u32 resync_seq) {
             pushTerminalFullSnapshotToClient(client_id, resync_seq);
         },
-        .on_fs_clipboard_changed = [this, &ui](keel::u64 client_id, const FilesystemClipboard& clip) {
-            m_fsClipboard.set(clip.op, clip.source_path.as_ref(), clip.is_dir);
+        .on_fs_clipboard_changed = [this, &ui](keel::u64 client_id, const guikit::FileClipboardData& clip) {
+            m_fsClipboard = clip.Clone();
+            if (m_fsClipboard.HasFiles()) {
+                ui.SetClipboardFiles(m_fsClipboard.op, m_fsClipboard.paths.as_ref());
+            } else {
+                ui.ClearClipboardFiles();
+            }
             m_companion.broadcastFsClipboard(m_fsClipboard, client_id);
             ui.RequestRepaint(2);
         },
@@ -2133,8 +2138,8 @@ void IdeApp::render(
         const keel::StringRef watch_dir = !m_session.cwd().empty()
             ? m_session.cwd()
             : m_filesystem.displayedPath();
-        m_fsWatcher.setWatchedDir(watch_dir);
-        if (m_fsWatcher.consumeDirty()) {
+        m_fsWatcher.set_watched_dir(watch_dir);
+        if (m_fsWatcher.consume_dirty()) {
             m_filesystem.refresh();
             m_filesystemModal.refresh();
             ui.RequestRepaint(2);
@@ -2160,7 +2165,7 @@ void IdeApp::render(
         !m_figuresModal.isOpen() &&
         !m_filesystemModal.isOpen() &&
         !m_terminalModal.isOpen() &&
-        !m_folderPicker.isOpen() &&
+        !m_folderPicker.IsOpen() &&
         (!m_layout.HasExpandedPanel() || m_editor.isAnyDocumentExpanded(m_layout)) &&
         !ui.GetOpenPopupId().IsValid()) {
         const bool ed_focused = m_editor.hasEditorFocus(ui);
@@ -2316,7 +2321,7 @@ void IdeApp::render(
                     m_editor.dispatchDebugAction(m_session, action);
                 },
                 .on_open_virtual_folder_picker = [this](keel::StringRef cur_dir) {
-                    m_folderPicker.open(cur_dir);
+                    m_folderPicker.Open(cur_dir, {.title = "Choose Working Directory"});
                 },
                 .on_cwd_changed = [this](keel::StringRef) {
                     syncObservedCwdChanges();
@@ -2413,7 +2418,7 @@ void IdeApp::render(
                         openFilesystem();
                     };
                     auto docked_fs_mutated_fn = [this]() {
-                        m_fsWatcher.clearDirty();
+                        m_fsWatcher.clear_dirty();
                         m_filesystemModal.refresh();
                         m_companion.broadcastFsMutated(m_session.cwd());
                     };
@@ -2606,7 +2611,7 @@ void IdeApp::render(
 
                     tab_menu.Separator();
 
-                    if (tab_menu.Item("Reveal in File Explorer", {
+                    if (tab_menu.Item(ui.Format("Reveal in {}", guikit::FileManagerDisplayName()), {
                         .icon = guikit::Icon::ExternalLink(),
                         .disabled = !on_disk || !guikit::SupportsFileManagerReveal(ui)
                     })) {
@@ -2745,7 +2750,7 @@ void IdeApp::render(
         );
 
         auto modal_fs_mutated_fn = [this]() {
-            m_fsWatcher.clearDirty();
+            m_fsWatcher.clear_dirty();
             m_filesystem.refresh();
             m_companion.broadcastFsMutated(m_session.cwd());
         };
@@ -2769,14 +2774,14 @@ void IdeApp::render(
                 }
             },
             [this](keel::StringRef cur_dir) {
-                m_folderPicker.open(cur_dir);
+                m_folderPicker.Open(cur_dir, {.title = "Choose Working Directory"});
             },
             [this](keel::StringRef) {
                 syncObservedCwdChanges();
                 m_filesystem.refresh();
             },
             keel::FunctionRef<void()>(modal_fs_mutated_fn),
-            m_folderPicker.isOpen(),
+            m_folderPicker.IsOpen(),
             [this](keel::StringRef cur_dir, keel::StringRef sel_path) {
                 keel::discard(openFilesystemWindow(cur_dir, sel_path));
             },
@@ -2811,14 +2816,14 @@ void IdeApp::render(
                 }
             },
             [this](keel::StringRef cur_dir) {
-                m_folderPicker.open(cur_dir);
+                m_folderPicker.Open(cur_dir, {.title = "Choose Working Directory"});
             },
             [this](keel::StringRef) {
                 syncObservedCwdChanges();
                 m_filesystem.refresh();
                 m_filesystemModal.refresh();
             },
-            m_folderPicker.isOpen(),
+            m_folderPicker.IsOpen(),
             [this]() {
                 keel::discard(openTerminalWindow(/*allow_reuse=*/false));
             },
@@ -2826,7 +2831,7 @@ void IdeApp::render(
             keel::FunctionRef<void(bool)>(term_auto_paste_fn)
         );
 
-        m_folderPicker.render(ui, [this](keel::StringRef selected_dir) {
+        m_folderPicker.Render(ui, [this](keel::StringRef selected_dir) {
             if (m_session.isConnected()) {
                 keel::discard(m_session.setCwd(selected_dir));
             } else if (keel::fs_is_dir(selected_dir)) {

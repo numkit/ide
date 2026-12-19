@@ -25,8 +25,13 @@ namespace {
     w.write_u8(keel::as<keel::u8>(keel::to_underlying(snap.syntax_preset)));
     w.write_u8(snap.terminal_auto_execute_paste ? 1u : 0u);
     w.write_u8(keel::as<keel::u8>(keel::to_underlying(snap.fs_clipboard.op)));
-    w.write_str(snap.fs_clipboard.source_path.as_ref());
-    w.write_u8(snap.fs_clipboard.is_dir ? 1u : 0u);
+    const keel::u32 fc_cnt = keel::as<keel::u32>(
+        (snap.fs_clipboard.paths.size() > 256u) ? 256u : snap.fs_clipboard.paths.size()
+    );
+    w.write_u32(fc_cnt);
+    for (keel::u32 i = 0u; i < fc_cnt; ++i) {
+        w.write_str(snap.fs_clipboard.paths[i].as_ref());
+    }
     return w.finish_frame(keel::to_underlying(IdeCompanionMsg::SyncState));
 }
 
@@ -73,16 +78,24 @@ namespace {
         if (const auto ap = r.read_u8(); ap.is_ok()) {
             out.terminal_auto_execute_paste = (*ap != 0u);
         }
-        out.fs_clipboard.clear();
+        out.fs_clipboard.Clear();
         if (const auto fop = r.read_u8(); fop.is_ok()) {
-            const auto fpath = r.read_str();
-            const auto fdir = r.read_u8();
-            if (fpath.is_ok() && fdir.is_ok() && *fop <= keel::to_underlying(FilesystemClipboardOp::Cut)) {
-                out.fs_clipboard.set(
-                    keel::from_underlying<FilesystemClipboardOp>(*fop),
-                    *fpath,
-                    *fdir != 0u
-                );
+            const auto fcnt = r.read_u32();
+            if (fcnt.is_ok() && *fop <= keel::to_underlying(guikit::FileClipboardOp::Cut)) {
+                out.fs_clipboard.op = keel::from_underlying<guikit::FileClipboardOp>(*fop);
+                const keel::u32 fc_m = (*fcnt > 256u) ? 256u : *fcnt;
+                out.fs_clipboard.paths.reserve(fc_m);
+                for (keel::u32 i = 0u; i < fc_m; ++i) {
+                    if (const auto fp = r.read_str(); fp.is_ok()) {
+                        out.fs_clipboard.paths.push_back(keel::String::from(*fp));
+                    } else {
+                        out.fs_clipboard.Clear();
+                        break;
+                    }
+                }
+                if (out.fs_clipboard.paths.empty()) {
+                    out.fs_clipboard.op = guikit::FileClipboardOp::None;
+                }
             }
         }
     }
@@ -732,16 +745,31 @@ void IdeCompanionServer::poll(const IdeCompanionHostCallbacks& cb) {
                 }
                 case IdeCompanionMsg::FsClipboardChanged: {
                     const auto fop = r.read_u8();
-                    const auto fpath = r.read_str();
-                    const auto fdir = r.read_u8();
-                    if (fop.is_ok() && fpath.is_ok() && fdir.is_ok() &&
-                        *fop <= keel::to_underlying(FilesystemClipboardOp::Cut)) {
-                        FilesystemClipboard clip{};
-                        clip.set(keel::from_underlying<FilesystemClipboardOp>(*fop), *fpath, *fdir != 0u);
-                        if (cb.on_fs_clipboard_changed) {
-                            cb.on_fs_clipboard_changed(cid, clip);
-                        } else {
-                            broadcastFsClipboard(clip, cid);
+                    const auto fcnt = r.read_u32();
+                    if (fop.is_ok() && fcnt.is_ok() &&
+                        *fop <= keel::to_underlying(guikit::FileClipboardOp::Cut)) {
+                        guikit::FileClipboardData clip{};
+                        clip.op = keel::from_underlying<guikit::FileClipboardOp>(*fop);
+                        const keel::u32 m = (*fcnt > 256u) ? 256u : *fcnt;
+                        clip.paths.reserve(m);
+                        bool ok_paths = true;
+                        for (keel::u32 i = 0u; i < m; ++i) {
+                            if (const auto fp = r.read_str(); fp.is_ok()) {
+                                clip.paths.push_back(keel::String::from(*fp));
+                            } else {
+                                ok_paths = false;
+                                break;
+                            }
+                        }
+                        if (ok_paths) {
+                            if (clip.paths.empty()) {
+                                clip.op = guikit::FileClipboardOp::None;
+                            }
+                            if (cb.on_fs_clipboard_changed) {
+                                cb.on_fs_clipboard_changed(cid, clip);
+                            } else {
+                                broadcastFsClipboard(clip, cid);
+                            }
                         }
                     }
                     break;
@@ -878,7 +906,7 @@ void IdeCompanionServer::broadcastEngineEndpoint(
     keel::ArrayRef<keel::String> user_search_paths,
     guikit::SyntaxPreset syntax_preset,
     bool terminal_auto_execute_paste,
-    const FilesystemClipboard& fs_clipboard
+    const guikit::FileClipboardData& fs_clipboard
 ) {
     if (m_clients.empty()) {
         return;
@@ -897,7 +925,7 @@ void IdeCompanionServer::broadcastEngineEndpoint(
     for (keel::usize i = 0u; i < user_search_paths.size(); ++i) {
         snap.user_search_paths.push_back(user_search_paths[i].clone());
     }
-    snap.fs_clipboard.set(fs_clipboard.op, fs_clipboard.source_path.as_ref(), fs_clipboard.is_dir);
+    snap.fs_clipboard = fs_clipboard.Clone();
     sendSyncState(0u, snap);
 }
 
@@ -988,14 +1016,17 @@ void IdeCompanionServer::broadcastFsMutated(keel::StringRef dir, keel::u64 exclu
     }
 }
 
-void IdeCompanionServer::broadcastFsClipboard(const FilesystemClipboard& clip, keel::u64 exclude_client_id) {
+void IdeCompanionServer::broadcastFsClipboard(const guikit::FileClipboardData& clip, keel::u64 exclude_client_id) {
     if (m_clients.empty()) {
         return;
     }
     keel::ipc::WireWriter w;
     w.write_u8(keel::as<keel::u8>(keel::to_underlying(clip.op)));
-    w.write_str(clip.source_path.as_ref());
-    w.write_u8(clip.is_dir ? 1u : 0u);
+    const keel::u32 cnt = keel::as<keel::u32>((clip.paths.size() > 256u) ? 256u : clip.paths.size());
+    w.write_u32(cnt);
+    for (keel::u32 i = 0u; i < cnt; ++i) {
+        w.write_str(clip.paths[i].as_ref());
+    }
     if (const auto fr = w.finish_frame(keel::to_underlying(IdeCompanionMsg::FsClipboardSync)); fr.is_ok()) {
         sendFrameToAll(fr.value(), exclude_client_id);
     }
@@ -1276,14 +1307,29 @@ void IdeCompanionClient::poll(const IdeCompanionClientCallbacks& cb) {
             }
             case IdeCompanionMsg::FsClipboardSync: {
                 const auto fop = r.read_u8();
-                const auto fpath = r.read_str();
-                const auto fdir = r.read_u8();
-                if (fop.is_ok() && fpath.is_ok() && fdir.is_ok() &&
-                    *fop <= keel::to_underlying(FilesystemClipboardOp::Cut) &&
+                const auto fcnt = r.read_u32();
+                if (fop.is_ok() && fcnt.is_ok() &&
+                    *fop <= keel::to_underlying(guikit::FileClipboardOp::Cut) &&
                     cb.on_fs_clipboard_sync) {
-                    FilesystemClipboard clip{};
-                    clip.set(keel::from_underlying<FilesystemClipboardOp>(*fop), *fpath, *fdir != 0u);
-                    cb.on_fs_clipboard_sync(clip);
+                    guikit::FileClipboardData clip{};
+                    clip.op = keel::from_underlying<guikit::FileClipboardOp>(*fop);
+                    const keel::u32 m = (*fcnt > 256u) ? 256u : *fcnt;
+                    clip.paths.reserve(m);
+                    bool ok_paths = true;
+                    for (keel::u32 i = 0u; i < m; ++i) {
+                        if (const auto fp = r.read_str(); fp.is_ok()) {
+                            clip.paths.push_back(keel::String::from(*fp));
+                        } else {
+                            ok_paths = false;
+                            break;
+                        }
+                    }
+                    if (ok_paths) {
+                        if (clip.paths.empty()) {
+                            clip.op = guikit::FileClipboardOp::None;
+                        }
+                        cb.on_fs_clipboard_sync(clip);
+                    }
                 }
                 break;
             }
@@ -1396,12 +1442,15 @@ bool IdeCompanionClient::sendFsMutated(keel::StringRef dir) {
     return fr.is_ok() && m_channel.send(fr.value()).is_ok();
 }
 
-bool IdeCompanionClient::sendFsClipboardChanged(const FilesystemClipboard& clip) {
+bool IdeCompanionClient::sendFsClipboardChanged(const guikit::FileClipboardData& clip) {
     if (!isConnected()) return false;
     keel::ipc::WireWriter w;
     w.write_u8(keel::as<keel::u8>(keel::to_underlying(clip.op)));
-    w.write_str(clip.source_path.as_ref());
-    w.write_u8(clip.is_dir ? 1u : 0u);
+    const keel::u32 cnt = keel::as<keel::u32>((clip.paths.size() > 256u) ? 256u : clip.paths.size());
+    w.write_u32(cnt);
+    for (keel::u32 i = 0u; i < cnt; ++i) {
+        w.write_str(clip.paths[i].as_ref());
+    }
     const auto fr = w.finish_frame(keel::to_underlying(IdeCompanionMsg::FsClipboardChanged));
     return fr.is_ok() && m_channel.send(fr.value()).is_ok();
 }

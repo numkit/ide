@@ -54,8 +54,8 @@ void FilesystemView::render(
         : m_tree.displayedPath();
 
     if (m_internalWatcherEnabled) {
-        m_watcher.setWatchedDir(cur_dir);
-        if (m_watcher.consumeDirty()) {
+        m_watcher.set_watched_dir(cur_dir);
+        if (m_watcher.consume_dirty()) {
             m_tree.refresh();
             ui.RequestRepaint(2);
         }
@@ -162,7 +162,7 @@ void FilesystemView::render(
                 opts.window,
                 [this, &opts, use_internal_picker](keel::StringRef dir) {
                     if (use_internal_picker) {
-                        m_ownedFolderPicker.open(dir);
+                        m_ownedFolderPicker.Open(dir, {.title = "Choose Working Directory"});
                     } else if (opts.on_open_virtual_picker) {
                         opts.on_open_virtual_picker(dir);
                     }
@@ -186,7 +186,7 @@ void FilesystemView::render(
                     opts.window,
                     [this, &opts, use_internal_picker](keel::StringRef dir) {
                         if (use_internal_picker) {
-                            m_ownedFolderPicker.open(dir);
+                            m_ownedFolderPicker.Open(dir, {.title = "Choose Working Directory"});
                         } else if (opts.on_open_virtual_picker) {
                             opts.on_open_virtual_picker(dir);
                         }
@@ -245,7 +245,7 @@ void FilesystemView::render(
         };
         auto tree_fs_mutated_fn = [this, &opts]() {
             if (m_internalWatcherEnabled) {
-                m_watcher.clearDirty();
+                m_watcher.clear_dirty();
             }
             if (opts.on_fs_mutated) {
                 opts.on_fs_mutated();
@@ -276,7 +276,7 @@ void FilesystemView::render(
     }
 
     if (use_internal_picker) {
-        m_ownedFolderPicker.render(ui, [this, &session, &opts](keel::StringRef selected_dir) {
+        m_ownedFolderPicker.Render(ui, [this, &session, &opts](keel::StringRef selected_dir) {
             if (session.isConnected()) {
                 keel::discard(session.setCwd(selected_dir));
             } else if (keel::fs_is_dir(selected_dir)) {

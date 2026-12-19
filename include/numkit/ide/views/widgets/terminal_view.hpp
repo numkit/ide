@@ -3,13 +3,13 @@
 #include <guikit/app/main_window.hpp>
 #include <guikit/context.hpp>
 #include <guikit/core/sizing.hpp>
+#include <guikit/overlays/folder_picker_modal.hpp>
 #include <guikit/style/state_color.hpp>
 #include <keel/core.h>
 #include <keel/function.h>
 #include <keel/function_ref.h>
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
-#include <numkit/ide/views/widgets/folder_picker_dialog.hpp>
 #include <numkit/ide/views/widgets/terminal_console_widget.hpp>
 #include <numkit/ide/views/widgets/working_dir_bar.hpp>
 
@@ -64,7 +64,7 @@ public:
     );
 
     [[nodiscard]] bool isModalBusy() const noexcept {
-        return m_ownedFolderPicker.isOpen() || m_console.isSearchOpen();
+        return m_ownedFolderPicker.IsOpen() || m_console.isSearchOpen();
     }
 
     [[nodiscard]] keel::String buildWindowTitle(const EngineSession& session) const;
@@ -81,7 +81,7 @@ public:
 private:
     TerminalConsoleWidget m_console{};
     WorkingDirBar m_ownedWdBar{};
-    FolderPickerDialog m_ownedFolderPicker{};
+    guikit::FolderPickerModal m_ownedFolderPicker{};
     TerminalFilterMode m_filterMode = TerminalFilterMode::All;
     const guikit::ConsoleBuffer* m_cachedLineBuf = nullptr;
     keel::u64 m_cachedLineRev = 0u;

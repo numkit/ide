@@ -4,14 +4,14 @@
 #include <guikit/context.hpp>
 #include <guikit/core/sizing.hpp>
 #include <guikit/style/state_color.hpp>
+#include <guikit/overlays/folder_picker_modal.hpp>
 #include <keel/core.h>
+#include <keel/fs_watch.h>
 #include <keel/function.h>
 #include <keel/function_ref.h>
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
-#include <numkit/ide/filesystem_ops.hpp>
 #include <numkit/ide/views/widgets/filesystem_tree_widget.hpp>
-#include <numkit/ide/views/widgets/folder_picker_dialog.hpp>
 #include <numkit/ide/views/widgets/working_dir_bar.hpp>
 
 namespace numkit::ide {
@@ -58,10 +58,10 @@ public:
     void setInternalWatcherEnabled(bool enabled) noexcept;
 
     /// Sets the thread-safe UI wake callback forwarded to the view-owned `FilesystemWatcher`.
-    void setWatcherWakeCallback(FilesystemWatcher::WakeFn wake) { m_watcher.setWakeCallback(keel::move(wake)); }
+    void setWatcherWakeCallback(keel::CoalescedFileWatcher::WakeFn wake) { m_watcher.set_wake_callback(keel::move(wake)); }
 
     /// Clears any pending watcher dirty flag after local mutations already refreshed the tree.
-    void clearWatcherDirty() noexcept { m_watcher.clearDirty(); }
+    void clearWatcherDirty() noexcept { m_watcher.clear_dirty(); }
 
     /// Expands subdirectories and highlights `full_path` (optionally awaiting async `await_root_dir` CWD sync).
     void revealFile(keel::StringRef full_path, keel::StringRef await_root_dir = {}) {
@@ -76,7 +76,7 @@ public:
     );
 
     [[nodiscard]] bool isModalBusy() const noexcept {
-        return m_tree.isSubModalOpen() || m_ownedFolderPicker.isOpen();
+        return m_tree.isSubModalOpen() || m_ownedFolderPicker.IsOpen();
     }
 
     [[nodiscard]] keel::String buildWindowTitle(const EngineSession& session) const;
@@ -90,8 +90,8 @@ public:
 private:
     FilesystemTreeWidget m_tree{};
     WorkingDirBar m_ownedWdBar{};
-    FolderPickerDialog m_ownedFolderPicker{};
-    FilesystemWatcher m_watcher{};
+    guikit::FolderPickerModal m_ownedFolderPicker{};
+    keel::CoalescedFileWatcher m_watcher{};
     bool m_internalWatcherEnabled = true;
 };
 

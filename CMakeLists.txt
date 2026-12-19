@@ -39,7 +39,7 @@ set(GUIKIT_NATIVE_INSTALL OFF CACHE BOOL "" FORCE)
 
 # ── 1. Keel Foundation & IPC (zero engine dependencies) ─────────────────────
 foreach(_dep_spec IN ITEMS
-    "keel|keel::keel|../../../keelcpp/keel|../../keelcpp/keel|https://github.com/keelcpp/keel.git|a8ebd5a702e0f8070d856fc60d362fe210548ed9"
+    "keel|keel::keel|../../../keelcpp/keel|../../keelcpp/keel|https://github.com/keelcpp/keel.git|9fce24394f230ecb426edd118a71715ed1c16922"
     "keel_compress|keel::compress|../../../keelcpp/compress|../../keelcpp/compress|https://github.com/keelcpp/compress.git|21f3f5c18a0b454f3a8269da788afc73bd475d0e"
     "keel_imagefile|keel::imagefile|../../../keelcpp/imagefile|../../keelcpp/imagefile|https://github.com/keelcpp/imagefile.git|50cc68bb790aba973f76ee252686eafb17b3e8a4"
     "keel_font|keel::font|../../../keelcpp/font|../../keelcpp/font|https://github.com/keelcpp/font.git|d3b246e863739a7c8dcea6bb0ecfa7b18c457582"
@@ -71,9 +71,9 @@ endforeach()
 
 # ── 2. GuiKit Core, Text & Native Backends (text must precede native!) ──────
 foreach(_gk_spec IN ITEMS
-    "guikit|guikit::core|../../../guikit/bundle/guikit|../../guikit/bundle/guikit|../../guikit/guikit|https://github.com/guikit/guikit.git|492d2803535498c97be7292e4bb5d80df420d259"
+    "guikit|guikit::core|../../../guikit/bundle/guikit|../../guikit/bundle/guikit|../../guikit/guikit|https://github.com/guikit/guikit.git|f93837b1d7fe02965c117e8e34dfbc263850e51d"
     "guikit_text|guikit::text|../../../guikit/bundle/text|../../guikit/bundle/text|../../guikit/text|https://github.com/guikit/text.git|71d75663344fefc41d72f0576abc63491c8d6676"
-    "guikit_native|guikit::native|../../../guikit/bundle/native|../../guikit/bundle/native|../../guikit/native|https://github.com/guikit/native.git|56c4671f6f9ad26ce3c5e66827f7a692f09011be"
+    "guikit_native|guikit::native|../../../guikit/bundle/native|../../guikit/bundle/native|../../guikit/native|https://github.com/guikit/native.git|5f9189b341c8e00ae0a47b71f7351f9ad96369a6"
 )
     string(REPLACE "|" ";" _parts "${_gk_spec}")
     list(GET _parts 0 _name)
@@ -118,13 +118,11 @@ set(NUMKIT_IDE_CORE_SOURCES
     src/matrix_serializer.cpp
     src/tile_cache.cpp
     src/engine_session.cpp
-    src/filesystem_ops.cpp
     src/ide_companion.cpp
     src/ide_session_state.cpp
     src/views/chrome/title_bar.cpp
     src/views/chrome/ide_toolbar.cpp
     src/views/chrome/ide_status_bar.cpp
-    src/views/widgets/folder_picker_dialog.cpp
     src/views/widgets/working_dir_bar.cpp
     src/views/widgets/filesystem_tree_widget.cpp
     src/views/widgets/filesystem_view.cpp

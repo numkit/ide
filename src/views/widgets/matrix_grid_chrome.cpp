@@ -45,8 +45,9 @@ void renderGridContextMenu(
 ) {
     if (auto menu = guikit::ContextMenuOnRightClick(ui, grid_res, {.size = guikit::UiSize::Sm})) {
         if (st.table_mode) {
-            if (st.context_header_col.has_value() && *st.context_header_col < st.table_columns.size()) {
-                const keel::usize col_idx = keel::as<keel::usize>(*st.context_header_col);
+            const keel::Optional<keel::u64> ctx_col = st.grid.ContextHeaderCol();
+            if (ctx_col.has_value() && *ctx_col < st.table_columns.size()) {
+                const keel::usize col_idx = keel::as<keel::usize>(*ctx_col);
                 const TableColumnMeta& tc = st.table_columns[col_idx];
                 if (table_drill.on_drill_column) {
                     if (menu.Item(ui.Format("Inspect Column '{}'", tc.name), {.icon = guikit::Icon::ArrowRight()})) {
@@ -57,37 +58,40 @@ void renderGridContextMenu(
                     .icon = guikit::Icon::Copy(),
                     .disabled = (total_rows == 0u)
                 })) {
-                    st.has_selection = true;
-                    st.sel_anchor_row = 0u;
-                    st.sel_active_row = (total_rows > 0u) ? (total_rows - 1u) : 0u;
-                    st.sel_anchor_col = col_idx;
-                    st.sel_active_col = col_idx;
+                    st.grid.SetSelection(
+                        0u,
+                        col_idx,
+                        (total_rows > 0u) ? (total_rows - 1u) : 0u,
+                        col_idx
+                    );
                     copyMatrixOrSelection(
                         ui, session, st, root_name, path, meta.dtype, st.slice, slice_key, page_val, total_rows, total_cols,
                         st.copy_settings, CopyScope::Selection
                     );
                 }
-            } else if (st.has_selection && st.sel_active_col < st.table_columns.size()) {
-                const keel::usize col_idx = keel::as<keel::usize>(st.sel_active_col);
+            } else if (st.grid.HasSelection() && st.grid.ActiveCol() < st.table_columns.size()) {
+                const keel::u64 active_row = st.grid.ActiveRow();
+                const keel::u64 active_col = st.grid.ActiveCol();
+                const keel::usize col_idx = keel::as<keel::usize>(active_col);
                 const TableColumnMeta& tc = st.table_columns[col_idx];
                 keel::u32 lr = 0u;
                 keel::u32 lc = 0u;
                 const VarTileResponse* tile = lookupCellInCache(
-                    st, slice_key, st.sel_active_row, st.sel_active_col, lr, lc
+                    st, slice_key, active_row, active_col, lr, lc
                 );
                 const keel::u8 cflags = tile ? lookupTileCellFlags(*tile, lr, lc) : 0u;
                 const bool can_edit_cell = !effective_read_only && (cflags & kTileCellEditable) != 0u;
                 if (can_edit_cell) {
                     if (menu.Item("Edit Cell", {.shortcut = "Enter / F2", .icon = guikit::Icon::Edit()})) {
-                        beginInlineEdit(st, slice_key, page_val, st.sel_active_row, st.sel_active_col);
+                        beginInlineEdit(st, slice_key, page_val, active_row, active_col);
                     }
                 }
                 if (tc.is_cell && table_drill.on_drill_cell) {
                     if (menu.Item(
-                        ui.Format("Drill Into Cell '{}{{{}}}'", tc.name, st.sel_active_row + 1u),
+                        ui.Format("Drill Into Cell '{}{{{}}}'", tc.name, active_row + 1u),
                         {.icon = guikit::Icon::ArrowRight()}
                     )) {
-                        table_drill.on_drill_cell(st.sel_active_row, col_idx);
+                        table_drill.on_drill_cell(active_row, col_idx);
                     }
                 }
                 if (table_drill.on_drill_column) {
@@ -99,7 +103,7 @@ void renderGridContextMenu(
                 if (menu.Item("Copy Selection", {
                     .action = guikit::KeyAction::Copy,
                     .icon = guikit::Icon::Copy(),
-                    .disabled = !st.has_selection
+                    .disabled = !st.grid.HasSelection()
                 })) {
                     copyMatrixOrSelection(
                         ui, session, st, root_name, path, meta.dtype, st.slice, slice_key, page_val, total_rows, total_cols,
@@ -115,7 +119,7 @@ void renderGridContextMenu(
             }
             menu.Separator();
             if (menu.Item("Auto-Fit Columns", {
-                .checked = st.auto_fit_columns,
+                .checked = st.grid.AutoFitColumns(),
                 .hasCheck = true,
                 .disabled = (total_rows == 0u || total_cols == 0u)
             })) {
@@ -128,21 +132,21 @@ void renderGridContextMenu(
             return;
         }
 
-        if (is_drillable && on_drill && st.has_selection) {
+        if (is_drillable && on_drill && st.grid.HasSelection()) {
             if (menu.Item("Drill Into Element", {.icon = guikit::Icon::ArrowRight()})) {
                 on_drill(computeLinearCellIndex(
-                    st.slice, meta.dims.as_ref(), st.sel_active_row, st.sel_active_col, total_rows
+                    st.slice, meta.dims.as_ref(), st.grid.ActiveRow(), st.grid.ActiveCol(), total_rows
                 ));
             }
         } else if (!effective_read_only) {
-            if (menu.Item("Edit Cell", {.shortcut = "Enter / F2", .icon = guikit::Icon::Edit(), .disabled = !st.has_selection})) {
-                beginInlineEdit(st, slice_key, page_val, st.sel_active_row, st.sel_active_col);
+            if (menu.Item("Edit Cell", {.shortcut = "Enter / F2", .icon = guikit::Icon::Edit(), .disabled = !st.grid.HasSelection()})) {
+                beginInlineEdit(st, slice_key, page_val, st.grid.ActiveRow(), st.grid.ActiveCol());
             }
         }
         if (menu.Item("Copy Selection", {
             .action = guikit::KeyAction::Copy,
             .icon = guikit::Icon::Copy(),
-            .disabled = !st.has_selection
+            .disabled = !st.grid.HasSelection()
         })) {
             copyMatrixOrSelection(
                 ui, session, st, root_name, path, meta.dtype, st.slice, slice_key, page_val, total_rows, total_cols,
@@ -157,7 +161,7 @@ void renderGridContextMenu(
         }
         menu.Separator();
         if (menu.Item("Auto-Fit Columns", {
-            .checked = st.auto_fit_columns,
+            .checked = st.grid.AutoFitColumns(),
             .hasCheck = true,
             .disabled = (total_rows == 0u || total_cols == 0u)
         })) {
@@ -188,11 +192,15 @@ void renderGridStatusBar(
         keel::Arena& arena = ui.GetArena();
 
         // Left: active cell exact value OR multi-cell selection summary
-        if (st.has_selection && total_rows > 0u && total_cols > 0u) {
-            const keel::u64 r0 = keel::min(st.sel_anchor_row, st.sel_active_row);
-            const keel::u64 r1 = keel::max(st.sel_anchor_row, st.sel_active_row);
-            const keel::u64 c0 = keel::min(st.sel_anchor_col, st.sel_active_col);
-            const keel::u64 c1 = keel::max(st.sel_anchor_col, st.sel_active_col);
+        if (st.grid.HasSelection() && total_rows > 0u && total_cols > 0u) {
+            const keel::u64 anchor_r = st.grid.AnchorRow();
+            const keel::u64 anchor_c = st.grid.AnchorCol();
+            const keel::u64 active_r = st.grid.ActiveRow();
+            const keel::u64 active_c = st.grid.ActiveCol();
+            const keel::u64 r0 = keel::min(anchor_r, active_r);
+            const keel::u64 r1 = keel::max(anchor_r, active_r);
+            const keel::u64 c0 = keel::min(anchor_c, active_c);
+            const keel::u64 c1 = keel::max(anchor_c, active_c);
             const keel::u64 sr = r1 - r0 + 1u;
             const keel::u64 sc = c1 - c0 + 1u;
 
@@ -210,21 +218,21 @@ void renderGridStatusBar(
                 keel::u32 lr = 0u;
                 keel::u32 lc = 0u;
                 const VarTileResponse* tile = lookupCellInCache(
-                    st, slice_key, st.sel_active_row, st.sel_active_col, lr, lc
+                    st, slice_key, active_r, active_c, lr, lc
                 );
                 keel::String cell_info;
-                if (st.table_mode && st.sel_active_col < st.table_columns.size()) {
-                    const TableColumnMeta& tc = st.table_columns[keel::as<keel::usize>(st.sel_active_col)];
+                if (st.table_mode && active_c < st.table_columns.size()) {
+                    const TableColumnMeta& tc = st.table_columns[keel::as<keel::usize>(active_c)];
                     if (st.table_has_row_names && tile != nullptr && lr < tile->row_labels.size()) {
                         cell_info = keel::format("{}('{}')", tc.name, tile->row_labels[lr]);
                     } else if (tc.is_cell) {
-                        cell_info = keel::format("{}{{{}}}", tc.name, st.sel_active_row + 1u);
+                        cell_info = keel::format("{}{{{}}}", tc.name, active_r + 1u);
                     } else {
-                        cell_info = keel::format("{}({})", tc.name, st.sel_active_row + 1u);
+                        cell_info = keel::format("{}({})", tc.name, active_r + 1u);
                     }
                 } else {
                     cell_info = formatSliceCoord(
-                        st.slice, meta.dims.as_ref(), st.sel_active_row, st.sel_active_col
+                        st.slice, meta.dims.as_ref(), active_r, active_c
                     );
                 }
 
@@ -749,10 +757,10 @@ void MatrixGridView::renderToolbarControls(
             compact_labels,
             (total_rows == 0u || total_cols == 0u),
             "Default column width in characters (6..48)",
-            st.auto_fit_columns
+            st.grid.AutoFitColumns()
                 ? "Disable auto-fit and restore slider column width"
                 : "Auto-fit columns to content",
-            st.auto_fit_columns
+            st.grid.AutoFitColumns()
         );
         if (cw_res.width_changed) {
             resetColumnWidths();

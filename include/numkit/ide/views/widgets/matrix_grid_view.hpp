@@ -1,11 +1,10 @@
 #pragma once
 
 #include <guikit/context.hpp>
-#include <guikit/engine/scrollbar.hpp>
+#include <guikit/views/data_grid.hpp>
 #include <keel/array.h>
 #include <keel/core.h>
 #include <keel/function.h>
-#include <keel/hash_map.h>
 #include <keel/optional.h>
 #include <keel/ref.h>
 #include <keel/smart_ptr.h>
@@ -62,9 +61,7 @@ public:
 
         keel::Arc<bool> alive{keel::make_arc<bool>(true)};
         TileCache cache{};
-
-        keel::f64 scroll_row = 0.0;
-        keel::f64 scroll_col = 0.0;
+        guikit::DataGrid grid{};
 
         SliceSpec slice{};
         bool slice_dirty_from_page = false;
@@ -77,24 +74,9 @@ public:
         VarStatsScope stats_pending_scope = VarStatsScope::None;
         keel::u64 synced_generation = 0u;
 
-        bool has_selection = false;
-        keel::u64 sel_anchor_row = 0u;
-        keel::u64 sel_anchor_col = 0u;
-        keel::u64 sel_active_row = 0u;
-        keel::u64 sel_active_col = 0u;
-        bool dragging_selection = false;
-
-        // Inline cell editor state (opened on Enter / F2 / double-click)
-        bool editing_cell = false;
-        bool focus_edit_next = false;
-        bool edit_was_focused = false;
-        keel::u64 edit_session_id = 0u;
-        keel::u64 edit_row = 0u;
-        keel::u64 edit_col = 0u;
+        // Slice/page snapshot captured when starting an inline cell edit
         keel::u64 edit_page = 0u;
         SliceSpec edit_slice{};
-        keel::String edit_buf{};
-        keel::String edit_initial{};
 
         keel::String mutation_error{};
 
@@ -114,29 +96,12 @@ public:
         InspectorColumnWidthSettings col_width_settings{};
         bool current_is_cell_width_bucket = false;
         keel::f32 mono_char_px = 7.2f;
-        keel::HashMap<keel::u64, keel::f32> col_widths{};
-        keel::HashMap<keel::u64, keel::f32> auto_col_widths{};
-        bool auto_fit_columns = false;
-        keel::f64 auto_fitted_sum_px = 0.0;
-        keel::f32 auto_default_col_px = 0.0f;
-        keel::u64 auto_fit_epoch_hash = 0u;
-        keel::u64 auto_fit_view_hash = 0u;
-        bool resizing_col = false;
-        keel::u64 resize_col_idx = 0u;
-        keel::f32 resize_start_mouse_x = 0.0f;
-        keel::f32 resize_start_width = 92.0f;
-
-        guikit::ScrollbarState vscroll{};
-        guikit::ScrollbarState hscroll{};
-        guikit::Rect last_grid_bounds{};
-        guikit::Id last_grid_id{guikit::Id::Null()};
 
         bool table_mode = false;
         bool table_is_timetable = false;
         bool table_has_row_names = false;
         keel::u64 table_total_rows = 0u;
         keel::Array<TableColumnMeta> table_columns{};
-        keel::Optional<keel::u64> context_header_col{};
     };
 
     MatrixGridView() = default;
@@ -214,11 +179,11 @@ public:
         keel::StringRef file_path
     );
 
-    [[nodiscard]] keel::f64 scrollRow() const noexcept { return m_state.scroll_row; }
-    void setScrollRow(keel::f64 row) noexcept { m_state.scroll_row = row; }
+    [[nodiscard]] keel::f64 scrollRow() const noexcept { return m_state.grid.ScrollRow(); }
+    void setScrollRow(keel::f64 row) noexcept { m_state.grid.SetScrollRow(row); }
 
-    [[nodiscard]] keel::f64 scrollCol() const noexcept { return m_state.scroll_col; }
-    void setScrollCol(keel::f64 col) noexcept { m_state.scroll_col = col; }
+    [[nodiscard]] keel::f64 scrollCol() const noexcept { return m_state.grid.ScrollCol(); }
+    void setScrollCol(keel::f64 col) noexcept { m_state.grid.SetScrollCol(col); }
 
     [[nodiscard]] bool heatmap() const noexcept { return m_state.heatmap; }
     void setHeatmap(bool enabled) noexcept { m_state.heatmap = enabled; }
@@ -244,14 +209,9 @@ public:
         m_state.slice.row_dim = row_dim;
         m_state.slice.col_dim = col_dim;
         m_state.slice_dirty_from_page = false;
-        m_state.scroll_row = 0.0;
-        m_state.scroll_col = 0.0;
-        m_state.col_widths.clear();
-        m_state.auto_col_widths.clear();
-        m_state.auto_fitted_sum_px = 0.0;
-        m_state.auto_default_col_px = 0.0f;
-        m_state.auto_fit_epoch_hash = 0u;
-        m_state.auto_fit_view_hash = 0u;
+        m_state.grid.SetScrollRow(0.0);
+        m_state.grid.SetScrollCol(0.0);
+        m_state.grid.ResetColumnState(/*keepAutoFitFlag=*/true);
         cancelCellEdit();
     }
     void swapSliceAxes() noexcept {
@@ -292,7 +252,7 @@ public:
     /// Clears all manual overrides and disables reactive Auto-Fit mode.
     void resetColumnWidths() noexcept;
 
-    [[nodiscard]] bool autoFitColumns() const noexcept { return m_state.auto_fit_columns; }
+    [[nodiscard]] bool autoFitColumns() const noexcept { return m_state.grid.AutoFitColumns(); }
 
     [[nodiscard]] const InspectorColumnWidthSettings& columnWidthSettings() const noexcept {
         return m_state.col_width_settings;
@@ -303,21 +263,10 @@ public:
         m_state.col_width_settings = settings;
     }
     [[nodiscard]] keel::f32 columnWidthFor(keel::u64 col) const noexcept {
-        if (const keel::f32* manual = m_state.col_widths.get(col)) {
-            return *manual;
-        }
-        if (m_state.auto_fit_columns) {
-            if (const keel::f32* fitted = m_state.auto_col_widths.get(col)) {
-                return *fitted;
-            }
-            if (m_state.auto_default_col_px > 0.0f) {
-                return m_state.auto_default_col_px;
-            }
-        }
         const keel::i32 base_chars = m_state.current_is_cell_width_bucket
             ? m_state.col_width_settings.cell_chars
             : m_state.col_width_settings.numeric_chars;
-        return inspectorCharsToPx(base_chars, m_state.mono_char_px);
+        return m_state.grid.ColumnWidthFor(col, inspectorCharsToPx(base_chars, m_state.mono_char_px));
     }
 
     [[nodiscard]] const MatrixCopySettings& copySettings() const noexcept { return m_state.copy_settings; }
@@ -326,15 +275,13 @@ public:
         m_state.copy_settings = settings;
     }
 
-    [[nodiscard]] bool isEditingCell() const noexcept { return m_state.editing_cell; }
+    [[nodiscard]] bool isEditingCell() const noexcept { return m_state.grid.IsEditingCell(); }
     void cancelCellEdit() noexcept {
-        m_state.editing_cell = false;
-        m_state.focus_edit_next = false;
-        m_state.edit_was_focused = false;
+        m_state.grid.CancelCellEdit();
     }
 
-    [[nodiscard]] keel::u64 activeRow() const noexcept { return m_state.sel_active_row; }
-    [[nodiscard]] keel::u64 activeCol() const noexcept { return m_state.sel_active_col; }
+    [[nodiscard]] keel::u64 activeRow() const noexcept { return m_state.grid.ActiveRow(); }
+    [[nodiscard]] keel::u64 activeCol() const noexcept { return m_state.grid.ActiveCol(); }
 
 private:
     State m_state{};

@@ -286,7 +286,7 @@ void WorkspaceView::navigateToWorkspace(bool record_history) {
     m_workspaceRootActive = true;
     m_workspacePathInput.clear();
     if (record_history) {
-        m_navHistory.visit(kWorkspaceHistoryToken);
+        m_navHistory.Visit(kWorkspaceHistoryToken);
     }
 }
 
@@ -311,7 +311,7 @@ void WorkspaceView::navigateToTarget(
         if (inspectPathsEqual(m_doc->path.as_ref(), path)) {
             m_doc->path_input = formatInspectTargetTitle(m_doc->root_name.as_ref(), m_doc->path.as_ref());
             if (record_history) {
-                m_navHistory.visit(m_doc->path_input.as_ref());
+                m_navHistory.Visit(m_doc->path_input.as_ref());
             }
             return;
         }
@@ -343,7 +343,7 @@ void WorkspaceView::navigateToTarget(
 
     m_doc->path_input = formatInspectTargetTitle(m_doc->root_name.as_ref(), m_doc->path.as_ref());
     if (record_history) {
-        m_navHistory.visit(m_doc->path_input.as_ref());
+        m_navHistory.Visit(m_doc->path_input.as_ref());
     }
     if (session != nullptr) {
         requestDocumentInspect(*session, *m_doc);
@@ -636,7 +636,7 @@ void WorkspaceView::populatePathCompletions(
             }
         }
         if (!trimmed.empty() && out.size() < kMaxCompletions) {
-            const keel::ArrayRef<keel::String> recent = m_navHistory.recent();
+            const keel::ArrayRef<keel::String> recent = m_navHistory.Recent();
             for (keel::usize i = 0u; i < recent.size() && out.size() < kMaxCompletions; ++i) {
                 if (recent[i].as_ref() == kWorkspaceHistoryToken ||
                     !asciiContainsIgnoreCaseInsp(recent[i].as_ref(), trimmed)) {
@@ -1047,11 +1047,11 @@ void WorkspaceView::render(
                 .icon = guikit::Icon::ArrowLeft(),
                 .square = true,
                 .tooltip = "Back",
-                .disabled = !m_navHistory.canGoBack(),
+                .disabled = !m_navHistory.CanGoBack(),
                 .size = guikit::UiSize::Sm,
                 .style = guikit::ButtonStyle::Ghost
             })) {
-                const keel::StringRef back_expr = m_navHistory.goBack();
+                const keel::StringRef back_expr = m_navHistory.GoBack();
                 if (back_expr == kWorkspaceHistoryToken) {
                     scheduleWorkspaceNav(false);
                 } else {
@@ -1067,11 +1067,11 @@ void WorkspaceView::render(
                 .icon = guikit::Icon::ArrowRight(),
                 .square = true,
                 .tooltip = "Forward",
-                .disabled = !m_navHistory.canGoForward(),
+                .disabled = !m_navHistory.CanGoForward(),
                 .size = guikit::UiSize::Sm,
                 .style = guikit::ButtonStyle::Ghost
             })) {
-                const keel::StringRef fwd_expr = m_navHistory.goForward();
+                const keel::StringRef fwd_expr = m_navHistory.GoForward();
                 if (fwd_expr == kWorkspaceHistoryToken) {
                     scheduleWorkspaceNav(false);
                 } else {
@@ -1146,7 +1146,7 @@ void WorkspaceView::render(
                    path_seg_count > 0u &&
                    findMatchingDepthCache(*m_doc, path_seg_count - 1u, path_prefix_keys[path_seg_count - 1u].as_ref()) != nullptr);
 
-            const keel::ArrayRef<keel::String> recent_paths = m_navHistory.recent();
+            const keel::ArrayRef<keel::String> recent_paths = m_navHistory.Recent();
             keel::Array<guikit::AddressBarHistoryItem> hist_views;
             hist_views.reserve(recent_paths.size());
             for (keel::usize i = 0u; i < recent_paths.size(); ++i) {

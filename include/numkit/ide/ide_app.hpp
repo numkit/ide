@@ -2,15 +2,16 @@
 
 #include <guikit/context.hpp>
 #include <guikit/app/main_window.hpp>
+#include <guikit/overlays/folder_picker_modal.hpp>
 #include <guikit/surfaces/dock_area.hpp>
 #include <keel/array.h>
 #include <keel/core.h>
+#include <keel/fs_watch.h>
 #include <keel/process.h>
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
 #include <keel/sync.h>
 #include <numkit/ide/engine_session.hpp>
-#include <numkit/ide/filesystem_ops.hpp>
 #include <numkit/ide/ide_companion.hpp>
 #include <numkit/ide/ide_session_state.hpp>
 #include <numkit/ide/views/chrome/ide_status_bar.hpp>
@@ -25,7 +26,6 @@
 #include <numkit/ide/views/panels/script_editor_panel.hpp>
 #include <numkit/ide/views/panels/terminal_panel.hpp>
 #include <numkit/ide/views/panels/workspace_panel.hpp>
-#include <numkit/ide/views/widgets/folder_picker_dialog.hpp>
 
 namespace numkit::ide {
 
@@ -68,7 +68,7 @@ public:
     [[nodiscard]] WorkspaceModal& workspaceModal() noexcept { return m_workspaceModal; }
     [[nodiscard]] FiguresModal& figuresModal() noexcept { return m_figuresModal; }
     [[nodiscard]] TerminalModal& terminalModal() noexcept { return m_terminalModal; }
-    [[nodiscard]] FolderPickerDialog& folderPicker() noexcept { return m_folderPicker; }
+    [[nodiscard]] guikit::FolderPickerModal& folderPicker() noexcept { return m_folderPicker; }
     [[nodiscard]] guikit::DockLayout& dockLayout() noexcept { return m_layout; }
 
     [[nodiscard]] bool isDockEdgeOpen(guikit::DockSide side) const noexcept;
@@ -132,8 +132,8 @@ public:
 
     [[nodiscard]] IdeCompanionServer& companionServer() noexcept { return m_companion; }
     [[nodiscard]] const IdeCompanionServer& companionServer() const noexcept { return m_companion; }
-    [[nodiscard]] FilesystemClipboard& filesystemClipboard() noexcept { return m_fsClipboard; }
-    [[nodiscard]] const FilesystemClipboard& filesystemClipboard() const noexcept { return m_fsClipboard; }
+    [[nodiscard]] guikit::FileClipboardData& filesystemClipboard() noexcept { return m_fsClipboard; }
+    [[nodiscard]] const guikit::FileClipboardData& filesystemClipboard() const noexcept { return m_fsClipboard; }
 
     [[nodiscard]] guikit::ThemePreset themePreset() const noexcept { return m_themePreset; }
     void setThemePreset(guikit::ThemePreset preset) noexcept;
@@ -278,8 +278,8 @@ private:
     keel::Arc<bool> m_alive{keel::make_arc<bool>(true)};
     EngineSession m_session{};
     IdeCompanionServer m_companion{};
-    FilesystemWatcher m_fsWatcher{};
-    FilesystemClipboard m_fsClipboard{};
+    keel::CoalescedFileWatcher m_fsWatcher{};
+    guikit::FileClipboardData m_fsClipboard{};
     mutable keel::Mutex m_wakeMutex{};
     EngineSession::WakeFn m_savedWake{};
     keel::String m_exeHint{};
@@ -354,7 +354,7 @@ private:
     TitleBar m_titleBar{};
     IdeToolbar m_toolbar{};
     IdeStatusBar m_statusBar{};
-    FolderPickerDialog m_folderPicker{};
+    guikit::FolderPickerModal m_folderPicker{};
 
     FilesystemPanel m_filesystem{};
     WorkspacePanel m_workspace{};

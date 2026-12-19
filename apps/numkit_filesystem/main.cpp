@@ -135,11 +135,11 @@ int main(int argc, char* argv[]) {
     fs_view.setWatcherWakeCallback([&app]() {
         app.WakeUp();
     });
-    numkit::ide::FilesystemClipboard fs_clipboard{};
+    guikit::FileClipboardData fs_clipboard{};
     numkit::ide::IdeCompanionClient companion;
     fs_view.tree().setSharedClipboard(
         &fs_clipboard,
-        [&](const numkit::ide::FilesystemClipboard& clip) {
+        [&](const guikit::FileClipboardData& clip) {
             keel::discard(companion.sendFsClipboardChanged(clip));
         }
     );
@@ -211,11 +211,12 @@ int main(int argc, char* argv[]) {
                     fs_view.ownedWorkingDirBar().setRecentDirectories(snap.recent_dirs.as_ref());
                 }
                 session.syncConfiguredSearchPathsLocal(snap.user_search_paths.as_ref());
-                fs_clipboard.set(
-                    snap.fs_clipboard.op,
-                    snap.fs_clipboard.source_path.as_ref(),
-                    snap.fs_clipboard.is_dir
-                );
+                fs_clipboard = snap.fs_clipboard.Clone();
+                if (fs_clipboard.HasFiles()) {
+                    ui.SetClipboardFiles(fs_clipboard.op, fs_clipboard.paths.as_ref());
+                } else {
+                    ui.ClearClipboardFiles();
+                }
                 if (!snap.cwd.empty() && keel::fs_is_dir(snap.cwd.as_ref())) {
                     session.syncCwdLocal(snap.cwd.as_ref());
                     fs_view.refresh();
@@ -235,8 +236,13 @@ int main(int argc, char* argv[]) {
             .on_fs_mutated = [&](keel::StringRef) {
                 fs_view.refresh();
             },
-            .on_fs_clipboard_sync = [&](const numkit::ide::FilesystemClipboard& clip) {
-                fs_clipboard.set(clip.op, clip.source_path.as_ref(), clip.is_dir);
+            .on_fs_clipboard_sync = [&](const guikit::FileClipboardData& clip) {
+                fs_clipboard = clip.Clone();
+                if (fs_clipboard.HasFiles()) {
+                    ui.SetClipboardFiles(fs_clipboard.op, fs_clipboard.paths.as_ref());
+                } else {
+                    ui.ClearClipboardFiles();
+                }
                 ui.RequestRepaint(2);
             },
             .on_reveal_file = [&](keel::StringRef full_path, keel::StringRef await_root_dir) {

@@ -4,6 +4,7 @@
 #include <guikit/backend/system_dialogs.hpp>
 #include <guikit/surfaces/menu_bar.hpp>
 #include <guikit/surfaces/toolbar.hpp>
+#include <keel/fs.h>
 #include <keel/utf8.h>
 
 namespace numkit::ide {

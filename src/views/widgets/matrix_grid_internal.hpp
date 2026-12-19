@@ -1,8 +1,8 @@
 #pragma once
 
 #include <guikit/context.hpp>
-#include <guikit/engine/scrollbar.hpp>
 #include <guikit/style/palette.hpp>
+#include <guikit/views/data_grid.hpp>
 #include <keel/arena.h>
 #include <keel/array.h>
 #include <keel/core.h>
@@ -36,27 +36,18 @@ enum class CopyScope : keel::u8 {
 
 [[nodiscard]] keel::StringRef formatTableColSubtitle(const TableColumnMeta& tc, keel::Arena& arena);
 
-/// Returns a non-owning view of `st.table_columns[c0 .. c0+count)` when in table mode.
 [[nodiscard]] keel::ArrayRef<TableColumnMeta> sliceTableColMeta(
     const MatrixGridState& st,
     keel::u64 c0,
     keel::u64 count
 ) noexcept;
 
-/// Clones `st.table_columns[c0 .. c0+count)` for asynchronous IPC callbacks.
 [[nodiscard]] keel::Array<TableColumnMeta> cloneTableColMeta(
     const MatrixGridState& st,
     keel::u64 c0,
     keel::u64 count
 );
 
-[[nodiscard]] keel::f32 computeGutterWidth(
-    guikit::ICanvas* canvas,
-    keel::u64 total_rows,
-    keel::u64 total_cols
-) noexcept;
-
-/// Computes active row-header gutter width, dynamically expanding for visible table `RowNames`.
 [[nodiscard]] keel::f32 computeEffectiveGutterWidth(
     guikit::ICanvas* canvas,
     MatrixGridState& st,
@@ -67,16 +58,8 @@ enum class CopyScope : keel::u8 {
 ) noexcept;
 
 void refreshMonoCharWidth(guikit::ICanvas* canvas, MatrixGridState& st) noexcept;
-[[nodiscard]] keel::f32 getDefaultColWidth(const MatrixGridState& st) noexcept;
+[[nodiscard]] keel::f32 getBaseSliderColWidth(const MatrixGridState& st) noexcept;
 [[nodiscard]] keel::f32 getColWidth(const MatrixGridState& st, keel::u64 col) noexcept;
-void clearAutoFitCache(MatrixGridState& st) noexcept;
-void syncAutoFitColumns(
-    guikit::ICanvas* canvas,
-    const guikit::UiTheme& theme,
-    MatrixGridState& st,
-    const WorkspaceVarEntry& meta,
-    bool force_now
-);
 
 [[nodiscard]] keel::u64 computeLinearCellIndex(
     const SliceSpec& norm_slice,
@@ -121,69 +104,51 @@ void resolveSliceShape(
     keel::u32& out_local_c
 ) noexcept;
 
-void computeColumnRangeX(
-    const MatrixGridState& st,
-    keel::u64 total_cols,
-    keel::f32 avail_w,
-    keel::u64& out_first_col,
-    keel::u64& out_last_col,
-    keel::f32& out_first_col_offset_px
-) noexcept;
+[[nodiscard]] bool measureMatrixColumnFitPx(
+    guikit::ICanvas* canvas,
+    MatrixGridState& st,
+    keel::u64 slice_key,
+    keel::u64 col,
+    keel::u64 first_row,
+    keel::u64 scan_end_row,
+    keel::Arena& scratch,
+    keel::f32& out_px
+);
 
-void estimateHorizontalViewport(
+[[nodiscard]] guikit::DataGridColHeader formatMatrixColHeader(
     const MatrixGridState& st,
-    keel::u64 total_cols,
-    keel::f32 avail_w,
-    bool& out_need_h,
-    keel::f64& out_vis_cols
-) noexcept;
+    keel::u64 col,
+    keel::Arena& arena
+);
 
-[[nodiscard]] bool findColAtX(
-    const MatrixGridState& st,
-    keel::f32 local_x,
+[[nodiscard]] guikit::DataGridRowHeader formatMatrixRowHeader(
+    MatrixGridState& st,
+    keel::u64 slice_key,
+    keel::u64 row,
     keel::u64 first_col,
-    keel::u64 total_cols,
-    keel::f32 first_col_offset_px,
-    keel::u64& out_col,
-    keel::f32& out_col_left,
-    keel::f32& out_col_right
-) noexcept;
+    keel::Arena& arena
+);
 
-[[nodiscard]] bool computeCellScreenRect(
-    const MatrixGridState& st,
-    keel::u64 total_rows,
-    keel::u64 total_cols,
-    keel::f32 gutter_w,
-    keel::f32 sb_reserve,
+[[nodiscard]] guikit::DataGridCellView queryMatrixCell(
+    MatrixGridState& st,
+    const guikit::UiTheme& theme,
+    keel::u64 slice_key,
+    bool is_complex,
     keel::u64 row,
     keel::u64 col,
-    guikit::Rect& out_rect
-) noexcept;
+    keel::Arena& arena
+);
 
-[[nodiscard]] guikit::ScrollbarGeometry computeNormalizedScrollbar(
-    guikit::Rect viewport,
-    keel::f64 total_units,
-    keel::f64 visible_units,
-    keel::f64 scroll_units,
-    bool is_horizontal,
-    const guikit::ScrollbarMetrics& metrics,
-    const guikit::ScrollbarStyleTokens& style,
-    keel::f32 corner_reserve
-) noexcept;
-
-void updateAxisScrollbar(
+[[nodiscard]] guikit::DataGridOptions buildBaseDataGridOptions(
     guikit::Context& ui,
-    guikit::Id owner_id,
-    guikit::Rect viewport,
-    keel::f64 total_units,
-    keel::f64 visible_units,
-    keel::f64& io_scroll_units,
-    guikit::ScrollbarState& io_state,
-    bool is_horizontal,
-    const guikit::ScrollbarMetrics& metrics,
-    const guikit::ScrollbarStyleTokens& style,
-    keel::f32 corner_reserve
-) noexcept;
+    MatrixGridState& st,
+    const WorkspaceVarEntry& meta,
+    keel::u64 slice_key,
+    keel::u64 total_rows,
+    keel::u64 total_cols,
+    bool render_internal_chrome,
+    bool effective_read_only
+);
 
 void requestVisibleTiles(
     EngineSession& session,
