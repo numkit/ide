@@ -1706,6 +1706,25 @@ void IdeApp::syncDocumentTabsToLayout() {
     }
 }
 
+void IdeApp::syncActiveScriptWithFocusAndLayout(guikit::Context& ui) {
+    const auto docs = m_editor.documents();
+    if (docs.empty()) {
+        return;
+    }
+    const keel::StringRef active_script_dock_id = m_layout.ActivePanelInGroup("scripts");
+    if (!active_script_dock_id.empty()) {
+        for (keel::usize i = 0u; i < docs.size(); ++i) {
+            if (docs[i]->dock_id.as_ref() == active_script_dock_id) {
+                if (m_editor.activeIndex() != keel::as<keel::i32>(i)) {
+                    m_editor.setActiveIndex(keel::as<keel::i32>(i));
+                    ui.RequestRepaint(2);
+                }
+                break;
+            }
+        }
+    }
+}
+
 bool IdeApp::openScriptLocation(keel::StringRef file, keel::u32 line, keel::u32 col) {
     if (!m_editor.openLocation(file, line, col, &m_session, /*request_focus=*/true)) {
         return false;
@@ -1745,6 +1764,15 @@ void IdeApp::closeDocumentsByIds(keel::ArrayRef<keel::String> close_ids, keel::S
     const keel::String prev_active_id = (m_editor.activeDocument() != nullptr)
         ? m_editor.activeDocument()->dock_id.clone()
         : keel::String{};
+    bool prev_active_closed = false;
+    if (!prev_active_id.empty()) {
+        for (keel::usize k = 0u; k < close_ids.size(); ++k) {
+            if (prev_active_id == close_ids[k]) {
+                prev_active_closed = true;
+                break;
+            }
+        }
+    }
 
     for (keel::usize idx = m_editor.documentCount(); idx > 0u; --idx) {
         const ScriptDocument& cand = *m_editor.documents()[idx - 1u];
@@ -1784,11 +1812,29 @@ void IdeApp::closeDocumentsByIds(keel::ArrayRef<keel::String> close_ids, keel::S
         }
     }
     if (!restored_active && !rem.empty()) {
+        const keel::StringRef layout_active = m_layout.ActivePanelInGroup("scripts");
+        if (!layout_active.empty()) {
+            for (keel::usize k = 0u; k < rem.size(); ++k) {
+                if (rem[k]->dock_id.as_ref() == layout_active) {
+                    m_editor.setActiveIndex(keel::as<keel::i32>(k));
+                    keel::discard(m_layout.SetActivePanel(layout_active));
+                    restored_active = true;
+                    break;
+                }
+            }
+        }
+    }
+    if (!restored_active && !rem.empty()) {
         const keel::usize fallback_idx = keel::as<keel::usize>(
             keel::clamp(m_editor.activeIndex(), 0, keel::as<keel::i32>(rem.size()) - 1)
         );
         m_editor.setActiveIndex(keel::as<keel::i32>(fallback_idx));
         keel::discard(m_layout.SetActivePanel(rem[fallback_idx]->dock_id.as_ref()));
+    }
+    if (ScriptDocument* new_act = m_editor.activeDocument()) {
+        if (prev_active_closed || new_act->dock_id != prev_active_id) {
+            m_editor.requestDocumentFocus(*new_act);
+        }
     }
 }
 
@@ -2160,6 +2206,8 @@ void IdeApp::render(
     autoOpenPausedDebugFile();
     autoOpenNewFigures();
     applyPendingTabAction();
+    syncDocumentTabsToLayout();
+    syncActiveScriptWithFocusAndLayout(ui);
     if (!m_closeConfirmOpen &&
         !m_workspaceModal.isOpen() &&
         !m_figuresModal.isOpen() &&
@@ -2394,8 +2442,9 @@ void IdeApp::render(
             .width = guikit::SizeMode::Stretch,
             .height = guikit::SizeMode::Stretch
         })) {
-            const keel::StringRef active_dock_id = dock.ActivePanelId();
+            const keel::StringRef active_script_dock_id = m_layout.ActivePanelInGroup("scripts");
             const keel::StringRef closed_dock_id = dock.ClosedPanelId();
+            const bool has_pending_doc_act = m_editor.hasPendingActivation();
 
             const bool ws_on_left = m_layout.IsPanelInEdgeRegion("workspace", guikit::DockSide::Left, "scripts", "terminal");
             {
@@ -2513,8 +2562,9 @@ void IdeApp::render(
                     ? ui.Format("{} *", doc.title)
                     : doc.title.as_ref();
 
-                if (active_dock_id == doc_id) {
+                if (!has_pending_doc_act && active_script_dock_id == doc_id && m_editor.activeIndex() != keel::as<keel::i32>(i)) {
                     m_editor.setActiveIndex(keel::as<keel::i32>(i));
+                    ui.RequestRepaint(2);
                 }
 
                 auto p_doc = dock.Panel(doc_id, {
@@ -2525,6 +2575,11 @@ void IdeApp::render(
                     .deferClose = doc.isDirty(),
                     .collapsible = false
                 });
+                if (p_doc.TabResponse().clicked) {
+                    m_editor.setActiveIndex(keel::as<keel::i32>(i));
+                    m_editor.requestDocumentFocus(doc);
+                    ui.RequestRepaint(2);
+                }
                 if (auto tab_menu = guikit::ContextMenuOnRightClick(ui, p_doc.TabResponse(), {.size = guikit::UiSize::Sm})) {
                     const bool has_others = (docs.size() > 1u);
                     bool has_to_right = false;
@@ -2655,6 +2710,11 @@ void IdeApp::render(
                     });
                 }
             }
+            if (m_editor.consumeActivationRequest()) {
+                if (const ScriptDocument* active = m_editor.activeDocument()) {
+                    keel::discard(m_layout.SetActivePanel(active->dock_id.as_ref()));
+                }
+            }
 
             {
                 auto p_term = dock.Panel("terminal", m_showTerminal, {
@@ -2706,13 +2766,85 @@ void IdeApp::render(
         if (pending_close_doc.has_value()) {
             const auto docs = m_editor.documents();
             if (*pending_close_doc < docs.size()) {
-                keel::discard(m_layout.RemovePanel(docs[*pending_close_doc]->dock_id.as_ref()));
+                const ScriptDocument& closing_doc = *docs[*pending_close_doc];
+                const bool closing_had_focus =
+                    (closing_doc.editor_id.IsValid() && ui.IsFocusWithin(closing_doc.editor_id)) ||
+                    (!ui.GetFocusedId().IsValid() && m_editor.activeIndex() == keel::as<keel::i32>(*pending_close_doc));
+                keel::discard(m_layout.RemovePanel(closing_doc.dock_id.as_ref()));
                 m_editor.closeDocument(*pending_close_doc);
+                syncActiveScriptWithFocusAndLayout(ui);
+                if (closing_had_focus) {
+                    if (ScriptDocument* new_act = m_editor.activeDocument()) {
+                        m_editor.requestDocumentFocus(*new_act);
+                    }
+                }
+                ui.RequestRepaint(2);
             }
         }
 
         if (m_layout.PruneOccupiedEmptyEdgeSlots("scripts", "terminal")) {
             ui.InvalidateAll();
+        }
+
+        // IDE-wide fallback shortcuts (runs after DockArea so focused CodeEditor / FileExplorer consume first)
+        const bool allow_global_shortcuts =
+            !m_closeConfirmOpen &&
+            !m_workspaceModal.isOpen() &&
+            !m_figuresModal.isOpen() &&
+            !m_filesystemModal.isOpen() &&
+            !m_terminalModal.isOpen() &&
+            !m_folderPicker.IsOpen() &&
+            (!m_layout.HasExpandedPanel() || m_editor.isAnyDocumentExpanded(m_layout)) &&
+            !ui.GetOpenPopupId().IsValid();
+        if (allow_global_shortcuts) {
+            auto on_saved_cb = [this]() {
+                m_filesystem.refresh();
+                m_filesystemModal.refresh();
+                m_companion.broadcastFsMutated(m_session.cwd());
+            };
+            if (ui.ConsumeAction(guikit::KeyAction::New)) {
+                m_editor.newUntitled();
+                syncDocumentTabsToLayout();
+                ui.RequestRepaint(2);
+            } else if (m_editor.activeDocument() != nullptr && ui.ConsumeAction(guikit::KeyAction::SaveAs)) {
+                keel::discard(m_editor.saveActiveDocumentAs(window, on_saved_cb));
+                ui.RequestRepaint(2);
+            } else if (m_editor.activeDocument() != nullptr && ui.ConsumeAction(guikit::KeyAction::Save)) {
+                keel::discard(m_editor.saveActiveDocument(window, on_saved_cb));
+                ui.RequestRepaint(2);
+            } else if (ui.ConsumeAction(guikit::KeyAction::DebugContinue) ||
+                       (m_session.isDebugPaused() && ui.ConsumeShortcut(guikit::KeyChord(guikit::Key::F8)))) {
+                if (m_session.isDebugPaused()) {
+                    m_editor.dispatchDebugAction(m_session, WireDebugAction::Continue);
+                } else if (m_editor.activeDocument() != nullptr && m_session.isConnected() && !m_session.isBusy()) {
+                    m_editor.runActiveScript(m_session, false);
+                }
+                ui.RequestRepaint(2);
+            } else if (m_session.isDebugPaused() && ui.ConsumeAction(guikit::KeyAction::DebugStepOver)) {
+                m_editor.dispatchDebugAction(m_session, WireDebugAction::StepOver);
+                ui.RequestRepaint(2);
+            } else if (m_session.isDebugPaused() && ui.ConsumeAction(guikit::KeyAction::DebugStepInto)) {
+                m_editor.dispatchDebugAction(m_session, WireDebugAction::StepInto);
+                ui.RequestRepaint(2);
+            } else if (m_session.isDebugPaused() && ui.ConsumeAction(guikit::KeyAction::DebugStepOut)) {
+                m_editor.dispatchDebugAction(m_session, WireDebugAction::StepOut);
+                ui.RequestRepaint(2);
+            } else if ((m_session.isDebugPaused() || m_session.isBusy()) && ui.ConsumeAction(guikit::KeyAction::DebugStop)) {
+                if (m_session.isDebugPaused()) {
+                    m_editor.dispatchDebugAction(m_session, WireDebugAction::Stop);
+                } else {
+                    m_session.cancelEval();
+                }
+                ui.RequestRepaint(2);
+            } else if (!ui.WantsTextInput() &&
+                       m_editor.activeDocument() != nullptr &&
+                       m_session.isConnected() &&
+                       !m_session.isBusy() &&
+                       !m_session.isDebugPaused() &&
+                       ui.ConsumeShortcut(guikit::KeyChord::Primary(guikit::Key::Enter))) {
+                m_editor.runActiveSection(m_session);
+                ui.RequestRepaint(2);
+            }
         }
 
         // ── 4. Bottom Status Bar ────────────────────────────────────────────

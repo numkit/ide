@@ -45,6 +45,8 @@ struct ScriptDocument {
     keel::usize cursor_line = 1u;
     keel::usize cursor_col = 1u;
     guikit::Id editor_id{};
+    bool was_focused = false;
+    bool pending_focus = false;
 
     keel::Array<keel::usize> breakpoints{};
     keel::Array<WireDiagnostic> diagnostics{};
@@ -124,6 +126,7 @@ public:
     [[nodiscard]] bool canNavigateBack() const noexcept { return !m_navBack.empty(); }
     [[nodiscard]] bool canNavigateForward() const noexcept { return !m_navForward.empty(); }
     [[nodiscard]] bool hasEditorFocus(const guikit::Context& ui) const noexcept;
+    [[nodiscard]] keel::i32 findFocusedDocumentIndex(const guikit::Context& ui) const noexcept;
     [[nodiscard]] bool isEditorHovered(const guikit::Context& ui) const noexcept;
     [[nodiscard]] bool isAnyDocumentExpanded(const guikit::DockLayout& layout) const noexcept;
     bool navigateBack(const EngineSession* session = nullptr);
@@ -143,6 +146,8 @@ public:
     [[nodiscard]] keel::usize documentCount() const noexcept { return m_docs.size(); }
     [[nodiscard]] keel::i32 activeIndex() const noexcept { return m_activeTab; }
     void setActiveIndex(keel::i32 idx) noexcept;
+    void requestDocumentFocus(ScriptDocument& doc) noexcept;
+    [[nodiscard]] bool hasPendingActivation() const noexcept { return m_activationPending; }
     [[nodiscard]] bool consumeActivationRequest() noexcept;
     [[nodiscard]] ScriptDocument* activeDocument() noexcept;
     [[nodiscard]] const ScriptDocument* activeDocument() const noexcept;
@@ -170,6 +175,8 @@ private:
     void remapNavHistoryTarget(keel::StringRef old_id, keel::StringRef new_id);
     void syncEditorZoom(keel::f32 zoom_factor, const ScriptDocument* source_doc) noexcept;
     bool saveDocumentImpl(keel::usize idx, bool force_prompt, guikit::MainWindow* window, SavedCallback on_saved);
+    void runScriptForDoc(EngineSession& session, ScriptDocument& doc, bool force_debug_step);
+    void runSectionForDoc(EngineSession& session, ScriptDocument& doc);
     void dispatchDebugActionForDoc(EngineSession& session, ScriptDocument& doc, WireDebugAction action);
     void syncWorkingDirectoryForScriptRun(EngineSession& session, const ScriptDocument& doc) const;
     [[nodiscard]] keel::Array<keel::u16> collectU16Breakpoints(const ScriptDocument& doc) const;

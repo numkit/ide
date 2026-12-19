@@ -270,6 +270,7 @@ private:
     void reapFinishedCompanions() noexcept;
     void autoOpenNewFigures();
     void syncDocumentTabsToLayout();
+    void syncActiveScriptWithFocusAndLayout(guikit::Context& ui);
     void syncWorkspaceStatsScope() noexcept;
     void autoOpenPausedDebugFile();
     void triggerUiWake() noexcept;

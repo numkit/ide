@@ -59,9 +59,11 @@ void ScriptEditorPanel::newUntitled(keel::StringRef initial_code) {
     doc->last_edit_revision = doc->saved_revision;
     doc->syntax_checked_revision = initial_code.empty() ? doc->saved_revision : 0u;
     doc->controller.SetZoom(m_editorZoom);
+    ScriptDocument* raw_doc = doc.get();
     m_docs.push_back(keel::move(doc));
     m_activeTab = keel::as<keel::i32>(m_docs.size() - 1u);
     m_activationPending = true;
+    requestDocumentFocus(*raw_doc);
 }
 
 bool ScriptEditorPanel::openFile(keel::StringRef path) {
@@ -77,6 +79,7 @@ bool ScriptEditorPanel::openFile(keel::StringRef path) {
             sameScriptPath(m_docs[i]->file_path.as_ref(), norm.as_ref())) {
             m_activeTab = keel::as<keel::i32>(i);
             m_activationPending = true;
+            requestDocumentFocus(*m_docs[i]);
             return true;
         }
     }
@@ -96,9 +99,11 @@ bool ScriptEditorPanel::openFile(keel::StringRef path) {
     doc->last_edit_revision = doc->saved_revision;
     doc->syntax_checked_revision = 0u;
     doc->controller.SetZoom(m_editorZoom);
+    ScriptDocument* raw_doc = doc.get();
     m_docs.push_back(keel::move(doc));
     m_activeTab = keel::as<keel::i32>(m_docs.size() - 1u);
     m_activationPending = true;
+    requestDocumentFocus(*raw_doc);
     m_ioError.clear();
     return true;
 }
@@ -222,6 +227,7 @@ bool ScriptEditorPanel::restoreSavedFiles(
     }
     m_activeTab = active_idx;
     m_activationPending = true;
+    requestDocumentFocus(*m_docs[keel::as<keel::usize>(active_idx)]);
     m_ioError.clear();
     return true;
 }
@@ -446,7 +452,7 @@ bool ScriptEditorPanel::openLocation(
             doc->controller.NavigateTo(line_1based, col_1based > 0u ? col_1based : 1u);
         }
         if (request_focus) {
-            doc->controller.RequestFocus();
+            requestDocumentFocus(*doc);
         }
     }
     return true;
@@ -458,6 +464,15 @@ void ScriptEditorPanel::setActiveIndex(keel::i32 idx) noexcept {
         return;
     }
     m_activeTab = keel::clamp(idx, 0, keel::as<keel::i32>(m_docs.size()) - 1);
+}
+
+void ScriptEditorPanel::requestDocumentFocus(ScriptDocument& doc) noexcept {
+    for (keel::usize i = 0u; i < m_docs.size(); ++i) {
+        if (m_docs[i]) {
+            m_docs[i]->pending_focus = false;
+        }
+    }
+    doc.pending_focus = true;
 }
 
 bool ScriptEditorPanel::consumeActivationRequest() noexcept {
@@ -503,14 +518,18 @@ void ScriptEditorPanel::remapNavHistoryTarget(keel::StringRef old_id, keel::Stri
     remapStack(m_navForward);
 }
 
-bool ScriptEditorPanel::hasEditorFocus(const guikit::Context& ui) const noexcept {
+keel::i32 ScriptEditorPanel::findFocusedDocumentIndex(const guikit::Context& ui) const noexcept {
     for (keel::usize i = 0u; i < m_docs.size(); ++i) {
         const ScriptDocument* doc = m_docs[i].get();
         if (doc != nullptr && doc->editor_id.IsValid() && ui.IsFocusWithin(doc->editor_id)) {
-            return true;
+            return keel::as<keel::i32>(i);
         }
     }
-    return false;
+    return -1;
+}
+
+bool ScriptEditorPanel::hasEditorFocus(const guikit::Context& ui) const noexcept {
+    return findFocusedDocumentIndex(ui) >= 0;
 }
 
 bool ScriptEditorPanel::isEditorHovered(const guikit::Context& ui) const noexcept {
@@ -687,9 +706,12 @@ void ScriptEditorPanel::requestGoToDefinition(
 
 void ScriptEditorPanel::closeDocument(keel::usize idx) noexcept {
     if (idx >= m_docs.size()) return;
+    const keel::i32 closed_i = keel::as<keel::i32>(idx);
     m_docs.erase(idx);
     if (m_docs.empty()) {
         m_activeTab = 0;
+    } else if (closed_i < m_activeTab) {
+        --m_activeTab;
     } else if (m_activeTab >= keel::as<keel::i32>(m_docs.size())) {
         m_activeTab = keel::as<keel::i32>(m_docs.size()) - 1;
     }
@@ -885,23 +907,26 @@ void ScriptEditorPanel::syncWorkingDirectoryForScriptRun(
     }
 }
 
-void ScriptEditorPanel::runActiveScript(EngineSession& session, bool force_debug_step) {
-    ScriptDocument* doc = activeDocument();
-    if (!doc || !session.isConnected()) return;
+void ScriptEditorPanel::runScriptForDoc(
+    EngineSession& session,
+    ScriptDocument& doc,
+    bool force_debug_step
+) {
+    if (!session.isConnected()) return;
 
-    syncWorkingDirectoryForScriptRun(session, *doc);
+    syncWorkingDirectoryForScriptRun(session, doc);
 
-    const keel::String code = doc->text_doc.ToString();
-    const keel::StringRef fpath = doc->file_path.as_ref();
+    const keel::String code = doc.text_doc.ToString();
+    const keel::StringRef fpath = doc.file_path.as_ref();
     const keel::StringRef fdir = fpath.empty() ? session.cwd() : keel::path_dirname(fpath);
 
-    const bool use_debugger = force_debug_step || !doc->breakpoints.empty() || m_stopOnError;
+    const bool use_debugger = force_debug_step || !doc.breakpoints.empty() || m_stopOnError;
     if (use_debugger) {
         DebugStartRequest dreq;
         dreq.code = code.clone();
         dreq.script_dir = keel::String::from(fdir);
-        dreq.script_file = fpath.empty() ? doc->title.clone() : keel::String::from(fpath);
-        dreq.breakpoints = collectU16Breakpoints(*doc);
+        dreq.script_file = fpath.empty() ? doc.title.clone() : keel::String::from(fpath);
+        dreq.breakpoints = collectU16Breakpoints(doc);
         dreq.stop_on_error = m_stopOnError;
         dreq.step_first_line = force_debug_step;
         keel::discard(session.debugStart(dreq));
@@ -910,25 +935,30 @@ void ScriptEditorPanel::runActiveScript(EngineSession& session, bool force_debug
             code.as_ref(),
             false,
             fdir,
-            fpath.empty() ? doc->title.as_ref() : fpath
+            fpath.empty() ? doc.title.as_ref() : fpath
         ));
     }
 }
 
-void ScriptEditorPanel::runActiveSection(EngineSession& session) {
+void ScriptEditorPanel::runActiveScript(EngineSession& session, bool force_debug_step) {
     ScriptDocument* doc = activeDocument();
     if (!doc || !session.isConnected()) return;
+    runScriptForDoc(session, *doc, force_debug_step);
+}
 
-    const keel::usize n_lines = doc->text_doc.LineCount();
+void ScriptEditorPanel::runSectionForDoc(EngineSession& session, ScriptDocument& doc) {
+    if (!session.isConnected()) return;
+
+    const keel::usize n_lines = doc.text_doc.LineCount();
     if (n_lines == 0u) return;
 
-    const keel::usize cur0 = (doc->cursor_line > 0u)
-        ? keel::min(doc->cursor_line - 1u, n_lines - 1u)
+    const keel::usize cur0 = (doc.cursor_line > 0u)
+        ? keel::min(doc.cursor_line - 1u, n_lines - 1u)
         : 0u;
 
     keel::usize start_line = 0u;
     for (keel::usize l = cur0 + 1u; l > 0u; --l) {
-        if (isSectionHeaderLine(doc->text_doc, l - 1u)) {
+        if (isSectionHeaderLine(doc.text_doc, l - 1u)) {
             start_line = l - 1u;
             break;
         }
@@ -936,26 +966,32 @@ void ScriptEditorPanel::runActiveSection(EngineSession& session) {
 
     keel::usize end_line = n_lines - 1u;
     for (keel::usize l = cur0 + 1u; l < n_lines; ++l) {
-        if (isSectionHeaderLine(doc->text_doc, l)) {
+        if (isSectionHeaderLine(doc.text_doc, l)) {
             end_line = l - 1u;
             break;
         }
     }
 
-    const guikit::TextLineRange r0 = doc->text_doc.LineByteRange(start_line);
-    const guikit::TextLineRange r1 = doc->text_doc.LineByteRange(end_line);
+    const guikit::TextLineRange r0 = doc.text_doc.LineByteRange(start_line);
+    const guikit::TextLineRange r1 = doc.text_doc.LineByteRange(end_line);
     const keel::usize byte_start = r0.startByte;
     const keel::usize byte_end = r1.startByte + r1.totalBytes;
     if (byte_end <= byte_start) return;
 
     keel::String snippet;
-    doc->text_doc.ReadSlice(byte_start, byte_end - byte_start, snippet);
+    doc.text_doc.ReadSlice(byte_start, byte_end - byte_start, snippet);
 
-    syncWorkingDirectoryForScriptRun(session, *doc);
+    syncWorkingDirectoryForScriptRun(session, doc);
 
-    const keel::StringRef fpath = doc->file_path.as_ref();
+    const keel::StringRef fpath = doc.file_path.as_ref();
     const keel::StringRef fdir = fpath.empty() ? session.cwd() : keel::path_dirname(fpath);
     keel::discard(session.eval(snippet.as_ref(), false, fdir, {}));
+}
+
+void ScriptEditorPanel::runActiveSection(EngineSession& session) {
+    ScriptDocument* doc = activeDocument();
+    if (!doc || !session.isConnected()) return;
+    runSectionForDoc(session, *doc);
 }
 
 void ScriptEditorPanel::setEditorZoom(keel::f32 zoom_factor) noexcept {
@@ -1240,10 +1276,34 @@ void ScriptEditorPanel::renderDocument(
         ed_opts.width = guikit::SizeMode::Stretch;
         ed_opts.height = guikit::SizeMode::Stretch;
 
+        if (doc.pending_focus) {
+            doc.pending_focus = false;
+            doc.controller.RequestFocus();
+        }
         const guikit::CodeEditorResponse ed_res = guikit::CodeEditor(ui, doc.text_doc, ed_opts);
         doc.editor_id = ed_res.id;
         doc.cursor_line = ed_res.cursorLine;
         doc.cursor_col = ed_res.cursorColumn;
+        const bool doc_has_focus = ed_res.focused || (doc.editor_id.IsValid() && ui.IsFocusWithin(doc.editor_id));
+        const bool gained_focus = doc_has_focus && !doc.was_focused;
+        doc.was_focused = doc_has_focus;
+        if (gained_focus) {
+            for (keel::usize i = 0u; i < m_docs.size(); ++i) {
+                if (m_docs[i]) {
+                    m_docs[i]->pending_focus = false;
+                }
+            }
+            for (keel::usize i = 0u; i < m_docs.size(); ++i) {
+                if (m_docs[i].get() == &doc) {
+                    if (m_activeTab != keel::as<keel::i32>(i)) {
+                        m_activeTab = keel::as<keel::i32>(i);
+                        ui.RequestRepaint(2);
+                    }
+                    m_activationPending = true;
+                    break;
+                }
+            }
+        }
         if (ed_res.definitionRequested && session.isConnected()) {
             requestGoToDefinition(
                 doc,
@@ -1279,22 +1339,22 @@ void ScriptEditorPanel::renderDocument(
                 }
             } else if (ui.ConsumeShortcut(guikit::KeyChord::Primary(guikit::Key::Enter)) &&
                        session.isConnected() && !session.isBusy() && !paused) {
-                runActiveSection(session);
+                runSectionForDoc(session, doc);
             }
         }
 
         switch (ed_res.debugAction) {
             case guikit::CodeDebugAction::Continue:
                 if (paused) dispatchDebugActionForDoc(session, doc, WireDebugAction::Continue);
-                else runActiveScript(session, false);
+                else runScriptForDoc(session, doc, false);
                 break;
             case guikit::CodeDebugAction::StepOver:
                 if (paused) dispatchDebugActionForDoc(session, doc, WireDebugAction::StepOver);
-                else runActiveScript(session, true);
+                else runScriptForDoc(session, doc, true);
                 break;
             case guikit::CodeDebugAction::StepInto:
                 if (paused) dispatchDebugActionForDoc(session, doc, WireDebugAction::StepInto);
-                else runActiveScript(session, true);
+                else runScriptForDoc(session, doc, true);
                 break;
             case guikit::CodeDebugAction::StepOut:
                 if (paused) dispatchDebugActionForDoc(session, doc, WireDebugAction::StepOut);
@@ -1304,7 +1364,7 @@ void ScriptEditorPanel::renderDocument(
                 else session.cancelEval();
                 break;
             case guikit::CodeDebugAction::Restart:
-                runActiveScript(session, true);
+                runScriptForDoc(session, doc, true);
                 break;
             case guikit::CodeDebugAction::ToggleBreakpoint:
             case guikit::CodeDebugAction::None:

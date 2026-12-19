@@ -8326,8 +8326,184 @@ int main() {
         of_app.session().stop();
     }
 
+    // ------------------------------------------------------------------------
+    // Scenario 37: Multi-split code editors — active script & Run follow cursor focus and tab clicks
+    // ------------------------------------------------------------------------
+    {
+        keel::println("[TEST] Scenario 37: Multi-split active editor follows cursor focus and tab clicks...");
+        IdeApp ms_app;
+        CHECK(ms_app.startEngine(numkit_exe.as_ref()));
+        auto ms_tmp = keel::fs_create_temp_dir("nk_ms_");
+        CHECK(ms_tmp.is_ok());
+        if (ms_tmp.is_ok()) {
+            const keel::String ms_dir = keel::path_normalize(ms_tmp->as_ref());
+            const keel::String left_path = keel::path_normalize(keel::path_join(ms_dir.as_ref(), "split_left.m").as_ref());
+            const keel::String right_path = keel::path_normalize(keel::path_join(ms_dir.as_ref(), "split_right.m").as_ref());
+            CHECK(keel::fs_write_text(left_path.as_ref(), "ans_split = 111;\n").is_ok());
+            CHECK(keel::fs_write_text(right_path.as_ref(), "ans_split = 222;\n").is_ok());
+
+            ms_app.editorPanel().closeDocument(0u); // remove initial Untitled1.m so both splits are clean single tabs
+            CHECK(ms_app.editorPanel().openFile(left_path.as_ref()));
+            const keel::String left_dock = ms_app.editorPanel().activeDocument()->dock_id.clone();
+            CHECK(ms_app.editorPanel().openFile(right_path.as_ref()));
+            const keel::String right_dock = ms_app.editorPanel().activeDocument()->dock_id.clone();
+
+            guikit::TestDriver ms_drv({1280.0f, 760.0f});
+            ms_drv.Mount([&](guikit::Context& ui) {
+                ms_app.render(ui, nullptr, "Headless Test");
+            }, 3u);
+
+            // Split right_dock side-by-side to the right of left_dock inside "scripts"
+            const keel::u32 left_node = ms_app.dockLayout().FindPanelNode(left_dock.as_ref());
+            CHECK(left_node != guikit::kDockInvalidNode);
+            CHECK(ms_app.dockLayout().MovePanelToNode(right_dock.as_ref(), left_node, guikit::DockSide::Right, 0.5f));
+            ms_app.dockLayout().SetPanelGroup(right_dock.as_ref(), "scripts");
+            CHECK(ms_app.dockLayout().SetActivePanel(right_dock.as_ref()));
+            ms_drv.StepFrame();
+            ms_drv.GetContext().AdvanceTime(0.35);
+            ms_drv.Settle(3u);
+            CHECK(ms_app.editorPanel().activeDocument() != nullptr);
+            CHECK(ms_app.editorPanel().activeDocument()->title == "split_right.m");
+
+            // Locate both split tab headers (headless mode skips TitleBar, so tabs sit around y=34)
+            guikit::Rect left_tab_rect{};
+            const keel::usize n_lt = ms_drv.CountText("split_left.m");
+            for (keel::usize ti = 0u; ti < n_lt; ++ti) {
+                const guikit::Rect cand = ms_drv.GetBounds("split_left.m", ti);
+                if (cand.y >= 20.0f && cand.y < 220.0f) {
+                    left_tab_rect = cand;
+                    break;
+                }
+            }
+            guikit::Rect right_tab_rect{};
+            const keel::usize n_rt = ms_drv.CountText("split_right.m");
+            for (keel::usize ti = 0u; ti < n_rt; ++ti) {
+                const guikit::Rect cand = ms_drv.GetBounds("split_right.m", ti);
+                if (cand.y >= 20.0f && cand.y < 220.0f) {
+                    right_tab_rect = cand;
+                    break;
+                }
+            }
+            CHECK(left_tab_rect.w > 10.0f);
+            CHECK(right_tab_rect.w > 10.0f);
+            CHECK(right_tab_rect.x > left_tab_rect.Right() + 60.0f);
+
+            // Click directly inside split_left.m's code editor body (NOT its tab header)
+            ms_drv.Click({left_tab_rect.Center().x, left_tab_rect.Bottom() + 50.0f});
+            ms_drv.Settle(3u);
+            CHECK(ms_app.editorPanel().activeDocument() != nullptr);
+            CHECK(ms_app.editorPanel().activeDocument()->title == "split_left.m");
+            CHECK(ms_app.dockLayout().ActivePanelInGroup("scripts") == left_dock.as_ref());
+            CHECK(ms_drv.GetContext().IsFocusWithin(ms_app.editorPanel().activeDocument()->editor_id));
+
+            // Run active script -> executes split_left.m (ans_split == 111)
+            ms_app.editorPanel().runActiveScript(ms_app.session(), false);
+            CHECK(pumpUntil(ms_drv, ms_app, [&]() {
+                const auto ws = ms_app.session().workspace();
+                for (keel::usize i = 0u; i < ws.size(); ++i) {
+                    if (ws[i].name == "ans_split" && ws[i].preview == "111") {
+                        return true;
+                    }
+                }
+                return false;
+            }, 5000ULL));
+
+            // Click inside Terminal -> editor loses focus, yet split_left.m stays the active script
+            const guikit::Rect term_tab_rect = ms_drv.GetBounds("Terminal");
+            ms_drv.Click({term_tab_rect.Center().x, term_tab_rect.Bottom() + 40.0f});
+            ms_drv.Settle(2u);
+            CHECK(ms_app.editorPanel().activeDocument() != nullptr);
+            CHECK(ms_app.editorPanel().activeDocument()->title == "split_left.m");
+            CHECK(ms_app.dockLayout().ActivePanelInGroup("scripts") == left_dock.as_ref());
+
+            // Click the TAB HEADER of split_right.m -> activates split_right.m AND moves caret focus into it
+            ms_drv.GetContext().AdvanceTime(0.5);
+            ms_drv.Click(right_tab_rect.Center());
+            ms_drv.Settle(3u);
+            CHECK(ms_app.editorPanel().activeDocument() != nullptr);
+            CHECK(ms_app.editorPanel().activeDocument()->title == "split_right.m");
+            CHECK(ms_app.dockLayout().ActivePanelInGroup("scripts") == right_dock.as_ref());
+            CHECK(ms_drv.GetContext().IsFocusWithin(ms_app.editorPanel().activeDocument()->editor_id));
+
+            // Run active script -> executes split_right.m (ans_split == 222)
+            ms_app.editorPanel().runActiveScript(ms_app.session(), false);
+            CHECK(pumpUntil(ms_drv, ms_app, [&]() {
+                const auto ws = ms_app.session().workspace();
+                for (keel::usize i = 0u; i < ws.size(); ++i) {
+                    if (ws[i].name == "ans_split" && ws[i].preview == "222") {
+                        return true;
+                    }
+                }
+                return false;
+            }, 5000ULL));
+
+            // Opening an already-open script in the other split transfers caret focus too
+            ms_drv.Click({left_tab_rect.Center().x, left_tab_rect.Bottom() + 50.0f});
+            ms_drv.Settle(3u);
+            CHECK(ms_app.editorPanel().activeDocument()->title == "split_left.m");
+            CHECK(ms_app.editorPanel().openFile(right_path.as_ref()));
+            ms_drv.Settle(3u);
+            CHECK(ms_app.editorPanel().activeDocument()->title == "split_right.m");
+            CHECK(ms_drv.GetContext().IsFocusWithin(ms_app.editorPanel().activeDocument()->editor_id));
+
+            // Open a 3rd script (docks into active RIGHT split) and close it via Ctrl+W:
+            // active script & caret focus MUST stay on split_right.m in the RIGHT split (not jump left!)
+            const keel::String right2_path = keel::path_normalize(keel::path_join(ms_dir.as_ref(), "split_right_2.m").as_ref());
+            CHECK(keel::fs_write_text(right2_path.as_ref(), "ans_split = 333;\n").is_ok());
+            CHECK(ms_app.editorPanel().openFile(right2_path.as_ref()));
+            const keel::String right2_dock = ms_app.editorPanel().activeDocument()->dock_id.clone();
+            ms_drv.Settle(3u);
+            const keel::u32 right_node = ms_app.dockLayout().FindPanelNode(right_dock.as_ref());
+            CHECK(ms_app.dockLayout().FindPanelNode(right2_dock.as_ref()) == right_node);
+            CHECK(ms_app.editorPanel().activeDocument()->title == "split_right_2.m");
+            CHECK(ms_drv.GetContext().IsFocusWithin(ms_app.editorPanel().activeDocument()->editor_id));
+
+            ms_drv.PressKey(guikit::Key::W, {.ctrl = true});
+            ms_drv.Settle(3u);
+            CHECK(ms_app.editorPanel().activeDocument() != nullptr);
+            CHECK(ms_app.editorPanel().activeDocument()->title == "split_right.m");
+            CHECK(ms_app.dockLayout().ActivePanelInGroup("scripts") == right_dock.as_ref());
+            CHECK(ms_drv.GetContext().IsFocusWithin(ms_app.editorPanel().activeDocument()->editor_id));
+
+            // Global fallback F5 while Terminal holds focus runs the active script (split_right.m -> 222)
+            keel::discard(ms_app.session().eval("ans_split = 0;\n"));
+            CHECK(pumpUntil(ms_drv, ms_app, [&]() {
+                const auto ws = ms_app.session().workspace();
+                for (keel::usize i = 0u; i < ws.size(); ++i) {
+                    if (ws[i].name == "ans_split" && ws[i].preview == "0") {
+                        return true;
+                    }
+                }
+                return false;
+            }, 5000ULL));
+            ms_drv.Click({term_tab_rect.Center().x, term_tab_rect.Bottom() + 40.0f});
+            ms_drv.Settle(2u);
+            ms_drv.PressKey(guikit::Key::F5);
+            CHECK(pumpUntil(ms_drv, ms_app, [&]() {
+                const auto ws = ms_app.session().workspace();
+                for (keel::usize i = 0u; i < ws.size(); ++i) {
+                    if (ws[i].name == "ans_split" && ws[i].preview == "222") {
+                        return true;
+                    }
+                }
+                return false;
+            }, 5000ULL));
+
+            // Global fallback Ctrl+N while Terminal holds focus creates a new tab in the active RIGHT split & focuses it
+            ms_drv.PressKey(guikit::Key::N, {.ctrl = true});
+            ms_drv.Settle(3u);
+            CHECK(ms_app.editorPanel().activeDocument() != nullptr);
+            CHECK(ms_app.editorPanel().activeDocument()->title.as_ref().starts_with("Untitled"));
+            CHECK(ms_app.dockLayout().FindPanelNode(ms_app.editorPanel().activeDocument()->dock_id.as_ref()) == right_node);
+            CHECK(ms_drv.GetContext().IsFocusWithin(ms_app.editorPanel().activeDocument()->editor_id));
+
+            keel::discard(keel::fs_remove_all(ms_dir.as_ref()));
+        }
+        ms_app.session().stop();
+    }
+
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 36 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 37 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);
