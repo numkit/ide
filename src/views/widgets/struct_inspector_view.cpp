@@ -428,6 +428,7 @@ void StructInspectorView::renderStructScalar(
     topts.stickyHeader = true;
     topts.striped = true;
     topts.gridLines = true;
+    topts.selectable = false;
     topts.hoverableRows = true;
     topts.emptyText = "(struct with 0 fields)";
     topts.border = {.width = 0.0f, .radius = 0.0f};
@@ -472,6 +473,7 @@ void StructInspectorView::renderStructScalar(
                     row_right_clicked = true;
                 }
                 if (auto menu = guikit::ContextMenuOnRightClick(ui, row_res, {.size = guikit::UiSize::Sm})) {
+                    tbl.HighlightRow(row.RowIndex());
                     if (entry.can_drill && menu.Item("Inspect Field", {.icon = guikit::Icon::ArrowRight()})) {
                         pending_drill = InspectStep{StepKind::Field, 0u, entry.name.clone()};
                     }
@@ -601,12 +603,14 @@ void StructInspectorView::renderStructArray(
     topts.stickyHeader = true;
     topts.striped = true;
     topts.gridLines = true;
+    topts.selectable = false;
     topts.hoverableRows = true;
     topts.emptyText = "(empty struct array)";
     topts.border = {.width = 0.0f, .radius = 0.0f};
 
     guikit::Rect tbl_rect{};
     guikit::Id tbl_id{guikit::Id::Null()};
+    bool row_right_clicked = false;
     keel::Optional<InspectStep> pending_drill;
     {
         auto rev_scope = ui.IdScope(m_structArrayColRev);
@@ -615,18 +619,15 @@ void StructInspectorView::renderStructArray(
             tbl_id = tbl.GetResponse().id;
             while (auto row = tbl.NextRow()) {
                 const keel::usize e = row.RowIndex();
-                tbl.TextCellAt(0u, ui.Format("{}", e + 1u), {});
-                tbl.TextCellAt(
-                    1u,
-                    formatMultiDimSubscript(
-                        keel::as<keel::u64>(e),
-                        inspect.self_meta.dims.as_ref(),
-                        '(',
-                        ')',
-                        arena
-                    ),
-                    {}
+                const keel::StringRef sub_lbl = formatMultiDimSubscript(
+                    keel::as<keel::u64>(e),
+                    inspect.self_meta.dims.as_ref(),
+                    '(',
+                    ')',
+                    arena
                 );
+                tbl.TextCellAt(0u, ui.Format("{}", e + 1u), {});
+                tbl.TextCellAt(1u, sub_lbl, {});
                 for (keel::usize vc = 0u; vc < visible_field_indices.size(); ++vc) {
                     const keel::usize f = visible_field_indices[vc];
                     const keel::usize ci = e * n_fields + f;
@@ -637,6 +638,16 @@ void StructInspectorView::renderStructArray(
                 if (row.DoubleClicked()) {
                     pending_drill = InspectStep{StepKind::StructElem, keel::as<keel::u64>(e), {}};
                 }
+                const guikit::Response row_res = row.GetResponse();
+                if (row_res.rightClicked) {
+                    row_right_clicked = true;
+                }
+                if (auto menu = guikit::ContextMenuOnRightClick(ui, row_res, {.size = guikit::UiSize::Sm})) {
+                    tbl.HighlightRow(row.RowIndex());
+                    if (menu.Item(ui.Format("Inspect Element {}", sub_lbl), {.icon = guikit::Icon::ArrowRight()})) {
+                        pending_drill = InspectStep{StepKind::StructElem, keel::as<keel::u64>(e), {}};
+                    }
+                }
             }
         }
     }
@@ -646,7 +657,8 @@ void StructInspectorView::renderStructArray(
     const guikit::Rect hdr_rect{tbl_rect.x, tbl_rect.y, tbl_rect.w, hdr_h};
     guikit::Response hdr_res{};
     hdr_res.rect = hdr_rect;
-    hdr_res.rightClicked = hdr_rect.w > 1.0f &&
+    hdr_res.rightClicked = !row_right_clicked &&
+                           hdr_rect.w > 1.0f &&
                            hdr_rect.h > 1.0f &&
                            ui.IsRectHovered(tbl_id, hdr_rect) &&
                            ui.IsRightMouseClicked();
@@ -704,11 +716,13 @@ void StructInspectorView::renderCellElementList(
     topts.stickyHeader = true;
     topts.striped = true;
     topts.gridLines = true;
+    topts.selectable = false;
     topts.hoverableRows = true;
     topts.border = {.width = 0.0f, .radius = 0.0f};
 
     guikit::Rect tbl_rect{};
     guikit::Id tbl_id{guikit::Id::Null()};
+    bool row_right_clicked = false;
     keel::Optional<InspectStep> pending_drill;
     {
         auto rev_scope = ui.IdScope(m_tableResetRev);
@@ -726,19 +740,16 @@ void StructInspectorView::renderCellElementList(
             while (auto row = tbl.NextRow()) {
                 const keel::usize orig_idx = row_order[row.RowIndex()];
                 const WorkspaceVarEntry& entry = inspect.children[orig_idx];
+                const keel::StringRef sub_lbl = formatMultiDimSubscript(
+                    keel::as<keel::u64>(orig_idx),
+                    inspect.self_meta.dims.as_ref(),
+                    '{',
+                    '}',
+                    arena
+                );
 
                 tbl.TextCellAt(0u, ui.Format("{}", orig_idx + 1u), {});
-                tbl.TextCellAt(
-                    1u,
-                    formatMultiDimSubscript(
-                        keel::as<keel::u64>(orig_idx),
-                        inspect.self_meta.dims.as_ref(),
-                        '{',
-                        '}',
-                        arena
-                    ),
-                    {}
-                );
+                tbl.TextCellAt(1u, sub_lbl, {});
                 for (keel::usize col = 0u; col < built.active_col_indices.size(); ++col) {
                     tbl.TextCellAt(2u + col, formatVarTableCell(entry, built.active_col_indices[col], arena), {});
                 }
@@ -746,12 +757,26 @@ void StructInspectorView::renderCellElementList(
                 if (row.DoubleClicked() && entry.can_drill) {
                     pending_drill = InspectStep{StepKind::CellElem, keel::as<keel::u64>(orig_idx), {}};
                 }
+
+                const guikit::Response row_res = row.GetResponse();
+                if (row_res.rightClicked) {
+                    row_right_clicked = true;
+                }
+                if (auto menu = guikit::ContextMenuOnRightClick(ui, row_res, {.size = guikit::UiSize::Sm})) {
+                    tbl.HighlightRow(row.RowIndex());
+                    if (menu.Item(ui.Format("Inspect Cell {}", sub_lbl), {
+                        .icon = guikit::Icon::ArrowRight(),
+                        .disabled = !entry.can_drill
+                    })) {
+                        pending_drill = InspectStep{StepKind::CellElem, keel::as<keel::u64>(orig_idx), {}};
+                    }
+                }
             }
         }
     }
 
     if (renderVarTableHeaderContextMenu(
-        ui, tbl_id, tbl_rect, kVarTableHeaderHeight, false,
+        ui, tbl_id, tbl_rect, kVarTableHeaderHeight, row_right_clicked,
         "Index", list_cols_mask, m_sortKey, m_sortAsc, kDefaultInspectorListColMask
     )) {
         m_tableState.columnOrder.clear();
@@ -792,6 +817,7 @@ void StructInspectorView::renderTableColumnSummary(
     topts.stickyHeader = true;
     topts.striped = true;
     topts.gridLines = true;
+    topts.selectable = false;
     topts.hoverableRows = true;
     topts.emptyText = "(table with 0 columns)";
     topts.border = {.width = 0.0f, .radius = 0.0f};
@@ -833,6 +859,7 @@ void StructInspectorView::renderTableColumnSummary(
                     row_right_clicked = true;
                 }
                 if (auto menu = guikit::ContextMenuOnRightClick(ui, row_res, {.size = guikit::UiSize::Sm})) {
+                    tbl.HighlightRow(row.RowIndex());
                     if (entry.can_drill &&
                         menu.Item(ui.Format("Inspect Column '{}'", entry.name), {.icon = guikit::Icon::ArrowRight()})) {
                         pending_drill = InspectStep{StepKind::Field, 0u, entry.name.clone()};

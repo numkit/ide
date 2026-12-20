@@ -42,6 +42,8 @@ private:
     FiguresView m_view{};
     bool m_open = false;
     bool m_fullscreen = false;
+    bool m_inRender = false;
+    bool m_pendingClear = false;
 };
 
 } // namespace numkit::ide

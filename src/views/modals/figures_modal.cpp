@@ -5,11 +5,19 @@
 namespace numkit::ide {
 
 void FiguresModal::openOverview() noexcept {
+    if (m_pendingClear) {
+        m_pendingClear = false;
+        m_view.clear();
+    }
     m_open = true;
     m_view.openOverview();
 }
 
 void FiguresModal::openFigure(keel::i32 fig_node_id, keel::i32 axes_node_id) noexcept {
+    if (m_pendingClear) {
+        m_pendingClear = false;
+        m_view.clear();
+    }
     m_open = true;
     m_view.openFigure(fig_node_id, axes_node_id);
 }
@@ -17,7 +25,12 @@ void FiguresModal::openFigure(keel::i32 fig_node_id, keel::i32 axes_node_id) noe
 void FiguresModal::close() noexcept {
     m_open = false;
     m_fullscreen = false;
-    m_view.clear();
+    if (m_inRender) {
+        m_pendingClear = true;
+    } else {
+        m_pendingClear = false;
+        m_view.clear();
+    }
 }
 
 void FiguresModal::render(
@@ -26,6 +39,11 @@ void FiguresModal::render(
     PopOutCallback on_popout,
     keel::FunctionRef<void()> on_restart_engine
 ) {
+    if (!m_open && m_pendingClear) {
+        m_pendingClear = false;
+        m_view.clear();
+    }
+    m_inRender = true;
     const bool subplot_focused = m_open && m_view.isSubplotFocused();
     const ModalSurfaceFrame frame = prepareModalSurfaceFrame(ui, m_open, m_fullscreen, /*modal_busy=*/false, subplot_focused);
 
@@ -83,6 +101,7 @@ void FiguresModal::render(
     } else if (was_open && !m_open) {
         close();
     }
+    m_inRender = false;
 }
 
 } // namespace numkit::ide

@@ -13,9 +13,8 @@
 #include <keel/time.h>
 #include <keel/utf8.h>
 #include <numkit/ide/ide_app.hpp>
-#include <numkit/ide/views/widgets/figure/figure_types.hpp>
+#include <guikit/plot.hpp>
 #include <numkit/ide/views/widgets/figure/figures_view.hpp>
-#include <numkit/ide/views/widgets/figure/tick_engine.hpp>
 
 using namespace numkit::ide;
 
@@ -1926,9 +1925,29 @@ int main() {
         }, 8000ULL));
         CHECK(!app.figuresModal().isOpen());
 
-        // Single click on the preview card inside `Figures Preview` opens the modal FigurePanel
+        // 1x accordion header collapses/expands on single click; preview selects on single click and opens modal on double-click
         const keel::i32 first_fid = app.session().figures()[0u].node_id;
-        drv.Click(app.figuresPanel().cardRect(first_fid).Center());
+        CHECK(app.figuresPanel().isFigureExpanded(first_fid));
+        CHECK(app.figuresPanel().headerRect(first_fid).w > 40.0f);
+        CHECK(app.figuresPanel().previewRect(first_fid).h > 50.0f);
+
+        drv.Click(app.figuresPanel().headerRect(first_fid).Center());
+        drv.Settle(2u);
+        CHECK(!app.figuresPanel().isFigureExpanded(first_fid));
+        CHECK(app.figuresPanel().cardRect(first_fid).h < 48.0f);
+        CHECK(!app.figuresModal().isOpen());
+
+        drv.Click(app.figuresPanel().headerRect(first_fid).Center());
+        drv.Settle(2u);
+        CHECK(app.figuresPanel().isFigureExpanded(first_fid));
+        CHECK(app.figuresPanel().previewRect(first_fid).h > 50.0f);
+
+        drv.Click(app.figuresPanel().previewRect(first_fid).Center());
+        drv.Settle(2u);
+        CHECK(app.figuresPanel().selectedFigureId() == -1);
+        CHECK(!app.figuresModal().isOpen());
+
+        drv.DoubleClick(app.figuresPanel().previewRect(first_fid).Center());
         CHECK(pumpUntil(drv, app, [&]() {
             return app.figuresModal().isOpen() &&
                    app.figuresModal().view().hasFigure() &&
@@ -1993,7 +2012,7 @@ int main() {
 
         // 9b. Wheel Zoom & Drag Pan inside plot box update engine XLim, and Home button restores full [0, 100]
         {
-            const guikit::Rect pr = fv.layoutBoxes()[0u].plot_rect;
+            const guikit::Rect pr = fv.layoutBoxes()[0u].plotRect;
             const guikit::Vec2 center = pr.Center();
             drv.GetContext().OnMouseMove(center);
             drv.StepFrame();
@@ -2002,23 +2021,23 @@ int main() {
             drv.GetContext().AdvanceTime(0.20); // Trigger debounced LOD commit to engine
             CHECK(pumpUntil(drv, app, [&]() {
                 return !fv.interactiveStates().empty() &&
-                       (fv.interactiveStates()[0u].x_hi - fv.interactiveStates()[0u].x_lo) < 90.0;
+                       (fv.interactiveStates()[0u].xHi - fv.interactiveStates()[0u].xLo) < 90.0;
             }));
 
             // Drag Pan horizontally
-            const keel::f64 x_before_pan = fv.interactiveStates()[0u].x_lo;
+            const keel::f64 x_before_pan = fv.interactiveStates()[0u].xLo;
             drv.Drag(center, {center.x - 80.0f, center.y});
             CHECK(pumpUntil(drv, app, [&]() {
                 return !fv.interactiveStates().empty() &&
-                       fv.interactiveStates()[0u].x_lo > x_before_pan + 1.0;
+                       fv.interactiveStates()[0u].xLo > x_before_pan + 1.0;
             }));
 
             // Click "Home" button on FigureToolbar -> restores [0, 100]
             CHECK(drv.Click("Home"));
             CHECK(pumpUntil(drv, app, [&]() {
                 return !fv.interactiveStates().empty() &&
-                       keel::abs(fv.interactiveStates()[0u].x_lo - 0.0) < 1e-3 &&
-                       keel::abs(fv.interactiveStates()[0u].x_hi - 100.0) < 1e-3;
+                       keel::abs(fv.interactiveStates()[0u].xLo - 0.0) < 1e-3 &&
+                       keel::abs(fv.interactiveStates()[0u].xHi - 100.0) < 1e-3;
             }));
         }
 
@@ -2026,14 +2045,14 @@ int main() {
         {
             CHECK(drv.Click("Data Tip"));
             CHECK(fv.activeTool() == FigureTool::DataCursor);
-            const guikit::Rect pr = fv.layoutBoxes()[0u].plot_rect;
-            // Hover on `y = sin(x * 0.5)` at `x = 50` (strictly inside `plot_rect`)
+            const guikit::Rect pr = fv.layoutBoxes()[0u].plotRect;
+            // Hover on `y = sin(x * 0.5)` at `x = 50` (strictly inside `plotRect`)
             const guikit::Vec2 curve_px{
                 pr.x + pr.w * 0.5f,
-                TickEngine::dataToScreenY(
+                guikit::plot::TickEngine::DataToScreenY(
                     0.0,
-                    fv.interactiveStates()[0u].y_lo,
-                    fv.interactiveStates()[0u].y_hi,
+                    fv.interactiveStates()[0u].yLo,
+                    fv.interactiveStates()[0u].yHi,
                     false,
                     false,
                     pr
@@ -2134,12 +2153,12 @@ int main() {
         CHECK(drv.ContainsText("Z3"));
 
         {
-            const keel::f64 az_before = fv.interactiveStates()[0u].view_az;
-            const guikit::Vec2 c3 = fv.layoutBoxes()[0u].plot_rect.Center();
+            const keel::f64 az_before = fv.interactiveStates()[0u].viewAz;
+            const guikit::Vec2 c3 = fv.layoutBoxes()[0u].plotRect.Center();
             drv.Drag(c3, {c3.x + 60.0f, c3.y - 30.0f});
             CHECK(pumpUntil(drv, app, [&]() {
                 return !fv.interactiveStates().empty() &&
-                       keel::abs(fv.interactiveStates()[0u].view_az - az_before) > 5.0;
+                       keel::abs(fv.interactiveStates()[0u].viewAz - az_before) > 5.0;
             }));
         }
 
@@ -2155,6 +2174,8 @@ int main() {
         CHECK(drv.Exists("1x"));
         CHECK(drv.Exists("16:9"));
 
+        const keel::i32 first_f0 = app.session().figures()[0u].node_id;
+        app.figuresPanel().setFigureExpanded(first_f0, false);
         app.figuresPanel().setColumns(2u);
         app.figuresPanel().setAspectRatio(FigurePreviewAspect::Standard4x3);
         keel::discard(app.session().eval("figure('Name', 'Second Signal'); plot(1:20, (1:20).^2);\n"));
@@ -2182,7 +2203,50 @@ int main() {
             CHECK(r2.x > r1.x);
             CHECK(keel::abs(r2.y - r1.y) < 4.0f);
             CHECK(keel::abs(r1.w - r2.w) < 2.0f);
+            CHECK(keel::abs(r1.h - r2.h) < 4.0f);
+            CHECK(app.figuresPanel().previewRect(f0).h > 40.0f);
+
+            // 2x header & Workspace rows are hover-only: single-click neither persists selection nor claims keyboard focus,
+            // keeping the active script document unchanged while double-clicking 2x header opens the figure modal.
+            const auto* active_doc_before = app.editorPanel().activeDocument();
+            if (active_doc_before != nullptr) {
+                const guikit::Rect tab_r = drv.GetBounds(active_doc_before->title.as_ref());
+                if (tab_r.w > 1.0f) {
+                    drv.Click({tab_r.Center().x, tab_r.Bottom() + 50.0f});
+                    drv.Settle(2u);
+                }
+            }
+
+            drv.Click(app.figuresPanel().headerRect(f0).Center());
+            drv.Settle(2u);
+            CHECK(app.figuresPanel().selectedFigureId() == -1);
+            CHECK(!app.figuresModal().isOpen());
+            CHECK(!drv.GetContext().GetFocusedId().IsValid());
+            CHECK(app.editorPanel().activeDocument() == active_doc_before);
+
+            if (drv.Exists("Value")) {
+                const guikit::Rect ws_hdr = drv.GetBounds("Value");
+                if (ws_hdr.w > 1.0f) {
+                    drv.Click({ws_hdr.Center().x, ws_hdr.Bottom() + 14.0f});
+                    drv.Settle(2u);
+                    CHECK(!drv.GetContext().GetFocusedId().IsValid());
+                    CHECK(app.editorPanel().activeDocument() == active_doc_before);
+                }
+            }
+
+            drv.DoubleClick(app.figuresPanel().headerRect(f1).Center());
+            drv.Settle(2u);
+            CHECK(app.figuresModal().isOpen());
+            CHECK(app.figuresModal().view().activeFigureId() == f1);
+            app.figuresModal().close();
+            drv.Settle(2u);
         }
+        app.figuresPanel().setColumns(1u);
+        drv.Settle(2u);
+        CHECK(!app.figuresPanel().isFigureExpanded(first_f0));
+        app.figuresPanel().setFigureExpanded(first_f0, true);
+        app.figuresPanel().setColumns(2u);
+        drv.Settle(2u);
 
         // Enabling "Open Window" auto-opens FigurePanel modal when a new figure is plotted
         app.setAutoOpenFigures(true);
@@ -5713,7 +5777,7 @@ int main() {
 
             FiguresView& fig_v = app.figuresModal().view();
             CHECK(pumpUntil(drv, app, [&]() {
-                return fig_v.gallery().cachedPreviewCount() >= 2u &&
+                return fig_v.gallery().CachedPreviewCount() >= 2u &&
                        drv.ContainsText("Figure 1: Dual Ultrasonic") &&
                        drv.ContainsText("Figure 2: Single Spectrum");
             }, 6000ULL));
@@ -5735,11 +5799,11 @@ int main() {
                 keel::usize visible_boxes = 0u;
                 keel::f32 focused_box_w = 0.0f;
                 for (keel::usize bi = 0u; bi < fig_v.layoutBoxes().size(); ++bi) {
-                    const ResolvedAxesBox& b = fig_v.layoutBoxes()[bi];
-                    if (b.plot_rect.w >= 2.0f && b.plot_rect.h >= 2.0f) {
+                    const guikit::plot::ResolvedAxesBox& b = fig_v.layoutBoxes()[bi];
+                    if (b.plotRect.w >= 2.0f && b.plotRect.h >= 2.0f) {
                         ++visible_boxes;
-                        CHECK(b.axes_node_id == fig_v.focusedAxesId());
-                        focused_box_w = b.plot_rect.w;
+                        CHECK(b.axesNodeId == fig_v.focusedAxesId());
+                        focused_box_w = b.plotRect.w;
                     }
                 }
                 CHECK(visible_boxes == 1u);
@@ -5757,7 +5821,7 @@ int main() {
             {
                 keel::usize visible_boxes = 0u;
                 for (keel::usize bi = 0u; bi < fig_v.layoutBoxes().size(); ++bi) {
-                    if (fig_v.layoutBoxes()[bi].plot_rect.w >= 2.0f) {
+                    if (fig_v.layoutBoxes()[bi].plotRect.w >= 2.0f) {
                         ++visible_boxes;
                     }
                 }
@@ -6271,10 +6335,10 @@ int main() {
         CHECK(keel::utf8_validate(long_utf8.substr(0u, cut)));
 
         // 28d. Figure surface luminance & preview rendering on both light and dark figure backgrounds
-        CHECK(isDarkFigureSurface(guikit::Color(15u, 23u, 42u, 255u)));
-        CHECK(!isDarkFigureSurface(guikit::Color(255u, 255u, 255u, 255u)));
-        const guikit::Color dark_fig_ink = resolveFigureInk(guikit::Color(15u, 23u, 42u, 255u));
-        const guikit::Color light_fig_ink = resolveFigureInk(guikit::Color(255u, 255u, 255u, 255u));
+        CHECK(guikit::plot::IsDarkFigureSurface(guikit::Color(15u, 23u, 42u, 255u)));
+        CHECK(!guikit::plot::IsDarkFigureSurface(guikit::Color(255u, 255u, 255u, 255u)));
+        const guikit::Color dark_fig_ink = guikit::plot::ResolveFigureInk(guikit::Color(15u, 23u, 42u, 255u));
+        const guikit::Color light_fig_ink = guikit::plot::ResolveFigureInk(guikit::Color(255u, 255u, 255u, 255u));
         CHECK(!dark_fig_ink.IsDarkSurface());
         CHECK(light_fig_ink.IsDarkSurface());
 

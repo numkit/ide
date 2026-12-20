@@ -31,6 +31,8 @@ set(KEEL_FONT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(KEEL_IPC_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(GUIKIT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(GUIKIT_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(GUIKIT_PLOT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(GUIKIT_PLOT_INSTALL OFF CACHE BOOL "" FORCE)
 set(GUIKIT_TEXT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(GUIKIT_TEXT_USE_FREETYPE OFF CACHE BOOL "" FORCE)
 set(GUIKIT_NATIVE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -73,6 +75,7 @@ endforeach()
 foreach(_gk_spec IN ITEMS
     "guikit|guikit::core|../../../guikit/bundle/guikit|../../guikit/bundle/guikit|../../guikit/guikit|https://github.com/guikit/guikit.git|f93837b1d7fe02965c117e8e34dfbc263850e51d"
     "guikit_text|guikit::text|../../../guikit/bundle/text|../../guikit/bundle/text|../../guikit/text|https://github.com/guikit/text.git|71d75663344fefc41d72f0576abc63491c8d6676"
+    "guikit_plot|guikit::plot|../../../guikit/bundle/plot|../../guikit/bundle/plot|../../guikit/plot|https://github.com/guikit/plot.git|main"
     "guikit_native|guikit::native|../../../guikit/bundle/native|../../guikit/bundle/native|../../guikit/native|https://github.com/guikit/native.git|5f9189b341c8e00ae0a47b71f7351f9ad96369a6"
 )
     string(REPLACE "|" ";" _parts "${_gk_spec}")
@@ -134,15 +137,7 @@ set(NUMKIT_IDE_CORE_SOURCES
     src/views/widgets/workspace_table_widget.cpp
     src/views/widgets/struct_inspector_view.cpp
     src/views/widgets/workspace_view.cpp
-    src/views/widgets/figure/tick_engine.cpp
-    src/views/widgets/figure/axes_layout.cpp
-    src/views/widgets/figure/marker_painter.cpp
-    src/views/widgets/figure/cartesian_2d_renderer.cpp
-    src/views/widgets/figure/statistical_renderer.cpp
-    src/views/widgets/figure/matrix_contour_renderer.cpp
-    src/views/widgets/figure/polar_renderer.cpp
-    src/views/widgets/figure/surface_3d_renderer.cpp
-    src/views/widgets/figure/figure_toolbar.cpp
+    src/views/widgets/figure/engine_figure_host.cpp
     src/views/widgets/figure/figures_gallery_widget.cpp
     src/views/widgets/figure/figures_view.cpp
     src/views/widgets/terminal_console_widget.cpp
@@ -171,6 +166,7 @@ target_include_directories(numkit_ide_core
 target_link_libraries(numkit_ide_core
     PUBLIC
         guikit::core
+        guikit::plot
         keel::ipc
         keel::keel
 )

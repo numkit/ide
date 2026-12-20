@@ -228,6 +228,7 @@ bool WorkspaceTableWidget::renderTable(
         topts.stickyHeader = true;
         topts.striped = true;
         topts.gridLines = true;
+        topts.selectable = false;
         topts.hoverableRows = true;
         topts.emptyText = session.isConnected() ? "(workspace empty)" : "(engine disconnected)";
 
@@ -262,17 +263,9 @@ bool WorkspaceTableWidget::renderTable(
                         row_right_clicked = true;
                     }
                     if (auto menu = guikit::ContextMenuOnRightClick(ui, row_res, {.size = guikit::UiSize::Sm})) {
+                        tbl.HighlightRow(row.RowIndex());
                         emitVarContextMenu(menu, entry);
                     }
-                }
-
-                if (pending_inspect.empty() &&
-                    ui.IsFocused(tbl_id) &&
-                    !ui.WantsTextInput() &&
-                    m_tableState.selectedRow >= 0 &&
-                    keel::as<keel::usize>(m_tableState.selectedRow) < visible_idx.size() &&
-                    ui.ConsumeKey(guikit::Key::Enter)) {
-                    pending_inspect = all_vars[visible_idx[keel::as<keel::usize>(m_tableState.selectedRow)]].name.clone();
                 }
             }
         }

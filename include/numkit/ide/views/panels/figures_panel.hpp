@@ -41,7 +41,11 @@ public:
     void setSelectedFigureId(keel::i32 fig_node_id) noexcept { m_gallery.setSelectedFigureId(fig_node_id); }
 
     [[nodiscard]] keel::usize cachedPreviewCount() const noexcept { return m_gallery.cachedPreviewCount(); }
+    [[nodiscard]] bool isFigureExpanded(keel::i32 fig_node_id) const noexcept { return m_gallery.isFigureExpanded(fig_node_id); }
+    void setFigureExpanded(keel::i32 fig_node_id, bool expanded) noexcept { m_gallery.setFigureExpanded(fig_node_id, expanded); }
     [[nodiscard]] guikit::Rect cardRect(keel::i32 fig_node_id) const noexcept { return m_gallery.cardRect(fig_node_id); }
+    [[nodiscard]] guikit::Rect headerRect(keel::i32 fig_node_id) const noexcept { return m_gallery.headerRect(fig_node_id); }
+    [[nodiscard]] guikit::Rect previewRect(keel::i32 fig_node_id) const noexcept { return m_gallery.previewRect(fig_node_id); }
     [[nodiscard]] bool hasPreviewData(keel::i32 fig_node_id) const noexcept { return m_gallery.hasPreviewData(fig_node_id); }
 
 private:

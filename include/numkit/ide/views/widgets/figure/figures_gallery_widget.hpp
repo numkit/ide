@@ -2,24 +2,17 @@
 
 #include <guikit/context.hpp>
 #include <guikit/core/geometry.hpp>
-#include <keel/array.h>
+#include <guikit/plot.hpp>
 #include <keel/core.h>
 #include <keel/function.h>
-#include <keel/smart_ptr.h>
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
 #include <numkit/ide/ide_protocol.hpp>
-#include <numkit/ide/views/widgets/figure/figure_types.hpp>
+#include <numkit/ide/views/widgets/figure/engine_figure_host.hpp>
 
 namespace numkit::ide {
 
-/// Aspect ratio presets for thumbnail cards inside `FiguresGalleryWidget`.
-enum class FigurePreviewAspect : keel::u8 {
-    Widescreen16x9 = 0u,
-    Standard4x3 = 1u,
-    Wide16x10 = 2u,
-    Square1x1 = 3u,
-};
+using FigurePreviewAspect = guikit::plot::PreviewAspect;
 
 /// Action callbacks dispatched by `FiguresGalleryWidget` when opening, focusing subplots, or popping out a figure.
 struct FiguresGalleryCallbacks {
@@ -28,19 +21,11 @@ struct FiguresGalleryCallbacks {
     keel::Function<void(keel::i32 fig_node_id)> on_open_window{};
 };
 
-/// Shared live thumbnail gallery of open engine figures, reused with zero duplication between
-/// the docked `Figures` sidebar (`compact_layout = true`) and the `Figures` root overview
-/// page inside `FiguresView` (`compact_layout = false`).
+/// Thin `numkit::ide` wrapper binding `EngineFigureHost` to `guikit::plot::FiguresGallery` (`activeBadgeText = "gcf"`).
 class FiguresGalleryWidget {
 public:
     explicit FiguresGalleryWidget(keel::u32 default_columns = 1u) noexcept
-        : m_columns((default_columns < 1u) ? 1u : ((default_columns > 4u) ? 4u : default_columns)) {}
-
-    ~FiguresGalleryWidget() noexcept {
-        if (m_alive) {
-            *m_alive = false;
-        }
-    }
+        : m_gallery(default_columns) {}
 
     FiguresGalleryWidget(const FiguresGalleryWidget&) = delete;
     FiguresGalleryWidget& operator=(const FiguresGalleryWidget&) = delete;
@@ -53,50 +38,29 @@ public:
         keel::StringRef window_metrics_text = {}
     );
 
-    [[nodiscard]] keel::u32 columns() const noexcept { return m_columns; }
-    void setColumns(keel::u32 cols) noexcept {
-        m_columns = (cols < 1u) ? 1u : ((cols > 4u) ? 4u : cols);
+    [[nodiscard]] keel::u32 columns() const noexcept { return m_gallery.Columns(); }
+    void setColumns(keel::u32 cols) noexcept { m_gallery.SetColumns(cols); }
+
+    [[nodiscard]] FigurePreviewAspect aspectRatio() const noexcept { return m_gallery.AspectRatio(); }
+    void setAspectRatio(FigurePreviewAspect aspect) noexcept { m_gallery.SetAspectRatio(aspect); }
+
+    [[nodiscard]] keel::i32 selectedFigureId() const noexcept { return m_gallery.SelectedFigureId(); }
+    void setSelectedFigureId(keel::i32 fig_node_id) noexcept { m_gallery.SetSelectedFigureId(fig_node_id); }
+
+    [[nodiscard]] keel::usize cachedPreviewCount() const noexcept { return m_gallery.CachedPreviewCount(); }
+    [[nodiscard]] bool isFigureExpanded(keel::i32 fig_node_id) const noexcept { return m_gallery.IsFigureExpanded(fig_node_id); }
+    void setFigureExpanded(keel::i32 fig_node_id, bool expanded) noexcept { m_gallery.SetFigureExpanded(fig_node_id, expanded); }
+    [[nodiscard]] guikit::Rect cardRect(keel::i32 fig_node_id) const noexcept { return m_gallery.CardRect(fig_node_id); }
+    [[nodiscard]] guikit::Rect headerRect(keel::i32 fig_node_id) const noexcept { return m_gallery.HeaderRect(fig_node_id); }
+    [[nodiscard]] guikit::Rect previewRect(keel::i32 fig_node_id) const noexcept { return m_gallery.PreviewRect(fig_node_id); }
+    [[nodiscard]] bool hasPreviewData(keel::i32 fig_node_id) const noexcept { return m_gallery.HasPreviewData(fig_node_id); }
+    [[nodiscard]] const FigureViewResponse* previewFigureData(keel::i32 fig_node_id) const noexcept {
+        return m_host.cachedWireFigure(fig_node_id);
     }
 
-    [[nodiscard]] FigurePreviewAspect aspectRatio() const noexcept { return m_aspect; }
-    void setAspectRatio(FigurePreviewAspect aspect) noexcept { m_aspect = aspect; }
-
-    [[nodiscard]] keel::i32 selectedFigureId() const noexcept { return m_selectedFigId; }
-    void setSelectedFigureId(keel::i32 fig_node_id) noexcept { m_selectedFigId = fig_node_id; }
-
-    [[nodiscard]] keel::usize cachedPreviewCount() const noexcept { return m_entries.size(); }
-    [[nodiscard]] guikit::Rect cardRect(keel::i32 fig_node_id) const noexcept;
-    [[nodiscard]] bool hasPreviewData(keel::i32 fig_node_id) const noexcept;
-    [[nodiscard]] const FigureViewResponse* previewFigureData(keel::i32 fig_node_id) const noexcept;
-
 private:
-    struct PreviewEntry {
-        keel::i32 fig_node_id = -1;
-        keel::u64 synced_fig_gen = 0u;
-        keel::u64 synced_scene_gen = 0u;
-        bool query_pending = false;
-        bool has_data = false;
-        guikit::Rect last_card_rect{};
-        FigureViewResponse fig_data{};
-        FigureBaseLayerCache pixel_cache{};
-    };
-
-    [[nodiscard]] PreviewEntry* findOrCreateEntry(keel::i32 fig_node_id);
-    void pruneClosedEntries(keel::ArrayRef<WireFigureSummary> figs);
-    void requestPreviewRefresh(
-        EngineSession& session,
-        PreviewEntry& entry,
-        keel::u64 fig_gen,
-        keel::u64 scene_gen
-    );
-
-    keel::Arc<bool> m_alive{keel::make_arc<bool>(true)};
-    keel::u32 m_columns = 1u;
-    FigurePreviewAspect m_aspect = FigurePreviewAspect::Widescreen16x9;
-    keel::f32 m_lastContentWidth = 240.0f;
-    keel::i32 m_selectedFigId = -1;
-    keel::String m_filter{};
-    keel::Array<keel::UniquePtr<PreviewEntry>> m_entries{};
+    EngineFigureHost m_host{};
+    guikit::plot::FiguresGallery m_gallery{1u};
 };
 
 } // namespace numkit::ide
