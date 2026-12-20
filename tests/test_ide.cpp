@@ -2272,6 +2272,114 @@ int main() {
         drv.Settle(2u);
         CHECK(!app.figuresModal().isOpen());
 
+        // ── `imshow` + `hold on` + `plot('+r')` + `text(...)` full pipeline parity (grayscale LUT, tight manual limits, hidden-axes overlay) ──
+        {
+            keel::discard(app.session().eval(
+                "bw = false(30, 40); bw(10:20, 15:25) = true;\n"
+                "figure; imshow(bw); hold on;\n"
+                "plot(20, 15, '+r', 'MarkerSize', 10);\n"
+                "text(22, 13, 'S=121', 'Color', 'r', 'FontSize', 10);\n"
+            ));
+            CHECK(pumpUntil(drv, app, [&]() {
+                if (app.session().isBusy() || app.session().figures().size() != 1u) {
+                    return false;
+                }
+                const keel::i32 fid = app.session().figures()[0u].node_id;
+                return app.figuresPanel().hasPreviewData(fid);
+            }));
+
+            const keel::i32 im_fid = app.session().figures()[0u].node_id;
+            drv.DoubleClick(app.figuresPanel().previewRect(im_fid).Center());
+            CHECK(pumpUntil(drv, app, [&]() {
+                return app.figuresModal().isOpen() &&
+                       app.figuresModal().view().hasFigure() &&
+                       !app.figuresModal().view().figureData().axes.empty();
+            }));
+
+            const FigureViewResponse& im_fd = app.figuresModal().view().figureData();
+            const WireAxesData& im_ax = im_fd.axes[0u];
+            CHECK(!im_ax.visible);
+            CHECK(keel::abs(im_ax.x_lo - 0.5) < 1e-6 && keel::abs(im_ax.x_hi - 40.5) < 1e-6);
+            CHECK(keel::abs(im_ax.y_lo - 0.5) < 1e-6 && keel::abs(im_ax.y_hi - 30.5) < 1e-6);
+            CHECK(im_ax.colormap_lut.size() == 256u);
+            CHECK(im_ax.colormap_lut[0u].r == 0u && im_ax.colormap_lut[0u].g == 0u && im_ax.colormap_lut[0u].b == 0u);
+            CHECK(im_ax.colormap_lut[255u].r == 255u && im_ax.colormap_lut[255u].g == 255u && im_ax.colormap_lut[255u].b == 255u);
+            CHECK(im_ax.series.size() == 3u);
+
+            keel::Arena im_arena(256u * 1024u);
+            const guikit::plot::FigureSceneView im_scene = EngineFigureHost::projectWireFigure(im_fd, im_arena);
+            const keel::String im_svg = guikit::plot::FigureExporter::RenderSvg(im_scene, 480u, 360u);
+            CHECK(im_svg.as_ref().contains("S=121"));
+            CHECK(im_svg.as_ref().contains("#ff0000"));
+            if (auto png_tmp = keel::fs_create_temp_dir("nk_im_png_"); png_tmp.is_ok()) {
+                const keel::String png_path = keel::path_join(png_tmp.value().as_ref(), "im_overlay.png");
+                CHECK(guikit::plot::FigureExporter::SavePngToFile(im_scene, png_path.as_ref(), 480u, 360u));
+                keel::discard(keel::fs_remove_all(png_tmp.value().as_ref()));
+            }
+
+            // Zoom in then issue ResetView via worker IPC — tight imshow bounds [0.5, 40.5] x [0.5, 30.5] must be restored
+            // even with `hold on; plot(...)` markers present.
+            const keel::i32 im_ax_id = im_ax.node_id;
+            keel::discard(app.session().eval("xlim([10 30]); ylim([8 22]);", true));
+            CHECK(pumpUntil(drv, app, [&]() {
+                return !app.session().isBusy();
+            }));
+            FigureInteractRequest rst_req;
+            rst_req.kind = FigureInteractKind::ResetView;
+            rst_req.fig_node_id = im_fid;
+            rst_req.axes_node_id = im_ax_id;
+            bool rst_done = false;
+            bool rst_ok = false;
+            keel::discard(app.session().figureInteract(rst_req, [&](keel::u32, FigureInteractResponse r) {
+                rst_done = true;
+                rst_ok = r.ok;
+            }));
+            CHECK(pumpUntil(drv, app, [&]() { return rst_done; }));
+            CHECK(rst_ok);
+            FigureViewRequest vreq;
+            vreq.fig_node_id = im_fid;
+            bool view_done = false;
+            FigureViewResponse rst_fd;
+            keel::discard(app.session().queryFigureView(vreq, [&](keel::u32, bool ok, FigureViewResponse r, keel::StringRef) {
+                view_done = ok && r.ok;
+                rst_fd = keel::move(r);
+            }));
+            CHECK(pumpUntil(drv, app, [&]() { return view_done; }));
+            CHECK(!rst_fd.axes.empty());
+            if (!rst_fd.axes.empty()) {
+                CHECK(keel::abs(rst_fd.axes[0u].x_lo - 0.5) < 1e-6 && keel::abs(rst_fd.axes[0u].x_hi - 40.5) < 1e-6);
+                CHECK(keel::abs(rst_fd.axes[0u].y_lo - 0.5) < 1e-6 && keel::abs(rst_fd.axes[0u].y_hi - 30.5) < 1e-6);
+            }
+
+            // int16 grayscale imshow CLim defaults to [-32768, 32767]
+            keel::discard(app.session().eval("im16 = int16(zeros(10, 12)); figure; imshow(im16);", true));
+            CHECK(pumpUntil(drv, app, [&]() {
+                return !app.session().isBusy() && app.session().figures().size() == 2u;
+            }));
+            const keel::i32 im16_fid = app.session().figures()[1u].node_id;
+            FigureViewRequest vreq16;
+            vreq16.fig_node_id = im16_fid;
+            bool view16_done = false;
+            FigureViewResponse im16_fd;
+            keel::discard(app.session().queryFigureView(vreq16, [&](keel::u32, bool ok, FigureViewResponse r, keel::StringRef) {
+                view16_done = ok && r.ok;
+                im16_fd = keel::move(r);
+            }));
+            CHECK(pumpUntil(drv, app, [&]() { return view16_done; }));
+            CHECK(!im16_fd.axes.empty());
+            if (!im16_fd.axes.empty()) {
+                CHECK(keel::abs(im16_fd.axes[0u].c_lo - (-32768.0)) < 1e-6);
+                CHECK(keel::abs(im16_fd.axes[0u].c_hi - 32767.0) < 1e-6);
+            }
+
+            app.figuresModal().close();
+            keel::discard(app.session().eval("close all; clear bw im16;", true));
+            keel::discard(app.session().requestFigureList());
+            CHECK(pumpUntil(drv, app, [&]() {
+                return !app.session().isBusy() && app.session().figures().empty();
+            }));
+        }
+
         // ── Current Folder: unified toolbar, `..` parent row, New File/Folder, Show/Sort/Group & RMB menu ──
         if (auto tmp_res = keel::fs_create_temp_dir("nk_cf_"); tmp_res.is_ok()) {
             const keel::String orig_cwd = keel::String::from(app.session().cwd());

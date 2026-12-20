@@ -2087,7 +2087,10 @@ struct WireSeriesData {
     bool quiver_autoscale = true;
     bool font_bold = false;
     bool font_italic = false;
+    bool text_clip = false;
+    bool text_box = false;
     keel::u8 halign = 0u;
+    keel::u8 valign = 2u;
     keel::u8 cdata_cols = 0u;
     keel::u64 raw_point_count = 0u;
     keel::u32 grid_rows = 0u;
@@ -2127,6 +2130,8 @@ struct WireSeriesData {
     keel::f64 c_min = 0.0;
     keel::f64 c_max = 1.0;
     keel::f32 font_size = 10.0f;
+    keel::f32 text_rotation = 0.0f;
+    keel::f32 text_margin = 3.0f;
 };
 
 struct WireLegendEntry {
@@ -2449,7 +2454,10 @@ inline void write_series(keel::ipc::WireWriter& w, const WireSeriesData& s) {
     w.write_bool(s.quiver_autoscale);
     w.write_bool(s.font_bold);
     w.write_bool(s.font_italic);
+    w.write_bool(s.text_clip);
+    w.write_bool(s.text_box);
     w.write_u8(s.halign);
+    w.write_u8(s.valign);
     w.write_u8(s.cdata_cols);
     w.write_u64(s.raw_point_count);
     w.write_u32(s.grid_rows);
@@ -2501,6 +2509,8 @@ inline void write_series(keel::ipc::WireWriter& w, const WireSeriesData& s) {
     w.write_f64(s.c_min);
     w.write_f64(s.c_max);
     w.write_f32(s.font_size);
+    w.write_f32(s.text_rotation);
+    w.write_f32(s.text_margin);
 }
 
 [[nodiscard]] inline keel::Result<WireSeriesData> read_series(
@@ -2526,7 +2536,10 @@ inline void write_series(keel::ipc::WireWriter& w, const WireSeriesData& s) {
     KEEL_TRY_ASSIGN(s.quiver_autoscale, r.read_bool());
     KEEL_TRY_ASSIGN(s.font_bold, r.read_bool());
     KEEL_TRY_ASSIGN(s.font_italic, r.read_bool());
+    KEEL_TRY_ASSIGN(s.text_clip, r.read_bool());
+    KEEL_TRY_ASSIGN(s.text_box, r.read_bool());
     KEEL_TRY_ASSIGN(s.halign, r.read_u8());
+    KEEL_TRY_ASSIGN(s.valign, r.read_u8());
     KEEL_TRY_ASSIGN(s.cdata_cols, r.read_u8());
     KEEL_TRY_ASSIGN(s.raw_point_count, r.read_u64());
     KEEL_TRY_ASSIGN(s.grid_rows, r.read_u32());
@@ -2602,6 +2615,8 @@ inline void write_series(keel::ipc::WireWriter& w, const WireSeriesData& s) {
     KEEL_TRY_ASSIGN(s.c_min, r.read_f64());
     KEEL_TRY_ASSIGN(s.c_max, r.read_f64());
     KEEL_TRY_ASSIGN(s.font_size, r.read_f32());
+    KEEL_TRY_ASSIGN(s.text_rotation, r.read_f32());
+    KEEL_TRY_ASSIGN(s.text_margin, r.read_f32());
     return s;
 }
 

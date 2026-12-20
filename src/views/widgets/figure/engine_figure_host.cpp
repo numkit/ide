@@ -236,7 +236,10 @@ guikit::plot::FigureSceneView EngineFigureHost::projectWireFigure(
                     s.quiverAutoscale = ws.quiver_autoscale;
                     s.fontBold = ws.font_bold;
                     s.fontItalic = ws.font_italic;
+                    s.textClip = ws.text_clip;
+                    s.textBox = ws.text_box;
                     s.halign = ws.halign;
+                    s.valign = ws.valign;
                     s.cdataCols = ws.cdata_cols;
                     s.rawPointCount = ws.raw_point_count;
                     s.gridRows = ws.grid_rows;
@@ -287,6 +290,8 @@ guikit::plot::FigureSceneView EngineFigureHost::projectWireFigure(
                     s.cMin = ws.c_min;
                     s.cMax = ws.c_max;
                     s.fontSize = ws.font_size;
+                    s.textRotation = ws.text_rotation;
+                    s.textMargin = ws.text_margin;
                     ser[j] = s;
                 }
                 ax.series = keel::ArrayRef<guikit::plot::SeriesSceneView>(ser.data(), ser.size());
