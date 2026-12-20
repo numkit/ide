@@ -1990,6 +1990,7 @@ enum class FigureInteractKind : keel::u8 {
     SetColormap = 7u,
     ClearFigure = 8u,
     CloseFigure = 9u,
+    ApplyStylePatch = 10u,
 };
 
 enum class FigureExportFormat : keel::u8 {
@@ -2074,6 +2075,7 @@ struct WireBoxSummary {
 
 struct WireSeriesData {
     keel::i32 node_id = -1;
+    keel::i32 series_index = -1;
     WireChartKind kind = WireChartKind::Line;
     bool visible = true;
     bool handle_visible = true;
@@ -2152,12 +2154,28 @@ struct WireAxesData {
     bool is_heatmap = false;
     bool polar = false;
     bool is_3d = false;
+    bool has_3d_content = false;
     bool visible = true;
     bool box_on = true;
     bool x_grid = false;
     bool y_grid = false;
     bool z_grid = false;
     bool grid_minor = false;
+    bool x_minor_grid = false;
+    bool y_minor_grid = false;
+    bool z_minor_grid = false;
+    WireLineStyle grid_line_style = WireLineStyle::Solid;
+    WireLineStyle minor_grid_line_style = WireLineStyle::Dotted;
+    keel::f32 grid_alpha = 0.15f;
+    keel::u8 aspect_preset = 0u;
+    bool tight_limits = false;
+    bool title_visible = true;
+    bool xlabel_visible = true;
+    bool ylabel_visible = true;
+    bool y2label_visible = true;
+    bool zlabel_visible = true;
+    bool colormap_reversed = false;
+    bool clim_auto = true;
     bool x_log = false;
     bool y_log = false;
     bool y2_log = false;
@@ -2287,6 +2305,10 @@ struct FigureViewResponse {
     keel::String super_title{};
     keel::f32 super_title_font_size = 14.0f;
     bool super_title_bold = true;
+    bool super_title_visible = true;
+    keel::u8 canvas_theme = 0u;
+    keel::u8 series_palette = 0u;
+    bool has_custom_series_palette = false;
     keel::Array<WireAxesData> axes{};
     keel::Array<WireAnnotationData> annotations{};
 };
@@ -2346,6 +2368,11 @@ struct FigureInteractRequest {
     keel::f64 view_el = 30.0;
     bool flag_a = false;
     bool flag_b = false;
+    keel::u8 patch_op = 0u;
+    keel::u8 patch_axis_mask = 0u;
+    keel::u8 patch_u8 = 0u;
+    keel::f64 patch_f64_a = 0.0;
+    keel::f64 patch_f64_b = 0.0;
     keel::String str_param{};
 };
 
@@ -2362,6 +2389,7 @@ struct FigureExportRequest {
     keel::u32 height_px = 900u;
     keel::u32 dpi = 150u;
     bool return_bytes = false;
+    bool force_paper_white = false;
     keel::String file_path{};
 };
 
@@ -2441,6 +2469,7 @@ inline void write_str_vec(keel::ipc::WireWriter& w, keel::ArrayRef<keel::String>
 
 inline void write_series(keel::ipc::WireWriter& w, const WireSeriesData& s) {
     w.write_i32(s.node_id);
+    w.write_i32(s.series_index);
     w.write_u8(keel::to_underlying(s.kind));
     w.write_bool(s.visible);
     w.write_bool(s.handle_visible);
@@ -2519,6 +2548,7 @@ inline void write_series(keel::ipc::WireWriter& w, const WireSeriesData& s) {
 ) {
     WireSeriesData s;
     KEEL_TRY_ASSIGN(s.node_id, r.read_i32());
+    KEEL_TRY_ASSIGN(s.series_index, r.read_i32());
     KEEL_TRY_ASSIGN(const keel::u8 kind_raw, r.read_u8());
     if (kind_raw > keel::to_underlying(WireChartKind::ConstantLine)) {
         return keel::Error{keel::ErrorCode::InvalidData, 0};
@@ -2625,12 +2655,28 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
     w.write_bool(ax.is_heatmap);
     w.write_bool(ax.polar);
     w.write_bool(ax.is_3d);
+    w.write_bool(ax.has_3d_content);
     w.write_bool(ax.visible);
     w.write_bool(ax.box_on);
     w.write_bool(ax.x_grid);
     w.write_bool(ax.y_grid);
     w.write_bool(ax.z_grid);
     w.write_bool(ax.grid_minor);
+    w.write_bool(ax.x_minor_grid);
+    w.write_bool(ax.y_minor_grid);
+    w.write_bool(ax.z_minor_grid);
+    w.write_u8(keel::to_underlying(ax.grid_line_style));
+    w.write_u8(keel::to_underlying(ax.minor_grid_line_style));
+    w.write_f32(ax.grid_alpha);
+    w.write_u8(ax.aspect_preset);
+    w.write_bool(ax.tight_limits);
+    w.write_bool(ax.title_visible);
+    w.write_bool(ax.xlabel_visible);
+    w.write_bool(ax.ylabel_visible);
+    w.write_bool(ax.y2label_visible);
+    w.write_bool(ax.zlabel_visible);
+    w.write_bool(ax.colormap_reversed);
+    w.write_bool(ax.clim_auto);
     w.write_bool(ax.x_log);
     w.write_bool(ax.y_log);
     w.write_bool(ax.y2_log);
@@ -2759,12 +2805,34 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
     KEEL_TRY_ASSIGN(ax.is_heatmap, r.read_bool());
     KEEL_TRY_ASSIGN(ax.polar, r.read_bool());
     KEEL_TRY_ASSIGN(ax.is_3d, r.read_bool());
+    KEEL_TRY_ASSIGN(ax.has_3d_content, r.read_bool());
     KEEL_TRY_ASSIGN(ax.visible, r.read_bool());
     KEEL_TRY_ASSIGN(ax.box_on, r.read_bool());
     KEEL_TRY_ASSIGN(ax.x_grid, r.read_bool());
     KEEL_TRY_ASSIGN(ax.y_grid, r.read_bool());
     KEEL_TRY_ASSIGN(ax.z_grid, r.read_bool());
     KEEL_TRY_ASSIGN(ax.grid_minor, r.read_bool());
+    KEEL_TRY_ASSIGN(ax.x_minor_grid, r.read_bool());
+    KEEL_TRY_ASSIGN(ax.y_minor_grid, r.read_bool());
+    KEEL_TRY_ASSIGN(ax.z_minor_grid, r.read_bool());
+    KEEL_TRY_ASSIGN(const keel::u8 gls_raw, r.read_u8());
+    KEEL_TRY_ASSIGN(const keel::u8 mgls_raw, r.read_u8());
+    if (gls_raw > keel::to_underlying(WireLineStyle::None) ||
+        mgls_raw > keel::to_underlying(WireLineStyle::None)) {
+        return keel::Error{keel::ErrorCode::InvalidData, 0};
+    }
+    ax.grid_line_style = static_cast<WireLineStyle>(gls_raw);
+    ax.minor_grid_line_style = static_cast<WireLineStyle>(mgls_raw);
+    KEEL_TRY_ASSIGN(ax.grid_alpha, r.read_f32());
+    KEEL_TRY_ASSIGN(ax.aspect_preset, r.read_u8());
+    KEEL_TRY_ASSIGN(ax.tight_limits, r.read_bool());
+    KEEL_TRY_ASSIGN(ax.title_visible, r.read_bool());
+    KEEL_TRY_ASSIGN(ax.xlabel_visible, r.read_bool());
+    KEEL_TRY_ASSIGN(ax.ylabel_visible, r.read_bool());
+    KEEL_TRY_ASSIGN(ax.y2label_visible, r.read_bool());
+    KEEL_TRY_ASSIGN(ax.zlabel_visible, r.read_bool());
+    KEEL_TRY_ASSIGN(ax.colormap_reversed, r.read_bool());
+    KEEL_TRY_ASSIGN(ax.clim_auto, r.read_bool());
     KEEL_TRY_ASSIGN(ax.x_log, r.read_bool());
     KEEL_TRY_ASSIGN(ax.y_log, r.read_bool());
     KEEL_TRY_ASSIGN(ax.y2_log, r.read_bool());
@@ -3077,6 +3145,10 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
     w.write_str(resp.super_title.as_ref());
     w.write_f32(resp.super_title_font_size);
     w.write_bool(resp.super_title_bold);
+    w.write_bool(resp.super_title_visible);
+    w.write_u8(resp.canvas_theme);
+    w.write_u8(resp.series_palette);
+    w.write_bool(resp.has_custom_series_palette);
 
     w.write_u32(keel::as<keel::u32>(resp.axes.size()));
     for (keel::usize i = 0u; i < resp.axes.size(); ++i) {
@@ -3130,6 +3202,10 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
     resp.super_title = keel::String::from(st, alloc);
     KEEL_TRY_ASSIGN(resp.super_title_font_size, r.read_f32());
     KEEL_TRY_ASSIGN(resp.super_title_bold, r.read_bool());
+    KEEL_TRY_ASSIGN(resp.super_title_visible, r.read_bool());
+    KEEL_TRY_ASSIGN(resp.canvas_theme, r.read_u8());
+    KEEL_TRY_ASSIGN(resp.series_palette, r.read_u8());
+    KEEL_TRY_ASSIGN(resp.has_custom_series_palette, r.read_bool());
 
     KEEL_TRY_ASSIGN(const keel::u32 n_ax, r.read_u32());
     if (n_ax > 1024u) {
@@ -3287,6 +3363,11 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
     w.write_f64(req.view_el);
     w.write_bool(req.flag_a);
     w.write_bool(req.flag_b);
+    w.write_u8(req.patch_op);
+    w.write_u8(req.patch_axis_mask);
+    w.write_u8(req.patch_u8);
+    w.write_f64(req.patch_f64_a);
+    w.write_f64(req.patch_f64_b);
     w.write_str(req.str_param.as_ref());
     return w.finish_frame(keel::to_underlying(IdeMsgType::FigureInteractReq), req_id);
 }
@@ -3298,7 +3379,7 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
     keel::ipc::WireReader r(payload);
     FigureInteractRequest req;
     KEEL_TRY_ASSIGN(const keel::u8 kr, r.read_u8());
-    if (kr > keel::to_underlying(FigureInteractKind::CloseFigure)) {
+    if (kr > keel::to_underlying(FigureInteractKind::ApplyStylePatch)) {
         return keel::Error{keel::ErrorCode::InvalidData, 0};
     }
     req.kind = static_cast<FigureInteractKind>(kr);
@@ -3324,6 +3405,11 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
     KEEL_TRY_ASSIGN(req.view_el, r.read_f64());
     KEEL_TRY_ASSIGN(req.flag_a, r.read_bool());
     KEEL_TRY_ASSIGN(req.flag_b, r.read_bool());
+    KEEL_TRY_ASSIGN(req.patch_op, r.read_u8());
+    KEEL_TRY_ASSIGN(req.patch_axis_mask, r.read_u8());
+    KEEL_TRY_ASSIGN(req.patch_u8, r.read_u8());
+    KEEL_TRY_ASSIGN(req.patch_f64_a, r.read_f64());
+    KEEL_TRY_ASSIGN(req.patch_f64_b, r.read_f64());
     KEEL_TRY_ASSIGN(const keel::StringRef sp, r.read_str());
     req.str_param = keel::String::from(sp, alloc);
     return req;
@@ -3368,6 +3454,7 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
     w.write_u32(req.height_px);
     w.write_u32(req.dpi);
     w.write_bool(req.return_bytes);
+    w.write_bool(req.force_paper_white);
     w.write_str(req.file_path.as_ref());
     return w.finish_frame(keel::to_underlying(IdeMsgType::FigureExportReq), req_id);
 }
@@ -3388,6 +3475,7 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
     KEEL_TRY_ASSIGN(req.height_px, r.read_u32());
     KEEL_TRY_ASSIGN(req.dpi, r.read_u32());
     KEEL_TRY_ASSIGN(req.return_bytes, r.read_bool());
+    KEEL_TRY_ASSIGN(req.force_paper_white, r.read_bool());
     KEEL_TRY_ASSIGN(const keel::StringRef fp, r.read_str());
     req.file_path = keel::String::from(fp, alloc);
     return req;

@@ -79,6 +79,7 @@ public:
     void ToggleAxesColorbar(keel::i32 figId, keel::i32 axesId) override;
     void ToggleSeriesVisible(keel::i32 figId, keel::i32 axesId, keel::i32 seriesId) override;
     void SetFigureColormap(keel::i32 figId, keel::i32 axesId, keel::StringRef cmapName) override;
+    void ApplyStylePatch(keel::i32 figId, keel::i32 targetAxesId, const guikit::plot::FigureStylePatch& patch) override;
     void SetActiveFigure(keel::i32 figId) override;
     void CreateFigure() override;
     void ClearFigure(keel::i32 figId) override;
@@ -92,7 +93,8 @@ public:
         guikit::plot::ExportFormat fmt,
         keel::StringRef filePath,
         keel::u32 widthPx,
-        keel::u32 heightPx
+        keel::u32 heightPx,
+        guikit::plot::ExportBackgroundMode bgMode = guikit::plot::ExportBackgroundMode::AsShown
     ) override;
 
     keel::String ConsumeStatusBanner() override;

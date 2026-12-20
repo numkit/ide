@@ -1965,23 +1965,23 @@ int main() {
 
         // Verify hierarchical AddressBar sits right above FigureToolbar ("Figures" > "Figure 1: Million Signal")
         {
-            const guikit::Rect pan_r = drv.GetBounds("Pan");
+            const guikit::Rect reset_r = drv.GetBounds("Reset");
             const guikit::Rect exp_r = drv.GetBounds("Export");
             guikit::Rect figs_seg_r{};
             {
                 const keel::usize n = drv.CountText("Figures");
                 for (keel::usize i = 0u; i < n; ++i) {
                     const guikit::Rect cand = drv.GetBounds("Figures", i);
-                    if (cand.y > 60.0f && cand.Bottom() <= pan_r.y + 4.0f &&
+                    if (cand.y > 60.0f && cand.Bottom() <= reset_r.y + 4.0f &&
                         (figs_seg_r.w <= 0.0f || cand.y > figs_seg_r.y)) {
                         figs_seg_r = cand;
                     }
                 }
             }
-            CHECK(pan_r.w > 1.0f && exp_r.w > 1.0f && figs_seg_r.w > 1.0f);
-            CHECK(keel::abs(pan_r.Center().y - exp_r.Center().y) < 8.0f);
-            CHECK(exp_r.x > pan_r.Right());
-            CHECK(figs_seg_r.Bottom() <= pan_r.y + 4.0f);
+            CHECK(reset_r.w > 1.0f && exp_r.w > 1.0f && figs_seg_r.w > 1.0f);
+            CHECK(keel::abs(reset_r.Center().y - exp_r.Center().y) < 8.0f);
+            CHECK(exp_r.x > reset_r.Right());
+            CHECK(figs_seg_r.Bottom() <= reset_r.y + 4.0f);
             bool found_addr_fig = false;
             for (const guikit::FoundText& ft : drv.RenderedTexts()) {
                 if (ft.Text().starts_with("Figure 1") &&
@@ -2033,8 +2033,8 @@ int main() {
                        fv.interactiveStates()[0u].xLo > x_before_pan + 1.0;
             }));
 
-            // Click "Home" button on FigureToolbar -> restores [0, 100]
-            CHECK(drv.Click("Home"));
+            // Click "Reset" button on FigureToolbar -> restores [0, 100]
+            CHECK(drv.Click("Reset"));
             CHECK(pumpUntil(drv, app, [&]() {
                 return !fv.interactiveStates().empty() &&
                        keel::abs(fv.interactiveStates()[0u].xLo - 0.0) < 1e-3 &&
@@ -2044,7 +2044,8 @@ int main() {
 
         // 9c. Data Tip tool hovers & pins exact sample coordinate from the 1,000,000-point raw array
         {
-            CHECK(drv.Click("Data Tip"));
+            fv.setActiveTool(FigureTool::DataCursor);
+            drv.Settle(2u);
             CHECK(fv.activeTool() == FigureTool::DataCursor);
             const guikit::Rect pr = fv.layoutBoxes()[0u].plotRect;
             // Hover on `y = sin(x * 0.5)` at `x = 50` (strictly inside `plotRect`)
@@ -2064,7 +2065,9 @@ int main() {
             CHECK(pumpUntil(drv, app, [&]() {
                 return !fv.pinnedDataTips().empty();
             }));
-            CHECK(drv.Click("Pan"));
+            fv.setActiveTool(FigureTool::Pan);
+            drv.Settle(1u);
+            CHECK(fv.activeTool() == FigureTool::Pan);
         }
 
         // 9d. Export Figure to PNG and SVG files and verify non-empty valid headers
@@ -5929,10 +5932,10 @@ int main() {
                 CHECK(fig_v.activeAxesId() == fig_v.focusedAxesId());
                 CHECK(fig_v.buildWindowTitle().as_ref().contains("Subplot 2: Backwall Leg"));
                 CHECK(drv.ContainsText("Subplot 2: Backwall Leg"));
-                CHECK(drv.Exists("All Subplots"));
+                CHECK(!drv.Exists("All Subplots"));
             }
 
-            // 26e. Pressing Escape while focused on a subplot steps back to All Subplots WITHOUT closing the modal!
+            // 26e. Pressing Escape while focused on a subplot steps back to all subplots WITHOUT closing the modal!
             drv.PressKey(guikit::Key::Escape);
             drv.Settle(3u);
             CHECK(app.figuresModal().isOpen());
@@ -5975,13 +5978,15 @@ int main() {
                 CHECK(!fig_v.isSubplotFocused());
             }
 
-            // 26f. `Alt+Left` returns to focused Subplot 1, `"All Subplots"` exits focus, and `Alt+Up` steps up to `Figures`!
+            // 26f. `Alt+Left` returns to focused Subplot 1, `Alt+Up` exits focus to all subplots, and second `Alt+Up` steps up to `Figures`!
             drv.Ui().OnKeyDown(guikit::Key::Left, guikit::KeyModifiers{.alt = true});
             drv.StepFrame();
             drv.Ui().OnKeyUp(guikit::Key::Left, guikit::KeyModifiers{.alt = true});
             drv.Settle(2u);
             CHECK(fig_v.isSubplotFocused());
-            CHECK(drv.Click("All Subplots"));
+            drv.Ui().OnKeyDown(guikit::Key::Up, guikit::KeyModifiers{.alt = true});
+            drv.StepFrame();
+            drv.Ui().OnKeyUp(guikit::Key::Up, guikit::KeyModifiers{.alt = true});
             drv.Settle(2u);
             CHECK(!fig_v.isSubplotFocused());
 
@@ -8767,8 +8772,339 @@ int main() {
         ms_app.session().stop();
     }
 
+    // ------------------------------------------------------------------------
+    // Scenario 38: Figure style patches, baseline restore, auto vs explicit color, and PaperWhite export
+    // ------------------------------------------------------------------------
+    {
+        keel::println("[TEST] Scenario 38: Figure style patches and baseline restoration...");
+        IdeApp fp_app;
+        CHECK(fp_app.startEngine(numkit_exe.as_ref()));
+        guikit::TestDriver fp_drv({1024.0f, 700.0f});
+        fp_drv.Mount([&](guikit::Context& ui) {
+            fp_app.render(ui, nullptr, "Headless Test");
+        }, 2u);
+
+        EngineFigureHost host;
+        host.bindSession(&fp_app.session());
+
+        keel::discard(fp_app.session().eval(
+            "close all; figure; "
+            "subplot(1,2,1); plot(1:5, 1:5); hold on; plot(1:5, 2:6, 'r+'); title('Main'); xlabel('X'); "
+            "subplot(1,2,2); surf(peaks(12)); colormap(parula);",
+            true
+        ));
+        CHECK(pumpUntil(fp_drv, fp_app, [&]() {
+            return !fp_app.session().isBusy() && fp_app.session().figures().size() == 1u;
+        }, 8000ULL));
+
+        const keel::i32 fid = fp_app.session().figures()[0u].node_id;
+        auto fetchScene = [&](FigureViewResponse& out_wire, guikit::plot::FigureSceneView& out_view, keel::Arena& arena) -> bool {
+            FigureViewRequest vreq;
+            vreq.fig_node_id = fid;
+            bool done = false;
+            bool ok_res = false;
+            keel::discard(fp_app.session().queryFigureView(vreq, [&](keel::u32, bool ok, FigureViewResponse r, keel::StringRef) {
+                done = true;
+                ok_res = ok && r.ok;
+                out_wire = keel::move(r);
+            }));
+            if (!pumpUntil(fp_drv, fp_app, [&]() { return done; }, 8000ULL) || !ok_res) return false;
+            out_view = EngineFigureHost::projectWireFigure(out_wire, arena);
+            return true;
+        };
+
+        auto waitInteracts = [&](keel::u32 expected_wait_ms = 5000ULL) {
+            fp_drv.Settle(2u);
+            keel::discard(pumpUntil(fp_drv, fp_app, [&]() {
+                return !fp_app.session().isBusy();
+            }, expected_wait_ms));
+            fp_drv.Settle(2u);
+        };
+
+        keel::Arena a0(256u * 1024u);
+        FigureViewResponse w0;
+        guikit::plot::FigureSceneView s0;
+        CHECK(fetchScene(w0, s0, a0));
+        CHECK(s0.axes.size() == 2u);
+        if (s0.axes.size() == 2u) {
+            const keel::i32 ax1_id = s0.axes[0u].nodeId;
+            const keel::i32 ax2_id = s0.axes[1u].nodeId;
+            CHECK(!s0.axes[0u].has3DContent);
+            CHECK(s0.axes[1u].has3DContent);
+            CHECK(s0.axes[0u].series.size() >= 2u);
+            const guikit::Color orig_auto = s0.axes[0u].series[0u].color;
+
+            // Switch subplot 2 to Top (XY) -> has3DContent must remain true
+            guikit::plot::FigureStylePatch vp;
+            vp.op = guikit::plot::FigurePatchOp::SetView3D;
+            vp.f64A = 0.0;
+            vp.f64B = 90.0;
+            host.ApplyStylePatch(fid, ax2_id, vp);
+            waitInteracts();
+
+            // Multi-subplot grid minor + dashed
+            guikit::plot::FigureStylePatch gp;
+            gp.op = guikit::plot::FigurePatchOp::SetGridMinor;
+            gp.axisMask = guikit::plot::kAxisMaskX | guikit::plot::kAxisMaskY;
+            gp.boolParam = true;
+            host.ApplyStylePatch(fid, guikit::plot::kAllAxesScope, gp);
+            gp.op = guikit::plot::FigurePatchOp::SetGridStyle;
+            gp.u8Param = keel::to_underlying(guikit::plot::LineStyle::Dashed);
+            host.ApplyStylePatch(fid, guikit::plot::kAllAxesScope, gp);
+            waitInteracts();
+
+            // Non-destructive label hiding on subplot 1
+            guikit::plot::FigureStylePatch lp;
+            lp.op = guikit::plot::FigurePatchOp::SetLabelVisible;
+            lp.u8Param = keel::to_underlying(guikit::plot::PlotLabelSlot::Title);
+            lp.boolParam = false;
+            host.ApplyStylePatch(fid, ax1_id, lp);
+            waitInteracts();
+
+            // Theme DarkCanvas + Okabe-Ito series palette
+            guikit::plot::FigureStylePatch tp;
+            tp.op = guikit::plot::FigurePatchOp::SetCanvasTheme;
+            tp.u8Param = keel::to_underlying(guikit::plot::FigureCanvasTheme::DarkCanvas);
+            host.ApplyStylePatch(fid, guikit::plot::kAllAxesScope, tp);
+            tp.op = guikit::plot::FigurePatchOp::SetSeriesPalette;
+            tp.u8Param = keel::to_underlying(guikit::plot::SeriesPalette::OkabeIto);
+            host.ApplyStylePatch(fid, guikit::plot::kAllAxesScope, tp);
+            waitInteracts();
+
+            // Colormap coolwarm + Invert on subplot 2
+            guikit::plot::FigureStylePatch cp;
+            cp.op = guikit::plot::FigurePatchOp::SetColormap;
+            cp.strParam = keel::String::from("coolwarm");
+            host.ApplyStylePatch(fid, ax2_id, cp);
+            cp.op = guikit::plot::FigurePatchOp::SetColormapReversed;
+            cp.boolParam = true;
+            host.ApplyStylePatch(fid, ax2_id, cp);
+            waitInteracts();
+
+            // Verify patched state
+            keel::Arena a1(256u * 1024u);
+            FigureViewResponse w1;
+            guikit::plot::FigureSceneView s1;
+            CHECK(fetchScene(w1, s1, a1));
+            CHECK(s1.axes.size() == 2u);
+            if (s1.axes.size() == 2u) {
+                CHECK(s1.canvasTheme == guikit::plot::FigureCanvasTheme::DarkCanvas);
+                CHECK(s1.seriesPalette == guikit::plot::SeriesPalette::OkabeIto);
+                CHECK(s1.bgColor.r < 60u && s1.bgColor.g < 60u && s1.bgColor.b < 60u);
+                CHECK(s1.axes[0u].xMinorGrid && s1.axes[0u].yMinorGrid &&
+                      s1.axes[0u].gridLineStyle == guikit::plot::LineStyle::Dashed);
+                CHECK(s1.axes[1u].xMinorGrid && s1.axes[1u].yMinorGrid &&
+                      s1.axes[1u].gridLineStyle == guikit::plot::LineStyle::Dashed);
+                CHECK(!s1.axes[0u].titleVisible && s1.axes[0u].title == "Main");
+                CHECK(s1.axes[1u].has3DContent);
+                CHECK(s1.axes[1u].colormapName == "coolwarm" && s1.axes[1u].colormapReversed);
+                CHECK(!s1.axes[1u].colormapLut.empty() &&
+                      s1.axes[1u].colormapLut[0u].r > s1.axes[1u].colormapLut[255u].r);
+                CHECK(s1.axes[0u].series.size() >= 2u);
+                if (s1.axes[0u].series.size() >= 2u) {
+                    const guikit::Color c0 = s1.axes[0u].series[0u].color;
+                    const guikit::Color c1 = s1.axes[0u].series[1u].color;
+                    CHECK(c0.r == 0u && c0.g == 114u && c0.b == 178u);
+                    CHECK(c1.r == 230u && c1.g == 159u && c1.b == 0u);
+                }
+            }
+
+            // AsShown DarkCanvas SVG export preserves #141820 dark background + dashed grid
+            {
+                FigureExportRequest ereq;
+                ereq.fig_node_id = fid;
+                ereq.format = FigureExportFormat::Svg;
+                ereq.width_px = 480u;
+                ereq.height_px = 320u;
+                ereq.return_bytes = true;
+                ereq.force_paper_white = false;
+                bool exp_done = false;
+                FigureExportResponse eresp;
+                keel::discard(fp_app.session().figureExport(ereq, [&](keel::u32, FigureExportResponse r) {
+                    exp_done = true;
+                    eresp = keel::move(r);
+                }));
+                CHECK(pumpUntil(fp_drv, fp_app, [&]() { return exp_done; }, 8000ULL));
+                CHECK(eresp.ok && !eresp.bytes.empty());
+                const keel::StringRef svg_txt(reinterpret_cast<const char*>(eresp.bytes.data()), eresp.bytes.size());
+                CHECK(svg_txt.contains("#141820"));
+                CHECK(svg_txt.contains("stroke-dasharray=\"10 6\""));
+                CHECK(!svg_txt.contains("fill=\"#181818\""));
+            }
+
+            // PaperWhite SVG export overrides dark canvas to white while live scene stays dark
+            {
+                FigureExportRequest ereq;
+                ereq.fig_node_id = fid;
+                ereq.format = FigureExportFormat::Svg;
+                ereq.width_px = 480u;
+                ereq.height_px = 320u;
+                ereq.return_bytes = true;
+                ereq.force_paper_white = true;
+                bool exp_done = false;
+                FigureExportResponse eresp;
+                keel::discard(fp_app.session().figureExport(ereq, [&](keel::u32, FigureExportResponse r) {
+                    exp_done = true;
+                    eresp = keel::move(r);
+                }));
+                CHECK(pumpUntil(fp_drv, fp_app, [&]() { return exp_done; }, 8000ULL));
+                CHECK(eresp.ok && !eresp.bytes.empty());
+                const keel::StringRef svg_txt(reinterpret_cast<const char*>(eresp.bytes.data()), eresp.bytes.size());
+                CHECK(svg_txt.contains("#ffffff") || svg_txt.contains("rgb(255,255,255)") || svg_txt.contains("#FFFFFF"));
+            }
+
+            // ResetCategory(All) restores baseline
+            guikit::plot::FigureStylePatch rp;
+            rp.op = guikit::plot::FigurePatchOp::ResetCategory;
+            rp.u8Param = keel::to_underlying(guikit::plot::StyleResetCategory::All);
+            host.ApplyStylePatch(fid, guikit::plot::kAllAxesScope, rp);
+            waitInteracts();
+
+            keel::Arena a2(256u * 1024u);
+            FigureViewResponse w2;
+            guikit::plot::FigureSceneView s2;
+            CHECK(fetchScene(w2, s2, a2));
+            CHECK(s2.axes.size() == 2u);
+            if (s2.axes.size() == 2u) {
+                CHECK(s2.canvasTheme == guikit::plot::FigureCanvasTheme::Default);
+                CHECK(s2.bgColor.r > 200u && s2.bgColor.g > 200u && s2.bgColor.b > 200u);
+                CHECK(s2.axes[0u].titleVisible && s2.axes[0u].title == "Main");
+                CHECK(!s2.axes[0u].xMinorGrid && s2.axes[0u].gridLineStyle == guikit::plot::LineStyle::Solid);
+                CHECK(keel::abs(s2.axes[1u].viewAz - (-37.5)) < 1e-3 &&
+                      keel::abs(s2.axes[1u].viewEl - 30.0) < 1e-3);
+                CHECK(s2.axes[0u].series.size() >= 2u);
+                if (s2.axes[0u].series.size() >= 2u) {
+                    const guikit::Color c0 = s2.axes[0u].series[0u].color;
+                    const guikit::Color c1 = s2.axes[0u].series[1u].color;
+                    CHECK(c0.r == orig_auto.r && c0.g == orig_auto.g && c0.b == orig_auto.b);
+                    CHECK(c1.r == 255u && c1.g == 0u && c1.b == 0u);
+                }
+            }
+
+            // Re-running a script into the same figure(1) invalidates stale baseline & palette override,
+            // and FitCLim tight-stretches uint8 image color limits independently from SetCLimAuto.
+            {
+                guikit::plot::FigureStylePatch pal_p;
+                pal_p.op = guikit::plot::FigurePatchOp::SetSeriesPalette;
+                pal_p.u8Param = keel::to_underlying(guikit::plot::SeriesPalette::Monochrome);
+                host.ApplyStylePatch(fid, guikit::plot::kAllAxesScope, pal_p);
+                waitInteracts();
+
+                keel::discard(fp_app.session().eval(
+                    "figure(1); clf; plot(1:5, [2 4 1 5 3], 'g-o');", true));
+                CHECK(pumpUntil(fp_drv, fp_app, [&]() { return !fp_app.session().isBusy(); }, 8000ULL));
+
+                keel::Arena a3(256u * 1024u);
+                FigureViewResponse w3;
+                guikit::plot::FigureSceneView s3;
+                CHECK(fetchScene(w3, s3, a3));
+                CHECK(!s3.hasCustomSeriesPalette);
+                CHECK(s3.axes.size() == 1u);
+                if (s3.axes.size() == 1u && !s3.axes[0u].series.empty()) {
+                    const guikit::Color cg = s3.axes[0u].series[0u].color;
+                    CHECK(cg.r == 0u && cg.g == 255u && cg.b == 0u);
+                    // Zoom in, hold on new blue line, then Reset restores new plot limits [1..5]/[1..6] & preserves colors
+                    guikit::plot::AxesLimitsCommit lc;
+                    lc.hasXLim = true; lc.xLo = 2.0; lc.xHi = 3.0;
+                    lc.hasYLim = true; lc.yLo = 2.0; lc.yHi = 4.0;
+                    host.CommitAxesLimits(fid, s3.axes[0u].nodeId, lc);
+                    waitInteracts();
+
+                    keel::discard(fp_app.session().eval("hold on; plot(1:5, [6 5 4 3 2], 'b-s');", true));
+                    CHECK(pumpUntil(fp_drv, fp_app, [&]() { return !fp_app.session().isBusy(); }, 8000ULL));
+
+                    guikit::plot::FigureStylePatch rp2;
+                    rp2.op = guikit::plot::FigurePatchOp::ResetCategory;
+                    rp2.u8Param = keel::to_underlying(guikit::plot::StyleResetCategory::All);
+                    host.ApplyStylePatch(fid, guikit::plot::kAllAxesScope, rp2);
+                    waitInteracts();
+
+                    keel::Arena a4(256u * 1024u);
+                    FigureViewResponse w4;
+                    guikit::plot::FigureSceneView s4;
+                    CHECK(fetchScene(w4, s4, a4));
+                    CHECK(s4.axes.size() == 1u && s4.axes[0u].series.size() >= 2u);
+                    if (s4.axes.size() == 1u && s4.axes[0u].series.size() >= 2u) {
+                        CHECK(s4.axes[0u].xLo <= 1.0 + 1e-6 && s4.axes[0u].xHi >= 5.0 - 1e-6);
+                        CHECK(s4.axes[0u].yHi >= 6.0 - 1e-6);
+                        CHECK(s4.axes[0u].series[0u].color.g == 255u && s4.axes[0u].series[0u].color.r == 0u);
+                        CHECK(s4.axes[0u].series[1u].color.b == 255u && s4.axes[0u].series[1u].color.r == 0u);
+                    }
+                }
+
+                // Re-plotting WITHOUT clf (after hold off) also clears custom palette & refreshes baseline
+                {
+                    guikit::plot::FigureStylePatch pal_p2;
+                    pal_p2.op = guikit::plot::FigurePatchOp::SetSeriesPalette;
+                    pal_p2.u8Param = keel::to_underlying(guikit::plot::SeriesPalette::HighContrast);
+                    host.ApplyStylePatch(fid, guikit::plot::kAllAxesScope, pal_p2);
+                    waitInteracts();
+
+                    keel::discard(fp_app.session().eval(
+                        "hold off; figure(1); plot(1:4, [3 1 4 2], 'm-^');", true));
+                    CHECK(pumpUntil(fp_drv, fp_app, [&]() { return !fp_app.session().isBusy(); }, 8000ULL));
+
+                    keel::Arena a_noclf(256u * 1024u);
+                    FigureViewResponse w_noclf;
+                    guikit::plot::FigureSceneView s_noclf;
+                    CHECK(fetchScene(w_noclf, s_noclf, a_noclf));
+                    CHECK(!s_noclf.hasCustomSeriesPalette);
+                    CHECK(s_noclf.axes.size() == 1u && !s_noclf.axes[0u].series.empty());
+                    if (s_noclf.axes.size() == 1u && !s_noclf.axes[0u].series.empty()) {
+                        const guikit::Color cm = s_noclf.axes[0u].series[0u].color;
+                        CHECK(cm.r == 255u && cm.g == 0u && cm.b == 255u);
+                    }
+                }
+
+                // FitCLim vs SetCLimAuto on uint8 image [40..180]
+                keel::discard(fp_app.session().eval(
+                    "figure(1); clf; imagesc(uint8([40 90; 120 180]));", true));
+                CHECK(pumpUntil(fp_drv, fp_app, [&]() { return !fp_app.session().isBusy(); }, 8000ULL));
+
+                keel::Arena a5(256u * 1024u);
+                FigureViewResponse w5;
+                guikit::plot::FigureSceneView s5;
+                CHECK(fetchScene(w5, s5, a5));
+                CHECK(s5.axes.size() == 1u);
+                if (s5.axes.size() == 1u) {
+                    const keel::i32 img_ax = s5.axes[0u].nodeId;
+                    guikit::plot::FigureStylePatch fit_p;
+                    fit_p.op = guikit::plot::FigurePatchOp::FitCLim;
+                    host.ApplyStylePatch(fid, img_ax, fit_p);
+                    waitInteracts();
+
+                    keel::Arena a6(256u * 1024u);
+                    FigureViewResponse w6;
+                    guikit::plot::FigureSceneView s6;
+                    CHECK(fetchScene(w6, s6, a6));
+                    CHECK(s6.axes.size() == 1u);
+                    if (s6.axes.size() == 1u) {
+                        CHECK(!s6.axes[0u].climAuto);
+                        CHECK(keel::abs(s6.axes[0u].cLo - 40.0) < 1e-6);
+                        CHECK(keel::abs(s6.axes[0u].cHi - 180.0) < 1e-6);
+                    }
+
+                    guikit::plot::FigureStylePatch auto_p;
+                    auto_p.op = guikit::plot::FigurePatchOp::SetCLimAuto;
+                    host.ApplyStylePatch(fid, img_ax, auto_p);
+                    waitInteracts();
+
+                    keel::Arena a7(256u * 1024u);
+                    FigureViewResponse w7;
+                    guikit::plot::FigureSceneView s7;
+                    CHECK(fetchScene(w7, s7, a7));
+                    CHECK(s7.axes.size() == 1u && s7.axes[0u].climAuto);
+                }
+            }
+        }
+
+        keel::discard(fp_app.session().eval("close all;", true));
+        keel::discard(pumpUntil(fp_drv, fp_app, [&]() { return !fp_app.session().isBusy(); }, 5000ULL));
+        fp_app.session().stop();
+    }
+
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 37 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 38 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

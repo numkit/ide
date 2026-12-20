@@ -93,6 +93,10 @@ guikit::plot::FigureSceneView EngineFigureHost::projectWireFigure(
     out.superTitle = wire.super_title.as_ref();
     out.superTitleFontSize = wire.super_title_font_size;
     out.superTitleBold = wire.super_title_bold;
+    out.superTitleVisible = wire.super_title_visible;
+    out.canvasTheme = keel::from_underlying<guikit::plot::FigureCanvasTheme>(wire.canvas_theme);
+    out.seriesPalette = keel::from_underlying<guikit::plot::SeriesPalette>(wire.series_palette);
+    out.hasCustomSeriesPalette = wire.has_custom_series_palette;
 
     if (!wire.axes.empty()) {
         auto axOut = arena.alloc_slice<guikit::plot::AxesSceneView>(wire.axes.size());
@@ -103,12 +107,28 @@ guikit::plot::FigureSceneView EngineFigureHost::projectWireFigure(
             ax.isHeatmap = wa.is_heatmap;
             ax.polar = wa.polar;
             ax.is3D = wa.is_3d;
+            ax.has3DContent = wa.has_3d_content;
             ax.visible = wa.visible;
             ax.boxOn = wa.box_on;
             ax.xGrid = wa.x_grid;
             ax.yGrid = wa.y_grid;
             ax.zGrid = wa.z_grid;
             ax.gridMinor = wa.grid_minor;
+            ax.xMinorGrid = wa.x_minor_grid;
+            ax.yMinorGrid = wa.y_minor_grid;
+            ax.zMinorGrid = wa.z_minor_grid;
+            ax.gridLineStyle = mapLineStyle(wa.grid_line_style);
+            ax.minorGridLineStyle = mapLineStyle(wa.minor_grid_line_style);
+            ax.gridAlpha = wa.grid_alpha;
+            ax.aspectPreset = keel::from_underlying<guikit::plot::AxesAspectPreset>(wa.aspect_preset);
+            ax.tightLimits = wa.tight_limits;
+            ax.titleVisible = wa.title_visible;
+            ax.xLabelVisible = wa.xlabel_visible;
+            ax.yLabelVisible = wa.ylabel_visible;
+            ax.y2LabelVisible = wa.y2label_visible;
+            ax.zLabelVisible = wa.zlabel_visible;
+            ax.colormapReversed = wa.colormap_reversed;
+            ax.climAuto = wa.clim_auto;
             ax.xLog = wa.x_log;
             ax.yLog = wa.y_log;
             ax.y2Log = wa.y2_log;
@@ -223,6 +243,7 @@ guikit::plot::FigureSceneView EngineFigureHost::projectWireFigure(
                     const WireSeriesData& ws = wa.series[j];
                     guikit::plot::SeriesSceneView s;
                     s.nodeId = ws.node_id;
+                    s.seriesIndex = ws.series_index;
                     s.kind = mapChartKind(ws.kind);
                     s.visible = ws.visible;
                     s.handleVisible = ws.handle_visible;
@@ -624,6 +645,22 @@ void EngineFigureHost::SetFigureColormap(keel::i32 figId, keel::i32 axesId, keel
     sendInteract(figId, req);
 }
 
+void EngineFigureHost::ApplyStylePatch(keel::i32 figId, keel::i32 targetAxesId, const guikit::plot::FigureStylePatch& patch) {
+    FigureInteractRequest req;
+    req.kind = FigureInteractKind::ApplyStylePatch;
+    req.fig_node_id = figId;
+    req.axes_node_id = targetAxesId;
+    req.patch_op = keel::to_underlying(patch.op);
+    req.patch_axis_mask = patch.axisMask;
+    req.patch_u8 = patch.u8Param;
+    req.flag_a = patch.boolParam;
+    req.flag_b = patch.ideIsDark;
+    req.patch_f64_a = patch.f64A;
+    req.patch_f64_b = patch.f64B;
+    req.str_param = patch.strParam.clone();
+    sendInteract(figId, req);
+}
+
 void EngineFigureHost::SetActiveFigure(keel::i32 figId) {
     if (m_session == nullptr || !m_session->isConnected()) return;
     if (figId == m_session->currentFigureId()) return;
@@ -727,7 +764,8 @@ bool EngineFigureHost::ExportFigureToFile(
     guikit::plot::ExportFormat fmt,
     keel::StringRef filePath,
     keel::u32 widthPx,
-    keel::u32 heightPx
+    keel::u32 heightPx,
+    guikit::plot::ExportBackgroundMode bgMode
 ) {
     if (m_session == nullptr || !m_session->isConnected() || filePath.empty()) return false;
     FigureExportRequest req;
@@ -735,6 +773,7 @@ bool EngineFigureHost::ExportFigureToFile(
     req.format = mapExportFormat(fmt);
     req.width_px = widthPx;
     req.height_px = heightPx;
+    req.force_paper_white = (bgMode == guikit::plot::ExportBackgroundMode::PaperWhite);
     req.file_path = keel::String::from(filePath);
 
     keel::Arc<bool> alive = m_alive;
