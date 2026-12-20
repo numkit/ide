@@ -73,7 +73,7 @@ endforeach()
 
 # ── 2. GuiKit Core, Text & Native Backends (text must precede native!) ──────
 foreach(_gk_spec IN ITEMS
-    "guikit|guikit::core|../../../guikit/bundle/guikit|../../guikit/bundle/guikit|../../guikit/guikit|https://github.com/guikit/guikit.git|8021f73fc4a129e1d7c660bfc8f79bac5f021609"
+    "guikit|guikit::core|../../../guikit/bundle/guikit|../../guikit/bundle/guikit|../../guikit/guikit|https://github.com/guikit/guikit.git|1a46be0945efcfcb5a66a7bd84023d0cf5e67ef4"
     "guikit_text|guikit::text|../../../guikit/bundle/text|../../guikit/bundle/text|../../guikit/text|https://github.com/guikit/text.git|71d75663344fefc41d72f0576abc63491c8d6676"
     "guikit_plot|guikit::plot|../../../guikit/bundle/plot|../../guikit/bundle/plot|../../guikit/plot|https://github.com/guikit/plot.git|main"
     "guikit_native|guikit::native|../../../guikit/bundle/native|../../guikit/bundle/native|../../guikit/native|https://github.com/guikit/native.git|5f9189b341c8e00ae0a47b71f7351f9ad96369a6"

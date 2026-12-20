@@ -95,6 +95,7 @@ void WorkspaceModal::render(
 
         m_view.render(ui, session, vopts);
     }
+    finalizeModalSurfaceFrame(ui, frame);
 
     if (pending_open_var_window && on_popout && !open_var_window_name.empty()) {
         on_popout(open_var_window_name.as_ref(), {});

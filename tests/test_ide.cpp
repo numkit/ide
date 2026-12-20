@@ -156,7 +156,7 @@ int main() {
         CHECK(drv.Exists("16:9"));
         CHECK(keel::abs(findFontSize("1x") - 11.0f) < 0.05f);
         CHECK(keel::abs(findFontSize("16:9") - 11.0f) < 0.05f);
-        CHECK(drv.ContainsText("create plots."));
+        CHECK(drv.ContainsText("No open figures"));
         CHECK(drv.GetBounds("16:9").Right() < 1360.0f);
     }
 
@@ -5264,6 +5264,15 @@ int main() {
                 CHECK(filter_r.w > 1.0f);
                 drv.Click(filter_r.Center());
                 drv.Settle(2u);
+                drv.TypeText("zzz_nomatch");
+                drv.Settle(2u);
+                CHECK(drv.ContainsText("No matching variables"));
+                CHECK(!drv.ContainsText("Workspace is empty"));
+                // First Escape clears filter text and keeps focus; restoring ws_page match
+                drv.PressKey(guikit::Key::Escape);
+                drv.Settle(2u);
+                CHECK(drv.Exists("ws_page_mat"));
+                CHECK(drv.GetContext().WantsTextInput());
                 drv.TypeText("ws_page");
                 drv.Settle(2u);
                 // Workspace page StatusBar immediately reflects filtered count (`2 of N variables`)
@@ -5499,7 +5508,7 @@ int main() {
             drv.Click(fig_r.Center());
             drv.Settle(2u);
             CHECK(app.figuresModal().isOpen());
-            CHECK(drv.ContainsText("No open figures."));
+            CHECK(drv.ContainsText("No open figures"));
             drv.PressKey(guikit::Key::Escape);
             drv.Settle(2u);
             CHECK(!app.figuresModal().isOpen());

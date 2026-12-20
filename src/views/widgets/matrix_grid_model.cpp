@@ -524,7 +524,7 @@ guikit::DataGridOptions buildBaseDataGridOptions(
     opts.defaultColWidth = getBaseSliderColWidth(st);
     opts.gutterWidth = gutter_w;
     opts.cornerText = keel::format_arena(ui.GetArena(), "{}x{}", corner_rows, corner_cols);
-    opts.emptyText = st.table_mode ? "(empty table)" : "(empty matrix)";
+    opts.emptyText = st.table_mode ? "Empty table" : "Empty matrix";
     opts.renderOuterBorder = render_internal_chrome;
     opts.zebraStripes = !(st.heatmap && meta.dtype != WireDType::Complex64 && st.active_stats.has_basic);
     opts.readOnly = effective_read_only;

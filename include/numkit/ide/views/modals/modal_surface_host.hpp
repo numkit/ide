@@ -15,10 +15,13 @@ struct ModalSurfaceFrame {
     keel::f32 height = 0.0f;
     guikit::Border border{};
     guikit::ModalOptions modal_opts{};
+    bool editing_text = false;
+    bool modal_busy = false;
+    bool has_popup = false;
 };
 
 /// Resolves unified modal dimensions (`82%` viewport or `100%` fullscreen) and consistent Escape priority:
-/// active popup -> focused text input -> caller step-up/submodal -> dismiss modal.
+/// active popup -> focused text input (letting child widgets handle Escape first) -> caller step-up/submodal -> dismiss modal.
 [[nodiscard]] inline ModalSurfaceFrame prepareModalSurfaceFrame(
     guikit::Context& ui,
     bool open,
@@ -29,9 +32,6 @@ struct ModalSurfaceFrame {
 ) noexcept {
     const bool has_popup = ui.GetOpenPopupId().IsValid();
     const bool editing_text = open && ui.WantsTextInput() && !allow_escape_close_while_focused;
-    if (editing_text && !modal_busy && !has_popup && ui.ConsumeKey(guikit::Key::Escape)) {
-        ui.ClearFocus();
-    }
 
     const guikit::Vec2 vp = ui.GetLogicalViewport();
     const keel::f32 max_w = keel::max(280.0f, vp.x - 32.0f);
@@ -52,7 +52,17 @@ struct ModalSurfaceFrame {
         .closeOnBackdrop = !modal_busy,
         .closeOnEscape = !editing_text && !modal_busy && !has_popup && !can_step_up
     };
+    frame.editing_text = editing_text;
+    frame.modal_busy = modal_busy;
+    frame.has_popup = has_popup;
     return frame;
+}
+
+/// Post-modal fallback: if no child widget inside the modal consumed `Escape`, blur the focused text input.
+inline void finalizeModalSurfaceFrame(guikit::Context& ui, const ModalSurfaceFrame& frame) noexcept {
+    if (frame.editing_text && !frame.modal_busy && !frame.has_popup && ui.ConsumeKey(guikit::Key::Escape)) {
+        ui.ClearFocus();
+    }
 }
 
 } // namespace numkit::ide

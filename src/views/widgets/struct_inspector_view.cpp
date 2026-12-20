@@ -430,7 +430,7 @@ void StructInspectorView::renderStructScalar(
     topts.gridLines = true;
     topts.selectable = false;
     topts.hoverableRows = true;
-    topts.emptyText = "(struct with 0 fields)";
+    topts.emptyText = "Empty struct";
     topts.border = {.width = 0.0f, .radius = 0.0f};
 
     keel::Arena& arena = ui.GetArena();
@@ -605,7 +605,7 @@ void StructInspectorView::renderStructArray(
     topts.gridLines = true;
     topts.selectable = false;
     topts.hoverableRows = true;
-    topts.emptyText = "(empty struct array)";
+    topts.emptyText = "Empty struct array";
     topts.border = {.width = 0.0f, .radius = 0.0f};
 
     guikit::Rect tbl_rect{};
@@ -718,6 +718,7 @@ void StructInspectorView::renderCellElementList(
     topts.gridLines = true;
     topts.selectable = false;
     topts.hoverableRows = true;
+    topts.emptyText = "Empty cell array";
     topts.border = {.width = 0.0f, .radius = 0.0f};
 
     guikit::Rect tbl_rect{};
@@ -819,7 +820,7 @@ void StructInspectorView::renderTableColumnSummary(
     topts.gridLines = true;
     topts.selectable = false;
     topts.hoverableRows = true;
-    topts.emptyText = "(table with 0 columns)";
+    topts.emptyText = "Empty table";
     topts.border = {.width = 0.0f, .radius = 0.0f};
 
     keel::Arena& arena = ui.GetArena();

@@ -15,9 +15,7 @@ void FiguresGalleryWidget::render(
     opts.compactLayout = compact_layout;
     opts.showStatusBar = !compact_layout;
     opts.activeBadgeText = "gcf";
-    opts.emptyTitle = compact_layout
-        ? keel::StringRef("No figures. Run a script to create plots.")
-        : keel::StringRef("No open figures. Run plot(...) to create a figure.");
+    opts.emptyTitle = "No open figures";
     opts.windowMetricsText = window_metrics_text;
     opts.onOpenFigure = [&](keel::i32 fid) {
         if (cb.on_open_figure) cb.on_open_figure(fid);

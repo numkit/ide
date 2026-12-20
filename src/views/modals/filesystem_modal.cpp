@@ -99,6 +99,7 @@ void FilesystemModal::render(
 
         m_view.render(ui, session, vopts);
     }
+    finalizeModalSurfaceFrame(ui, frame);
 
     if (pending_popout && on_popout) {
         on_popout(popout_dir.as_ref(), popout_selected.as_ref());

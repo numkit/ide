@@ -91,6 +91,7 @@ void FiguresModal::render(
 
         m_view.render(ui, session, vopts);
     }
+    finalizeModalSurfaceFrame(ui, frame);
 
     if (pending_open_card_window && on_popout && open_card_fig_id > 0) {
         on_popout(open_card_fig_id, -1, false);

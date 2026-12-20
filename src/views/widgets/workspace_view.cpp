@@ -1,6 +1,7 @@
 #include <numkit/ide/views/widgets/workspace_view.hpp>
 
 #include <guikit/actions/button.hpp>
+#include <guikit/display/empty_state.hpp>
 #include <guikit/display/heading.hpp>
 #include <guikit/display/separator.hpp>
 #include <guikit/display/tag.hpp>
@@ -1012,21 +1013,14 @@ void WorkspaceView::render(
             }
             if (auto empty = guikit::Box(ui, {
                 .direction = guikit::FlexDirection::Column,
-                .gap = 8.0f,
-                .padding = guikit::Padding::All(24.0f),
-                .align = guikit::Alignment::Center,
-                .justify = guikit::Justify::Center,
                 .width = guikit::SizeMode::Stretch,
                 .height = guikit::SizeMode::Stretch,
                 .background = guikit::StateColor{pal.surface}
             })) {
-                guikit::Text(
+                keel::discard(guikit::EmptyState(
                     ui,
-                    session.isConnected()
-                        ? "No workspace variable selected."
-                        : "Not connected to a numkit engine session.",
-                    {.role = guikit::TextRole::BodySmall, .variant = guikit::UiVariant::Muted}
-                );
+                    session.isConnected() ? "No variable selected" : "Engine disconnected"
+                ));
             }
             return;
         }
@@ -1555,7 +1549,9 @@ void WorkspaceView::render(
         if (!doc.error_msg.empty()) {
             if (auto err_box = guikit::Box(ui, {
                 .direction = guikit::FlexDirection::Column,
-                .padding = guikit::Padding::All(12.0f),
+                .padding = guikit::Padding::All(16.0f),
+                .align = guikit::Alignment::Center,
+                .justify = guikit::Justify::Center,
                 .width = guikit::SizeMode::Stretch,
                 .height = guikit::SizeMode::Stretch,
                 .background = guikit::StateColor{pal.surface}
@@ -1579,15 +1575,11 @@ void WorkspaceView::render(
         } else if (!doc.has_data) {
             if (auto load_box = guikit::Box(ui, {
                 .direction = guikit::FlexDirection::Column,
-                .padding = guikit::Padding::All(12.0f),
                 .width = guikit::SizeMode::Stretch,
                 .height = guikit::SizeMode::Stretch,
                 .background = guikit::StateColor{pal.surface}
             })) {
-                guikit::Text(ui, "Loading variable...", {
-                    .role = guikit::TextRole::BodySmall,
-                    .variant = guikit::UiVariant::Muted
-                });
+                keel::discard(guikit::EmptyState(ui, "Loading variable..."));
             }
             if (auto sb = guikit::StatusBar(ui, {.size = guikit::UiSize::Sm})) {
                 sb.Segment({.text = "Loading...", .priority = 10});

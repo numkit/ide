@@ -92,10 +92,11 @@ void WorkspaceTableWidget::collectSortedFiltered(
 ) const {
     out_indices.clear();
     out_indices.reserve(all.size());
+    const keel::StringRef filter_q = trimAsciiWs(m_filter.as_ref());
     for (keel::usize i = 0u; i < all.size(); ++i) {
-        if (m_filter.empty() ||
-            containsCaseInsensitiveWs(all[i].name.as_ref(), m_filter.as_ref()) ||
-            containsCaseInsensitiveWs(all[i].class_name.as_ref(), m_filter.as_ref())) {
+        if (filter_q.empty() ||
+            containsCaseInsensitiveWs(all[i].name.as_ref(), filter_q) ||
+            containsCaseInsensitiveWs(all[i].class_name.as_ref(), filter_q)) {
             out_indices.push_back(i);
         }
     }
@@ -113,9 +114,16 @@ void WorkspaceTableWidget::renderFilterAndActionControls(
     filter_opts.placeholder = "Filter variables...";
     filter_opts.prefix.icon = guikit::Icon::Search();
     filter_opts.clearable = true;
+    filter_opts.blurOnCancel = m_filter.empty();
     filter_opts.size = guikit::UiSize::Sm;
     filter_opts.width = filter_width;
-    keel::discard(guikit::InputField(ui, m_filter, filter_opts));
+    const guikit::Response filter_res = guikit::InputField(ui, m_filter, filter_opts);
+    if (filter_res.focused && !m_filter.empty() && ui.ConsumeKey(guikit::Key::Escape)) {
+        m_filter.clear();
+        ui.SetTextEditBuffer(filter_res.id, "");
+        ui.SetTextEditCursor(filter_res.id, 0u, 0u);
+        ui.RequestRepaint(2);
+    }
 
     if (guikit::Button(ui, {
         .icon = guikit::Icon::Refresh(),
@@ -230,7 +238,9 @@ bool WorkspaceTableWidget::renderTable(
         topts.gridLines = true;
         topts.selectable = false;
         topts.hoverableRows = true;
-        topts.emptyText = session.isConnected() ? "(workspace empty)" : "(engine disconnected)";
+        topts.emptyText = !session.isConnected()
+            ? "Engine disconnected"
+            : (all_vars.empty() ? "Workspace is empty" : "No matching variables");
 
         guikit::Rect tbl_rect{};
         guikit::Id tbl_id{guikit::Id::Null()};

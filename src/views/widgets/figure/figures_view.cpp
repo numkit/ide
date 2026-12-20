@@ -47,7 +47,7 @@ void FiguresView::render(
     eopts.isFullscreen = opts.is_fullscreen;
     eopts.rootLabel = "Figures";
     eopts.activeBadgeText = "gcf";
-    eopts.emptyTitle = "No open figures. Run plot(...) to create a figure.";
+    eopts.emptyTitle = "No open figures";
     eopts.disconnectedActionLabel = "Restart Engine";
     eopts.windowMetricsText = opts.window_metrics_text;
     eopts.width = opts.width;

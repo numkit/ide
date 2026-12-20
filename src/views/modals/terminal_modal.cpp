@@ -102,6 +102,7 @@ void TerminalModal::render(
             m_requestInitialFocus = false;
         }
     }
+    finalizeModalSurfaceFrame(ui, frame);
 
     if (pending_popout && on_popout) {
         if (console_focused) {
