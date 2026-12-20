@@ -1924,6 +1924,7 @@ int main() {
                    drv.ContainsText("Figure 1:");
         }, 8000ULL));
         CHECK(!app.figuresModal().isOpen());
+        CHECK(!drv.ContainsText("1 figure"));
 
         // 1x accordion header collapses/expands on single click; preview selects on single click and opens modal on double-click
         const keel::i32 first_fid = app.session().figures()[0u].node_id;

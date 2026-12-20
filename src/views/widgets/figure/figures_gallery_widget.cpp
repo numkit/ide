@@ -13,7 +13,7 @@ void FiguresGalleryWidget::render(
 
     guikit::plot::FiguresGalleryOptions opts;
     opts.compactLayout = compact_layout;
-    opts.showStatusBar = true;
+    opts.showStatusBar = !compact_layout;
     opts.activeBadgeText = "gcf";
     opts.emptyTitle = compact_layout
         ? keel::StringRef("No figures. Run a script to create plots.")
