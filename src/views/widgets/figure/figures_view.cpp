@@ -81,6 +81,25 @@ void FiguresView::exportToFile(
     keel::u32 height_px
 ) {
     m_host.bindSession(&session);
+    const keel::i32 focused_ax = m_explorer.FocusedAxesId();
+    if (!m_explorer.IsOverview() && focused_ax >= 0 && (fmt == FigureExportFormat::Png || fmt == FigureExportFormat::Svg)) {
+        if (const FigureViewResponse* wire = m_host.cachedWireFigure(m_explorer.ActiveFigureId())) {
+            if (wire->axes.size() > 1u) {
+                keel::Arena arena(512u * 1024u);
+                const guikit::plot::FigureSceneView scene = EngineFigureHost::projectWireFigure(*wire, arena);
+                keel::discard(m_explorer.Canvas().ExportToFile(
+                    scene,
+                    mapWireExportFormat(fmt),
+                    file_path,
+                    &m_host,
+                    width_px,
+                    height_px,
+                    focused_ax
+                ));
+                return;
+            }
+        }
+    }
     keel::discard(m_host.ExportFigureToFile(
         m_explorer.ActiveFigureId(),
         mapWireExportFormat(fmt),

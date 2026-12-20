@@ -5917,6 +5917,8 @@ int main() {
                 }
                 CHECK(visible_boxes == 1u);
                 CHECK(focused_box_w > 500.0f);
+                CHECK(fig_v.activeAxesId() == fig_v.focusedAxesId());
+                CHECK(fig_v.buildWindowTitle().as_ref().contains("Subplot 2: Backwall Leg"));
                 CHECK(drv.ContainsText("Subplot 2: Backwall Leg"));
                 CHECK(drv.Exists("All Subplots"));
             }
@@ -5937,7 +5939,34 @@ int main() {
                 CHECK(visible_boxes == 2u);
             }
 
-            // 26f. `Alt+Left` returns to focused Subplot 2, `"All Subplots"` exits focus, and `Alt+Up` steps up to `Figures`!
+            // 26e-bis. Hover subplot 1 (Default cursor + overlay highlight) & double-click to drill into Subplot 1, then return via breadcrumb!
+            {
+                CHECK(fig_v.layoutBoxes().size() == 2u);
+                const guikit::plot::ResolvedAxesBox sp1_box = fig_v.layoutBoxes()[0u];
+                const guikit::Vec2 sp1_center = sp1_box.plotRect.Center();
+                drv.Ui().OnMouseMove(sp1_center);
+                drv.Settle(2u);
+                CHECK(fig_v.hoveredSubplotId() == sp1_box.axesNodeId);
+                CHECK(drv.Ui().GetCursor() == guikit::CursorType::Default);
+                CHECK(drv.ContainsText("Subplot 1: Direct Ray (1/2)"));
+
+                drv.DoubleClick(sp1_center);
+                drv.Settle(3u);
+                CHECK(fig_v.isSubplotFocused());
+                CHECK(fig_v.focusedAxesId() == sp1_box.axesNodeId);
+                CHECK(fig_v.activeAxesId() == sp1_box.axesNodeId);
+                CHECK(fig_v.buildWindowTitle().as_ref().contains("Subplot 1: Direct Ray"));
+                CHECK(drv.ContainsText("Subplot 1: Direct Ray"));
+
+                const keel::usize fig_lbl_count = drv.CountText("Figure 1: Dual Ultrasonic");
+                CHECK(fig_lbl_count >= 1u);
+                CHECK(drv.Click("Figure 1: Dual Ultrasonic", fig_lbl_count - 1u));
+                drv.Settle(2u);
+                CHECK(app.figuresModal().isOpen());
+                CHECK(!fig_v.isSubplotFocused());
+            }
+
+            // 26f. `Alt+Left` returns to focused Subplot 1, `"All Subplots"` exits focus, and `Alt+Up` steps up to `Figures`!
             drv.Ui().OnKeyDown(guikit::Key::Left, guikit::KeyModifiers{.alt = true});
             drv.StepFrame();
             drv.Ui().OnKeyUp(guikit::Key::Left, guikit::KeyModifiers{.alt = true});

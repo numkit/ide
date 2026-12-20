@@ -73,6 +73,7 @@ public:
     }
     [[nodiscard]] keel::i32 activeFigureId() const noexcept { return m_explorer.ActiveFigureId(); }
     [[nodiscard]] keel::i32 activeAxesId() const noexcept { return m_explorer.ActiveAxesId(); }
+    [[nodiscard]] keel::i32 hoveredSubplotId() const noexcept { return m_explorer.Canvas().HoveredSubplotId(); }
     [[nodiscard]] keel::i32 focusedAxesId() const noexcept { return m_explorer.FocusedAxesId(); }
     [[nodiscard]] bool isSubplotFocused() const noexcept { return m_explorer.IsSubplotFocused(); }
     [[nodiscard]] FigureTool activeTool() const noexcept { return m_explorer.ActiveTool(); }
