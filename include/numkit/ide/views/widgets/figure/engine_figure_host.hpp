@@ -42,6 +42,7 @@ public:
 
     // ── guikit::plot::IFigureHost ───────────────────────────────────────────
     [[nodiscard]] bool IsConnected() const noexcept override;
+    [[nodiscard]] bool IsFigureListReady() const noexcept override;
     [[nodiscard]] keel::StringRef DisconnectedTitle() const noexcept override { return "Disconnected"; }
     [[nodiscard]] keel::u64 SceneGeneration() const noexcept override;
     [[nodiscard]] keel::usize FigureCount() const noexcept override;

@@ -1236,7 +1236,7 @@ bool IdeApp::openFiguresWindow(keel::i32 fig_id, keel::i32 axes_id, bool overvie
     const bool effective_overview = overview || (fig_id <= 0 && m_session.figures().empty());
     const keel::i32 resolved_id = effective_overview
         ? -1
-        : ((fig_id >= 0) ? fig_id : m_session.currentFigureId());
+        : ((fig_id > 0) ? fig_id : m_session.currentFigureId());
 
     ensureCompanionServerStarted();
     reapFinishedCompanions();
@@ -1246,7 +1246,7 @@ bool IdeApp::openFiguresWindow(keel::i32 fig_id, keel::i32 axes_id, bool overvie
         if (m_companion.focusFiguresWindow(resolved_id, axes_id, effective_overview)) {
             return true;
         }
-        if (!m_figuresChildren.empty()) {
+        if (!m_figuresChildren.empty() || m_figuresSpawnPending) {
             m_hasPendingFiguresNav = true;
             m_pendingFigId = resolved_id;
             m_pendingAxesId = axes_id;
@@ -1274,21 +1274,39 @@ bool IdeApp::openFiguresWindow(keel::i32 fig_id, keel::i32 axes_id, bool overvie
     IdeApp* self = this;
     keel::String exe_copy = figures_exe.clone();
 
+    if (allow_reuse) {
+        m_figuresSpawnPending = true;
+    }
     const keel::u32 rid = m_session.requestClientEndpoint(
-        [alive, self, exe_copy = keel::move(exe_copy), resolved_id, axes_id, effective_overview](
+        [alive, self, exe_copy = keel::move(exe_copy), resolved_id, axes_id, effective_overview, allow_reuse](
             keel::u32, bool ok, keel::StringRef ep, keel::StringRef
         ) {
             if (!*alive) return;
+            keel::i32 target_fig = resolved_id;
+            keel::i32 target_axes = axes_id;
+            bool target_ov = effective_overview;
+            if (allow_reuse) {
+                self->m_figuresSpawnPending = false;
+                if (self->m_hasPendingFiguresNav && self->m_figuresChildren.empty()) {
+                    target_fig = self->m_pendingFigId;
+                    target_axes = self->m_pendingAxesId;
+                    target_ov = self->m_pendingFigOverview;
+                    self->m_hasPendingFiguresNav = false;
+                }
+            }
             if (ok && !ep.empty()) {
-                self->spawnFiguresWithEndpoint(exe_copy.as_ref(), ep, resolved_id, axes_id, effective_overview);
-            } else if (effective_overview) {
+                self->spawnFiguresWithEndpoint(exe_copy.as_ref(), ep, target_fig, target_axes, target_ov);
+            } else if (target_ov) {
                 self->m_figuresModal.openOverview();
             } else {
-                self->m_figuresModal.openFigure(resolved_id, axes_id);
+                self->m_figuresModal.openFigure(target_fig, target_axes);
             }
         }
     );
     if (rid == 0u) {
+        if (allow_reuse) {
+            m_figuresSpawnPending = false;
+        }
         if (effective_overview) {
             m_figuresModal.openOverview();
         } else {
@@ -1304,7 +1322,7 @@ void IdeApp::openFigures(keel::i32 fig_id, keel::i32 axes_id) {
         openFiguresOverview();
         return;
     }
-    const keel::i32 resolved_id = (fig_id >= 0) ? fig_id : m_session.currentFigureId();
+    const keel::i32 resolved_id = (fig_id > 0) ? fig_id : m_session.currentFigureId();
     switch (m_figuresMode) {
         case IdeSurfaceMode::SeparateWindow:
             keel::discard(openFiguresWindow(resolved_id, axes_id, false));

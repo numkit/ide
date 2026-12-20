@@ -354,6 +354,8 @@ keel::Result<void> EngineSession::start(keel::StringRef numkit_exe_path, WakeFn 
     m_workspace.clear();
     m_figures.clear();
     m_currentFigureId = -1;
+    m_figureListLoaded = false;
+    m_awaitFigureListReqId = 0u;
     ++m_workspaceGen;
     ++m_figureListRev;
     ++m_debugRev;
@@ -387,7 +389,7 @@ keel::Result<void> EngineSession::start(keel::StringRef numkit_exe_path, WakeFn 
         keel::discard(requestSearchPaths());
     }
     keel::discard(refreshWorkspace());
-    keel::discard(requestFigureList());
+    keel::discard(awaitFreshFigureList());
     return {};
 }
 
@@ -415,7 +417,7 @@ keel::Result<void> EngineSession::connect(keel::StringRef endpoint, WakeFn ui_wa
     keel::discard(requestCwd());
     keel::discard(requestSearchPaths());
     keel::discard(refreshWorkspace());
-    keel::discard(requestFigureList());
+    keel::discard(awaitFreshFigureList());
     return {};
 }
 
@@ -503,6 +505,8 @@ void EngineSession::stop() noexcept {
     m_pendingFigureExports.clear();
     m_figures.clear();
     m_currentFigureId = -1;
+    m_figureListLoaded = false;
+    m_awaitFigureListReqId = 0u;
 }
 
 void EngineSession::failAllPendingRequests(keel::StringRef reason) {
@@ -1343,6 +1347,14 @@ keel::u32 EngineSession::requestFigureList() {
     return id;
 }
 
+keel::u32 EngineSession::awaitFreshFigureList() {
+    if (!m_connected) return 0u;
+    m_figureListLoaded = false;
+    const keel::u32 id = requestFigureList();
+    m_awaitFigureListReqId = id;
+    return id;
+}
+
 keel::u32 EngineSession::queryFigureView(const FigureViewRequest& req, FigureViewCallback on_done) {
     if (!m_connected) return 0u;
     const keel::u32 id = nextReqId();
@@ -1782,6 +1794,13 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
                 m_currentFigureId = fl.value().current_figure_id;
                 m_figures = keel::move(fl.value().figures);
                 ++m_figureListRev;
+                if (m_awaitFigureListReqId == 0u || frame.request_id == m_awaitFigureListReqId) {
+                    m_figureListLoaded = true;
+                    m_awaitFigureListReqId = 0u;
+                }
+            } else if (m_awaitFigureListReqId == 0u || frame.request_id == m_awaitFigureListReqId) {
+                m_figureListLoaded = true;
+                m_awaitFigureListReqId = 0u;
             }
             break;
         }
@@ -1868,6 +1887,11 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
         case IdeMsgType::ErrorResp: {
             if (m_lastTelemetryReqId != 0u && frame.request_id == m_lastTelemetryReqId) {
                 m_lastTelemetryReqId = 0u;
+                break;
+            }
+            if (m_awaitFigureListReqId != 0u && frame.request_id == m_awaitFigureListReqId) {
+                m_awaitFigureListReqId = 0u;
+                m_figureListLoaded = true;
                 break;
             }
             auto err = decode_error_resp(frame.bytes());

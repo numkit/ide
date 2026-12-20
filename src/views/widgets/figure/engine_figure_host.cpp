@@ -450,6 +450,10 @@ bool EngineFigureHost::IsConnected() const noexcept {
     return (m_session != nullptr) && m_session->isConnected();
 }
 
+bool EngineFigureHost::IsFigureListReady() const noexcept {
+    return (m_session != nullptr) && m_session->isFigureListReady();
+}
+
 keel::u64 EngineFigureHost::SceneGeneration() const noexcept {
     return (m_session != nullptr) ? m_session->figureSceneGeneration() : 0u;
 }

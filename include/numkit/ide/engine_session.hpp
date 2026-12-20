@@ -146,6 +146,7 @@ public:
     keel::u32 debugSelectFrame(keel::u32 depth);
     keel::u32 requestClientEndpoint(EndpointCallback on_done = {});
     keel::u32 requestFigureList();
+    keel::u32 awaitFreshFigureList();
     keel::u32 queryFigureView(const FigureViewRequest& req, FigureViewCallback on_done);
     keel::u32 figureHitTest(const FigureHitTestRequest& req, FigureHitTestCallback on_done);
     keel::u32 figureInteract(const FigureInteractRequest& req, FigureInteractCallback on_done = {});
@@ -178,6 +179,7 @@ public:
     [[nodiscard]] keel::ArrayRef<WorkspaceVarEntry> workspace() const noexcept { return m_workspace; }
     [[nodiscard]] keel::ArrayRef<WireFigureSummary> figures() const noexcept { return m_figures; }
     [[nodiscard]] keel::i32 currentFigureId() const noexcept { return m_currentFigureId; }
+    [[nodiscard]] bool isFigureListReady() const noexcept { return m_connected && m_figureListLoaded; }
     [[nodiscard]] keel::u64 figureSceneGeneration() const noexcept { return m_figureSceneGen; }
     [[nodiscard]] keel::u64 figureListRevision() const noexcept { return m_figureListRev; }
 
@@ -273,6 +275,8 @@ private:
     keel::u64 m_figureSceneGen = 0u;
     keel::u64 m_figureListRev = 0u;
     keel::i32 m_currentFigureId = -1;
+    bool m_figureListLoaded = false;
+    keel::u32 m_awaitFigureListReqId = 0u;
 
     guikit::ConsoleBuffer m_console{};
     keel::String m_exePath{};

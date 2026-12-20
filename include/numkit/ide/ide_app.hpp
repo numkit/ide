@@ -306,6 +306,7 @@ private:
     keel::String m_pendingFilesystemRevealPath{};
     keel::String m_pendingFilesystemRevealDir{};
     bool m_hasPendingFiguresNav = false;
+    bool m_figuresSpawnPending = false;
     keel::i32 m_pendingFigId = -1;
     keel::i32 m_pendingAxesId = -1;
     bool m_pendingFigOverview = false;

@@ -139,6 +139,16 @@ int main(int argc, char* argv[]) {
                 if (ov) {
                     fig_view.openOverview();
                 } else {
+                    if (session.isConnected() && fid > 0) {
+                        bool known = false;
+                        const auto figs = session.figures();
+                        for (keel::usize i = 0u; i < figs.size(); ++i) {
+                            if (figs[i].node_id == fid) { known = true; break; }
+                        }
+                        if (!known) {
+                            keel::discard(session.awaitFreshFigureList());
+                        }
+                    }
                     fig_view.openFigure(fid, aid);
                 }
             }

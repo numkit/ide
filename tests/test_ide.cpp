@@ -6009,6 +6009,60 @@ int main() {
             CHECK(!app.figuresModal().isFullscreen());
             CHECK(!fig_v.canGoBack());
 
+            // 26h. Fresh secondary EngineSession (like numkit_figures --fig <id>) preserves target figure before FigureListResp arrives!
+            {
+                const auto cur_figs = app.session().figures();
+                CHECK(cur_figs.size() >= 2u);
+                const keel::i32 target_fig2_id = (cur_figs.size() >= 2u) ? cur_figs[1u].node_id : -1;
+                keel::String sec_ep;
+                bool ep_done = false;
+                bool ep_ok = false;
+                keel::discard(app.session().requestClientEndpoint(
+                    [&](keel::u32, bool ok, keel::StringRef ep, keel::StringRef) {
+                        ep_ok = ok;
+                        sec_ep = keel::String::from(ep);
+                        ep_done = true;
+                    }
+                ));
+                CHECK(pumpUntil(drv, app, [&]() { return ep_done; }));
+                CHECK(ep_ok && !sec_ep.empty());
+
+                EngineSession sec_session;
+                CHECK(sec_session.connect(sec_ep.as_ref()).is_ok());
+                CHECK(!sec_session.isFigureListReady());
+                CHECK(sec_session.figures().empty());
+
+                FiguresView sec_view;
+                sec_view.openFigure(target_fig2_id, -1);
+
+                guikit::TestDriver sec_drv({900.0f, 620.0f});
+                sec_drv.Mount([&](guikit::Context& ui) {
+                    FiguresViewOptions opts;
+                    opts.show_title_bar = false;
+                    opts.bind_to_window = false;
+                    sec_view.render(ui, sec_session, opts);
+                });
+                // Render 3 frames BEFORE polling IPC -> must stay locked on target figure, never bounce to overview!
+                sec_drv.Settle(3u);
+                CHECK(!sec_view.isOverview());
+                CHECK(sec_view.activeFigureId() == target_fig2_id);
+
+                bool sec_loaded = false;
+                for (keel::u32 step = 0u; step < 200u; ++step) {
+                    sec_session.poll();
+                    sec_drv.Settle(1u);
+                    if (sec_session.isFigureListReady() && sec_view.figureData().ok) {
+                        sec_loaded = true;
+                        break;
+                    }
+                    keel::sleep_ms(10u);
+                }
+                CHECK(sec_loaded);
+                CHECK(!sec_view.isOverview());
+                CHECK(sec_view.activeFigureId() == target_fig2_id);
+                sec_session.stop();
+            }
+
             keel::discard(app.session().eval("close all;", true));
             keel::discard(app.session().requestFigureList());
             CHECK(pumpUntil(drv, app, [&]() {
