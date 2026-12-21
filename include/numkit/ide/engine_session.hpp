@@ -192,8 +192,26 @@ public:
     [[nodiscard]] keel::ArrayRef<WireFigureSummary> figures() const noexcept { return m_figures; }
     [[nodiscard]] keel::i32 currentFigureId() const noexcept { return m_currentFigureId; }
     [[nodiscard]] bool isFigureListReady() const noexcept { return m_connected && m_figureListLoaded; }
+    struct PushedFigureViewEntry {
+        keel::i32 fig_node_id = -1;
+        keel::u64 fig_generation = 0u;
+        keel::u64 push_seq = 0u;
+        keel::Arc<FigureViewResponse> view{};
+    };
+
+    [[nodiscard]] const PushedFigureViewEntry* findPushedFigureView(keel::i32 fig_id) const noexcept;
+    [[nodiscard]] keel::u64 pushedFigureViewRevision() const noexcept { return m_pushedFigureViewRev; }
     [[nodiscard]] keel::u64 figureSceneGeneration() const noexcept { return m_figureSceneGen; }
     [[nodiscard]] keel::u64 figureListRevision() const noexcept { return m_figureListRev; }
+    /// Monotonic raise counter from the worker's `GraphicsScene`.
+    /// @return Current figure-raise serial number.
+    [[nodiscard]] keel::u64 figureRaiseSerial() const noexcept { return m_figureRaiseSerial; }
+    /// Node ID of the most recently raised visible figure.
+    /// @return Raised Figure node ID, or `-1` if none.
+    [[nodiscard]] keel::i32 raisedFigureId() const noexcept { return m_raisedFigureId; }
+    /// Whether the most recent visible figure raise requested force-showing a closed viewer (`shg`).
+    /// @return True if the last figure raise should surface even when auto-open is disabled.
+    [[nodiscard]] bool raisedFigureForceShow() const noexcept { return m_raisedForceShow; }
 
     void clearTranscript() noexcept {
         m_console.Clear();
@@ -288,6 +306,12 @@ private:
     keel::u64 m_scriptErrorSeq = 0u;
     keel::u64 m_figureSceneGen = 0u;
     keel::u64 m_figureListRev = 0u;
+    keel::u64 m_figureRaiseSerial = 0u;
+    keel::i32 m_raisedFigureId = -1;
+    bool m_raisedForceShow = false;
+    keel::u64 m_pushedFigureViewRev = 0u;
+    keel::u64 m_receivedPushSeq = 0u;
+    keel::u64 m_pendingAckPushSeq = 0u;
     keel::i32 m_currentFigureId = -1;
     bool m_figureListLoaded = false;
     keel::u32 m_awaitFigureListReqId = 0u;
@@ -311,6 +335,7 @@ private:
     DebugStateResponse m_debugState{};
     keel::Array<WorkspaceVarEntry> m_workspace{};
     keel::Array<WireFigureSummary> m_figures{};
+    keel::Array<PushedFigureViewEntry> m_pushedFigureViews{};
 
     keel::Array<PendingTile> m_pendingTiles{};
     keel::Array<PendingStats> m_pendingStats{};

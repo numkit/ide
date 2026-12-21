@@ -341,7 +341,10 @@ private:
     bool m_autoOpenPausedFile = true;
     keel::u64 m_lastAutoOpenedDebugRev = 0u;
     keel::u64 m_lastFigureListRev = 0u;
+    keel::u64 m_lastObservedFigPushRev = 0u;
+    keel::u64 m_lastObservedFigSceneGen = 0u;
     keel::usize m_lastKnownFigureCount = 0u;
+    keel::u64 m_lastHandledRaiseSerial = 0u;
 
     keel::String m_sessionFilePath{};
     keel::i32 m_lastWindowWidth = 1440;

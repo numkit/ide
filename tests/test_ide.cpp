@@ -8984,8 +8984,8 @@ int main() {
                 }
             }
 
-            // Re-running a script into the same figure(1) invalidates stale baseline & palette override,
-            // and FitCLim tight-stretches uint8 image color limits independently from SetCLimAuto.
+            // Re-running a script into the same figure(1) preserves figure-level Line Palette via DefaultAxesColorOrder
+            // while keeping explicit colors ('g-o', 'b-s', 'm-^') exact; clf('reset') clears theme & palette.
             {
                 guikit::plot::FigureStylePatch pal_p;
                 pal_p.op = guikit::plot::FigurePatchOp::SetSeriesPalette;
@@ -9001,7 +9001,8 @@ int main() {
                 FigureViewResponse w3;
                 guikit::plot::FigureSceneView s3;
                 CHECK(fetchScene(w3, s3, a3));
-                CHECK(!s3.hasCustomSeriesPalette);
+                CHECK(s3.hasCustomSeriesPalette);
+                CHECK(s3.seriesPalette == guikit::plot::SeriesPalette::Monochrome);
                 CHECK(s3.axes.size() == 1u);
                 if (s3.axes.size() == 1u && !s3.axes[0u].series.empty()) {
                     const guikit::Color cg = s3.axes[0u].series[0u].color;
@@ -9026,6 +9027,7 @@ int main() {
                     FigureViewResponse w4;
                     guikit::plot::FigureSceneView s4;
                     CHECK(fetchScene(w4, s4, a4));
+                    CHECK(!s4.hasCustomSeriesPalette);
                     CHECK(s4.axes.size() == 1u && s4.axes[0u].series.size() >= 2u);
                     if (s4.axes.size() == 1u && s4.axes[0u].series.size() >= 2u) {
                         CHECK(s4.axes[0u].xLo <= 1.0 + 1e-6 && s4.axes[0u].xHi >= 5.0 - 1e-6);
@@ -9035,7 +9037,8 @@ int main() {
                     }
                 }
 
-                // Re-plotting WITHOUT clf (after hold off) also clears custom palette & refreshes baseline
+                // Re-plotting WITHOUT clf (after hold off) preserves custom figure palette for auto-colored lines
+                // while explicit 'm-^' stays magenta; clf('reset') clears theme & palette.
                 {
                     guikit::plot::FigureStylePatch pal_p2;
                     pal_p2.op = guikit::plot::FigurePatchOp::SetSeriesPalette;
@@ -9051,12 +9054,35 @@ int main() {
                     FigureViewResponse w_noclf;
                     guikit::plot::FigureSceneView s_noclf;
                     CHECK(fetchScene(w_noclf, s_noclf, a_noclf));
-                    CHECK(!s_noclf.hasCustomSeriesPalette);
+                    CHECK(s_noclf.hasCustomSeriesPalette);
                     CHECK(s_noclf.axes.size() == 1u && !s_noclf.axes[0u].series.empty());
                     if (s_noclf.axes.size() == 1u && !s_noclf.axes[0u].series.empty()) {
                         const guikit::Color cm = s_noclf.axes[0u].series[0u].color;
                         CHECK(cm.r == 255u && cm.g == 0u && cm.b == 255u);
                     }
+
+                    // Auto-colored line after clf inherits HighContrast color[0] = (0, 68, 136)
+                    keel::discard(fp_app.session().eval("clf; plot(1:4, [1 2 3 4]);", true));
+                    CHECK(pumpUntil(fp_drv, fp_app, [&]() { return !fp_app.session().isBusy(); }, 8000ULL));
+                    keel::Arena a_auto(256u * 1024u);
+                    FigureViewResponse w_auto;
+                    guikit::plot::FigureSceneView s_auto;
+                    CHECK(fetchScene(w_auto, s_auto, a_auto));
+                    CHECK(s_auto.hasCustomSeriesPalette);
+                    if (s_auto.axes.size() == 1u && !s_auto.axes[0u].series.empty()) {
+                        const guikit::Color ca = s_auto.axes[0u].series[0u].color;
+                        CHECK(ca.r == 0u && ca.g == 68u && ca.b == 136u);
+                    }
+
+                    // clf('reset') wipes both custom palette and theme metadata
+                    keel::discard(fp_app.session().eval("clf('reset'); plot(1:4, [1 2 3 4]);", true));
+                    CHECK(pumpUntil(fp_drv, fp_app, [&]() { return !fp_app.session().isBusy(); }, 8000ULL));
+                    keel::Arena a_rst(256u * 1024u);
+                    FigureViewResponse w_rst;
+                    guikit::plot::FigureSceneView s_rst;
+                    CHECK(fetchScene(w_rst, s_rst, a_rst));
+                    CHECK(!s_rst.hasCustomSeriesPalette);
+                    CHECK(s_rst.canvasTheme == guikit::plot::FigureCanvasTheme::Default);
                 }
 
                 // FitCLim vs SetCLimAuto on uint8 image [40..180]
@@ -9419,8 +9445,218 @@ int main() {
         g_app.session().stop();
     }
 
+    // ── Scenario 43: Zero-RTT pushed FigureViewResp adoption & FigureFrameAckReq credit ack ──
+    {
+        keel::println("[TEST] Scenario 43: Zero-RTT pushed FigureViewResp adoption and ack...");
+        auto pair_res = keel::ipc::IpcChannel::create_pair({.magic = kIdeMagic});
+        CHECK(pair_res.is_ok());
+        if (pair_res.is_ok()) {
+            keel::ipc::IpcChannel server = keel::move(pair_res.value().second);
+            keel::ipc::IpcChannel client = keel::move(pair_res.value().first);
+
+            auto sess_ptr = keel::make_unique<EngineSession>();
+            EngineSession& sess = *sess_ptr;
+            sess.attachChannel(keel::move(client));
+
+            FigureListResponse fl;
+            fl.scene_generation = 7u;
+            fl.current_figure_id = 42;
+            WireFigureSummary ws;
+            ws.node_id = 42;
+            ws.number = 1;
+            ws.generation = 3u;
+            ws.visible = true;
+            ws.axes_count = 1u;
+            ws.display_title = keel::String::from("Figure 1: Live");
+            fl.figures.push_back(keel::move(ws));
+            auto flf = encode_figure_list_resp(0u, fl);
+            CHECK(flf.is_ok() && server.send(flf.value()).is_ok());
+
+            auto vr_ptr = keel::make_unique<FigureViewResponse>();
+            vr_ptr->ok = true;
+            vr_ptr->fig_node_id = 42;
+            vr_ptr->fig_number = 1;
+            vr_ptr->scene_generation = 7u;
+            vr_ptr->display_title = keel::String::from("Figure 1: Live");
+            auto vrf = encode_figure_view_resp(0u, *vr_ptr);
+            CHECK(vrf.is_ok() && server.send(vrf.value()).is_ok());
+
+            sess.poll();
+            CHECK(sess.pushedFigureViewRevision() == 1u);
+            const auto* pushed = sess.findPushedFigureView(42);
+            CHECK(pushed != nullptr && pushed->view && pushed->view->scene_generation == 7u);
+
+            // Confirm EngineSession::poll() sent FigureFrameAckReq with pushed seq 1.
+            bool saw_ack = false;
+            for (keel::usize i = 0u; i < 8u; ++i) {
+                auto rx = server.try_recv();
+                if (!rx.is_ok() || !rx.value().has_value()) break;
+                const auto& fr = rx.value().value();
+                if (static_cast<IdeMsgType>(fr.msg_type) == IdeMsgType::FigureFrameAckReq) {
+                    auto ack = decode_figure_frame_ack_req(fr.bytes());
+                    CHECK(ack.is_ok() && ack.value() == 1u);
+                    saw_ack = true;
+                }
+            }
+            CHECK(saw_ack);
+
+            // Confirm EngineFigureHost adopts pushed frame zero-copy without sending QueryFigureViewReq.
+            auto host_ptr = keel::make_unique<EngineFigureHost>();
+            EngineFigureHost& host = *host_ptr;
+            host.bindSession(&sess);
+            keel::Arena arena(64u * 1024u);
+            guikit::plot::FigureSceneView scene{};
+            CHECK(host.TryGetFigureScene(42, 3u, arena, scene));
+            CHECK(scene.figNodeId == 42 && scene.sceneGeneration == 7u);
+
+            bool saw_redundant_query = false;
+            for (keel::usize i = 0u; i < 4u; ++i) {
+                auto rx = server.try_recv();
+                if (!rx.is_ok() || !rx.value().has_value()) break;
+                if (static_cast<IdeMsgType>(rx.value().value().msg_type) == IdeMsgType::QueryFigureViewReq) {
+                    saw_redundant_query = true;
+                }
+            }
+            CHECK(!saw_redundant_query);
+            sess.stop();
+        }
+    }
+
+    // ── Scenario 44: Deterministic raise-serial auto-open ignores drawnow updates & honors figure(h) ──
+    {
+        keel::println("[TEST] Scenario 44: Raise-serial autoOpenNewFigures semantics...");
+        auto pair_res = keel::ipc::IpcChannel::create_pair({.magic = kIdeMagic});
+        CHECK(pair_res.is_ok());
+        if (pair_res.is_ok()) {
+            keel::ipc::IpcChannel server = keel::move(pair_res.value().second);
+            keel::ipc::IpcChannel client = keel::move(pair_res.value().first);
+
+            IdeApp a_app;
+            guikit::TestDriver a_drv({1280.0f, 800.0f});
+            a_drv.Mount([&](guikit::Context& ui) {
+                a_app.render(ui, nullptr, "Headless Test");
+            }, 2u);
+
+            a_app.session().attachChannel(keel::move(client));
+            a_app.setFiguresMode(IdeSurfaceMode::ModalDialog);
+            a_app.setAutoOpenFigures(true);
+
+            auto pushList = [&](keel::u64 scene_gen,
+                                keel::i32 cur_id,
+                                keel::u64 raise_serial,
+                                keel::i32 raised_id,
+                                keel::ArrayRef<keel::i32> fig_ids,
+                                bool force_show = false) {
+                FigureListResponse fl;
+                fl.scene_generation = scene_gen;
+                fl.current_figure_id = cur_id;
+                fl.figure_raise_serial = raise_serial;
+                fl.raised_figure_id = raised_id;
+                fl.raised_force_show = force_show;
+                for (keel::usize i = 0u; i < fig_ids.size(); ++i) {
+                    WireFigureSummary ws;
+                    ws.node_id = fig_ids[i];
+                    ws.number = keel::as<keel::i32>(i + 1u);
+                    ws.generation = scene_gen;
+                    ws.visible = true;
+                    ws.axes_count = 2u;
+                    ws.display_title = keel::format("Figure {}", i + 1u);
+                    fl.figures.push_back(keel::move(ws));
+                }
+                auto flf = encode_figure_list_resp(0u, fl);
+                CHECK(flf.is_ok() && server.send(flf.value()).is_ok());
+            };
+
+            // 1. New Figure 101 raised (raise_serial=1) -> modal auto-opens on 101.
+            const keel::i32 figs1[] = {101};
+            pushList(1u, 101, 1u, 101, keel::ArrayRef<keel::i32>(figs1, 1u));
+            a_drv.Settle(2u);
+            CHECK(a_app.figuresModal().isOpen());
+            CHECK(a_app.figuresModal().view().activeFigureId() == 101);
+
+            // 2. drawnow updates (raise_serial still 1) must NOT reset focused subplot.
+            a_app.figuresModal().view().focusSubplot(202);
+            pushList(2u, 101, 1u, 101, keel::ArrayRef<keel::i32>(figs1, 1u));
+            a_drv.Settle(2u);
+            CHECK(a_app.figuresModal().isOpen());
+            CHECK(a_app.figuresModal().view().focusedAxesId() == 202);
+
+            // 3. User closes modal -> drawnow updates (raise_serial still 1) must NOT reopen it.
+            a_app.figuresModal().close();
+            a_drv.Settle(2u);
+            CHECK(!a_app.figuresModal().isOpen());
+            pushList(3u, 101, 1u, 101, keel::ArrayRef<keel::i32>(figs1, 1u));
+            pushList(4u, 101, 1u, 101, keel::ArrayRef<keel::i32>(figs1, 1u));
+            a_drv.Settle(2u);
+            CHECK(!a_app.figuresModal().isOpen());
+
+            // 4. Explicit figure(101) / shg re-raises existing Figure 101 (raise_serial=2) -> modal re-opens!
+            pushList(5u, 101, 2u, 101, keel::ArrayRef<keel::i32>(figs1, 1u));
+            a_drv.Settle(2u);
+            CHECK(a_app.figuresModal().isOpen());
+            CHECK(a_app.figuresModal().view().activeFigureId() == 101);
+
+            // 5. New Figure 102 is created & raised (raise_serial=3) -> modal switches to 102.
+            const keel::i32 figs2[] = {101, 102};
+            pushList(6u, 102, 3u, 102, keel::ArrayRef<keel::i32>(figs2, 2u));
+            a_drv.Settle(2u);
+            CHECK(a_app.figuresModal().isOpen());
+            CHECK(a_app.figuresModal().view().activeFigureId() == 102);
+
+            // 6. Auto-open OFF: closed modal stays closed on figure(101), opens on shg (force_show=true),
+            //    and already-open modal still switches to figure(102).
+            a_app.figuresModal().close();
+            a_app.setAutoOpenFigures(false);
+            a_drv.Settle(2u);
+            CHECK(!a_app.figuresModal().isOpen());
+
+            pushList(7u, 101, 4u, 101, keel::ArrayRef<keel::i32>(figs2, 2u), /*force_show=*/false);
+            a_drv.Settle(2u);
+            CHECK(!a_app.figuresModal().isOpen());
+
+            pushList(8u, 101, 5u, 101, keel::ArrayRef<keel::i32>(figs2, 2u), /*force_show=*/true);
+            a_drv.Settle(2u);
+            CHECK(a_app.figuresModal().isOpen());
+            CHECK(a_app.figuresModal().view().activeFigureId() == 101);
+
+            pushList(9u, 102, 6u, 102, keel::ArrayRef<keel::i32>(figs2, 2u), /*force_show=*/false);
+            a_drv.Settle(2u);
+            CHECK(a_app.figuresModal().isOpen());
+            CHECK(a_app.figuresModal().view().activeFigureId() == 102);
+
+            // 7. Focused subplot cleanly clears when clf replaces subplots with new axes NodeIds.
+            auto pushTwoAxesView = [&](keel::i32 fig_id, keel::u64 gen, keel::i32 id_a, keel::i32 id_b) {
+                FigureViewResponse vr;
+                vr.ok = true;
+                vr.fig_node_id = fig_id;
+                vr.fig_number = 2;
+                vr.scene_generation = gen;
+                WireAxesData ax_a; ax_a.node_id = id_a; ax_a.pos_left = 0.1; ax_a.pos_bottom = 0.55; ax_a.pos_width = 0.8; ax_a.pos_height = 0.35;
+                WireAxesData ax_b; ax_b.node_id = id_b; ax_b.pos_left = 0.1; ax_b.pos_bottom = 0.1;  ax_b.pos_width = 0.8; ax_b.pos_height = 0.35;
+                vr.axes.push_back(keel::move(ax_a));
+                vr.axes.push_back(keel::move(ax_b));
+                auto vrf = encode_figure_view_resp(0u, vr);
+                CHECK(vrf.is_ok() && server.send(vrf.value()).is_ok());
+            };
+            pushTwoAxesView(102, 9u, 201, 202);
+            a_drv.Settle(2u);
+            a_app.figuresModal().view().focusSubplot(202);
+            CHECK(a_app.figuresModal().view().isSubplotFocused());
+            CHECK(a_app.figuresModal().view().focusedAxesId() == 202);
+
+            pushTwoAxesView(102, 10u, 301, 302);
+            pushList(10u, 102, 6u, 102, keel::ArrayRef<keel::i32>(figs2, 2u), /*force_show=*/false);
+            a_drv.Settle(3u);
+            CHECK(!a_app.figuresModal().view().isSubplotFocused());
+            CHECK(a_app.figuresModal().view().focusedAxesId() == -1);
+
+            a_app.figuresModal().close();
+            a_app.session().stop();
+        }
+    }
+
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 42 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 44 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

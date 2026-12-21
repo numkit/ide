@@ -160,6 +160,8 @@ int main(int argc, char* argv[]) {
     };
 
     keel::String last_title = keel::String::from("NumKit Figures");
+    keel::u64 last_fig_push_rev = 0u;
+    keel::u64 last_fig_scene_gen = 0u;
 
     const keel::i32 rc = app.Run([&](guikit::Context& ui) {
         keel::usize ci = 0u;
@@ -211,6 +213,12 @@ int main(int argc, char* argv[]) {
         });
 
         session.poll();
+        if (session.pushedFigureViewRevision() != last_fig_push_rev ||
+            session.figureSceneGeneration() != last_fig_scene_gen) {
+            last_fig_push_rev = session.pushedFigureViewRevision();
+            last_fig_scene_gen = session.figureSceneGeneration();
+            ui.RequestRepaint(1);
+        }
 
         const keel::String cur_title = fig_view.buildWindowTitle();
         if (cur_title != last_title) {

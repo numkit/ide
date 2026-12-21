@@ -357,5 +357,8 @@ if(NUMKIT_IDE_BUILD_TESTS)
             "numkit/core/standard_engine.hpp"
             "numkit/value/value.hpp"
     )
+    if(MSVC)
+        target_link_options(test_ide PRIVATE /STACK:4194304)
+    endif()
     add_test(NAME test_ide COMMAND test_ide)
 endif()

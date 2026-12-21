@@ -1001,6 +1001,8 @@ bool IdeApp::startEngine(keel::StringRef explicit_exe, EngineSession::WakeFn ui_
     }
     auto res = m_session.start(m_exeHint.as_ref(), keel::move(wake_copy));
     if (res.is_ok()) {
+        m_lastHandledRaiseSerial = 0u;
+        m_lastKnownFigureCount = 0u;
         m_filesystem.refresh();
         m_filesystemModal.refresh();
         if (m_companion.clientCount() > 0u) {
@@ -1672,27 +1674,64 @@ void IdeApp::autoOpenNewFigures() {
     m_lastFigureListRev = rev;
 
     const auto figs = m_session.figures();
-    const keel::usize prev_count = m_lastKnownFigureCount;
     m_lastKnownFigureCount = figs.size();
 
+    const keel::u64 raise_serial = m_session.figureRaiseSerial();
+    if (raise_serial < m_lastHandledRaiseSerial) {
+        // Engine restarted or restored an earlier checkpoint.
+        m_lastHandledRaiseSerial = 0u;
+    }
     if (figs.empty()) {
+        m_lastHandledRaiseSerial = raise_serial;
         return;
     }
+    if (raise_serial == m_lastHandledRaiseSerial) {
+        return;
+    }
+    m_lastHandledRaiseSerial = raise_serial;
 
-    if (!m_autoOpenFigures) {
+    const bool force_show = m_session.raisedFigureForceShow();
+
+    keel::i32 target_fig_id = m_session.raisedFigureId();
+    bool target_visible = false;
+    for (keel::usize i = 0u; i < figs.size(); ++i) {
+        if (figs[i].node_id == target_fig_id && figs[i].visible) {
+            target_visible = true;
+            break;
+        }
+    }
+    if (!target_visible) {
+        target_fig_id = m_session.currentFigureId();
+        for (keel::usize i = 0u; i < figs.size(); ++i) {
+            if (figs[i].node_id == target_fig_id && figs[i].visible) {
+                target_visible = true;
+                break;
+            }
+        }
+    }
+    if (!target_visible || target_fig_id <= 0) {
         return;
     }
 
     switch (m_figuresMode) {
-        case IdeSurfaceMode::SeparateWindow:
-            if (figs.size() > prev_count ||
-                (m_figuresChildren.empty() && !m_companion.hasConnectedRole(IdeCompanionRole::Figures))) {
-                keel::discard(openFiguresWindow(m_session.currentFigureId(), -1, false, /*allow_reuse=*/true));
+        case IdeSurfaceMode::SeparateWindow: {
+            const bool window_open = m_companion.hasConnectedRole(IdeCompanionRole::Figures) ||
+                                     !m_figuresChildren.empty() ||
+                                     m_figuresSpawnPending;
+            if (m_autoOpenFigures || force_show || window_open) {
+                keel::discard(openFiguresWindow(target_fig_id, -1, false, /*allow_reuse=*/true));
             }
             break;
+        }
         case IdeSurfaceMode::ModalDialog:
         default:
-            m_figuresModal.openFigure(m_session.currentFigureId());
+            if (m_autoOpenFigures || force_show || m_figuresModal.isOpen()) {
+                if (!m_figuresModal.isOpen() ||
+                    m_figuresModal.view().isOverview() ||
+                    m_figuresModal.view().activeFigureId() != target_fig_id) {
+                    m_figuresModal.openFigure(target_fig_id);
+                }
+            }
             break;
     }
 }
@@ -2203,6 +2242,12 @@ void IdeApp::render(
     }
     syncWorkspaceStatsScope();
     m_session.poll();
+    if (m_session.pushedFigureViewRevision() != m_lastObservedFigPushRev ||
+        m_session.figureSceneGeneration() != m_lastObservedFigSceneGen) {
+        m_lastObservedFigPushRev = m_session.pushedFigureViewRevision();
+        m_lastObservedFigSceneGen = m_session.figureSceneGeneration();
+        ui.RequestRepaint(1);
+    }
     m_editor.syncBreakpointsIfNeeded(m_session);
     if (m_session.telemetryRevision() != m_lastObservedTelemetryRev) {
         m_lastObservedTelemetryRev = m_session.telemetryRevision();

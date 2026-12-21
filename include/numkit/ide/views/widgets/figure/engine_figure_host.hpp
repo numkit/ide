@@ -105,6 +105,7 @@ private:
         keel::i32 fig_node_id = -1;
         keel::u64 synced_fig_gen = 0u;
         keel::u64 synced_scene_gen = 0u;
+        keel::u64 adopted_push_seq = 0u;
         bool query_pending = false;
         bool queued_refresh = false;
         bool queued_include_overrides = false;
@@ -114,6 +115,14 @@ private:
         keel::u32 viewport_h = 640u;
         keel::Array<WireAxesViewOverride> overrides{};
         FigureViewResponse wire_data{};
+        keel::Arc<FigureViewResponse> shared_wire_data{};
+
+        [[nodiscard]] const FigureViewResponse* activeWire() const noexcept {
+            if (shared_wire_data) {
+                return shared_wire_data.get();
+            }
+            return has_data ? &wire_data : nullptr;
+        }
     };
 
     [[nodiscard]] CachedFigureEntry* findOrCreateEntry(keel::i32 fig_id);

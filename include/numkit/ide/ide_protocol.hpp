@@ -51,6 +51,7 @@ enum class IdeMsgType : keel::u16 {
     ModifySearchPathReq = 27u,
     SetTelemetryReq = 28u,
     SyncBreakpointsReq = 29u,
+    FigureFrameAckReq = 30u,
 
     // Responses & Push Events (Engine -> Client)
     PongResp = 101u,
@@ -2149,6 +2150,7 @@ enum class FigureInteractKind : keel::u8 {
     ClearFigure = 8u,
     CloseFigure = 9u,
     ApplyStylePatch = 10u,
+    ActivateFigure = 11u,
 };
 
 enum class FigureExportFormat : keel::u8 {
@@ -2186,6 +2188,9 @@ struct WireFigureSummary {
 struct FigureListResponse {
     keel::u64 scene_generation = 0u;
     keel::i32 current_figure_id = -1;
+    keel::u64 figure_raise_serial = 0u;
+    keel::i32 raised_figure_id = -1;
+    bool raised_force_show = false;
     keel::Array<WireFigureSummary> figures{};
 };
 
@@ -3152,6 +3157,8 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
     keel::ipc::WireWriter w(alloc);
     w.write_u64(resp.scene_generation);
     w.write_i32(resp.current_figure_id);
+    w.write_u64(resp.figure_raise_serial);
+    w.write_i32(resp.raised_figure_id);
     w.write_u32(keel::as<keel::u32>(resp.figures.size()));
     for (keel::usize i = 0u; i < resp.figures.size(); ++i) {
         const WireFigureSummary& f = resp.figures[i];
@@ -3164,6 +3171,7 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
         w.write_str(f.name.as_ref());
         w.write_str(f.display_title.as_ref());
     }
+    w.write_bool(resp.raised_force_show);
     return w.finish_frame(keel::to_underlying(IdeMsgType::FigureListResp), req_id);
 }
 
@@ -3175,6 +3183,8 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
     FigureListResponse out;
     KEEL_TRY_ASSIGN(out.scene_generation, r.read_u64());
     KEEL_TRY_ASSIGN(out.current_figure_id, r.read_i32());
+    KEEL_TRY_ASSIGN(out.figure_raise_serial, r.read_u64());
+    KEEL_TRY_ASSIGN(out.raised_figure_id, r.read_i32());
     KEEL_TRY_ASSIGN(const keel::u32 n, r.read_u32());
     if (n > 4096u) {
         return keel::Error{keel::ErrorCode::InvalidData, 0};
@@ -3194,6 +3204,9 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
         f.name = keel::String::from(nm, alloc);
         f.display_title = keel::String::from(dt, alloc);
         out.figures.push_back(keel::move(f));
+    }
+    if (!r.eof()) {
+        KEEL_TRY_ASSIGN(out.raised_force_show, r.read_bool());
     }
     return out;
 }
@@ -3537,7 +3550,7 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
     keel::ipc::WireReader r(payload);
     FigureInteractRequest req;
     KEEL_TRY_ASSIGN(const keel::u8 kr, r.read_u8());
-    if (kr > keel::to_underlying(FigureInteractKind::ApplyStylePatch)) {
+    if (kr > keel::to_underlying(FigureInteractKind::ActivateFigure)) {
         return keel::Error{keel::ErrorCode::InvalidData, 0};
     }
     req.kind = static_cast<FigureInteractKind>(kr);
@@ -3885,6 +3898,25 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
     KEEL_TRY_ASSIGN(evt.has_gpu, r.read_bool());
     KEEL_TRY_ASSIGN(evt.gpu_percent, r.read_f32());
     return evt;
+}
+
+// ── FigureFrameAckReq ────────────────────────────────────────────────────────
+
+[[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_figure_frame_ack_req(
+    keel::u32 req_id,
+    keel::u64 acked_push_seq,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireWriter w(alloc);
+    w.write_u64(acked_push_seq);
+    return w.finish_frame(keel::to_underlying(IdeMsgType::FigureFrameAckReq), req_id);
+}
+
+[[nodiscard]] inline keel::Result<keel::u64> decode_figure_frame_ack_req(
+    keel::ByteRef payload
+) noexcept {
+    keel::ipc::WireReader r(payload);
+    return r.read_u64();
 }
 
 } // namespace numkit::ide

@@ -353,7 +353,13 @@ keel::Result<void> EngineSession::start(keel::StringRef numkit_exe_path, WakeFn 
     m_hasStartedOnce = true;
     m_workspace.clear();
     m_figures.clear();
+    m_pushedFigureViews.clear();
+    m_receivedPushSeq = 0u;
+    m_pendingAckPushSeq = 0u;
     m_currentFigureId = -1;
+    m_figureRaiseSerial = 0u;
+    m_raisedFigureId = -1;
+    m_raisedForceShow = false;
     m_figureListLoaded = false;
     m_awaitFigureListReqId = 0u;
     ++m_workspaceGen;
@@ -487,6 +493,9 @@ void EngineSession::stop() noexcept {
     m_telemetry = {};
     ++m_telemetryRev;
     m_pendingEvalScriptFile.clear();
+    m_pushedFigureViews.clear();
+    m_receivedPushSeq = 0u;
+    m_pendingAckPushSeq = 0u;
     m_clientEndpoint.clear();
     m_debugState = {};
     m_lastScriptErrorResp = {};
@@ -505,7 +514,13 @@ void EngineSession::stop() noexcept {
     m_pendingFigureInteracts.clear();
     m_pendingFigureExports.clear();
     m_figures.clear();
+    m_pushedFigureViews.clear();
+    m_receivedPushSeq = 0u;
+    m_pendingAckPushSeq = 0u;
     m_currentFigureId = -1;
+    m_figureRaiseSerial = 0u;
+    m_raisedFigureId = -1;
+    m_raisedForceShow = false;
     m_figureListLoaded = false;
     m_awaitFigureListReqId = 0u;
 }
@@ -590,7 +605,13 @@ void EngineSession::handleDisconnect(keel::StringRef reason) {
     m_telemetry = {};
     ++m_telemetryRev;
     m_pendingEvalScriptFile.clear();
+    m_pushedFigureViews.clear();
+    m_receivedPushSeq = 0u;
+    m_pendingAckPushSeq = 0u;
     m_clientEndpoint.clear();
+    m_figureRaiseSerial = 0u;
+    m_raisedFigureId = -1;
+    m_raisedForceShow = false;
     if (m_debugState.paused) {
         m_debugState = {};
         ++m_debugRev;
@@ -838,6 +859,8 @@ keel::u32 EngineSession::resetWorkspace() {
     m_lastScriptErrorResp = {};
     m_lastScriptErrorResp.ok = true;
     m_lastScriptErrorFile.clear();
+    m_pushedFigureViews.clear();
+    m_pendingAckPushSeq = 0u;
     ++m_scriptErrorSeq;
     const keel::u32 id = nextReqId();
     if (!m_channel.send(keel::to_underlying(IdeMsgType::ResetWorkspaceReq), id).is_ok()) {
@@ -1532,6 +1555,22 @@ void EngineSession::poll() {
             break;
         }
     }
+    if (m_connected && m_pendingAckPushSeq != 0u) {
+        auto ack = encode_figure_frame_ack_req(nextReqId(), m_pendingAckPushSeq);
+        if (ack.is_ok()) {
+            keel::discard(m_channel.send(ack.value()));
+        }
+        m_pendingAckPushSeq = 0u;
+    }
+}
+
+const EngineSession::PushedFigureViewEntry* EngineSession::findPushedFigureView(keel::i32 fig_id) const noexcept {
+    for (keel::usize i = 0u; i < m_pushedFigureViews.size(); ++i) {
+        if (m_pushedFigureViews[i].fig_node_id == fig_id) {
+            return &m_pushedFigureViews[i];
+        }
+    }
+    return nullptr;
 }
 
 void EngineSession::recordCompletedEvalOutcome(EvalResponse resp, keel::String cur_script_file) {
@@ -1915,8 +1954,30 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
             if (fl.is_ok()) {
                 m_figureSceneGen = fl.value().scene_generation;
                 m_currentFigureId = fl.value().current_figure_id;
+                m_figureRaiseSerial = fl.value().figure_raise_serial;
+                m_raisedFigureId = fl.value().raised_figure_id;
+                m_raisedForceShow = fl.value().raised_force_show;
                 m_figures = keel::move(fl.value().figures);
                 ++m_figureListRev;
+                keel::usize pi = 0u;
+                while (pi < m_pushedFigureViews.size()) {
+                    bool alive = false;
+                    for (keel::usize fi = 0u; fi < m_figures.size(); ++fi) {
+                        if (m_figures[fi].node_id == m_pushedFigureViews[pi].fig_node_id) {
+                            if (m_pushedFigureViews[pi].view &&
+                                m_pushedFigureViews[pi].view->scene_generation == m_figureSceneGen) {
+                                m_pushedFigureViews[pi].fig_generation = m_figures[fi].generation;
+                            }
+                            alive = true;
+                            break;
+                        }
+                    }
+                    if (!alive) {
+                        m_pushedFigureViews.swap_remove(pi);
+                    } else {
+                        ++pi;
+                    }
+                }
                 if (m_awaitFigureListReqId == 0u || frame.request_id == m_awaitFigureListReqId) {
                     m_figureListLoaded = true;
                     m_awaitFigureListReqId = 0u;
@@ -1928,6 +1989,37 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
             break;
         }
         case IdeMsgType::FigureViewResp: {
+            if (frame.request_id == 0u) {
+                auto vr = decode_figure_view_resp(frame.bytes());
+                if (vr.is_ok() && vr.value().ok && vr.value().fig_node_id > 0) {
+                    const keel::i32 fid = vr.value().fig_node_id;
+                    keel::u64 fig_gen = 0u;
+                    for (keel::usize fi = 0u; fi < m_figures.size(); ++fi) {
+                        if (m_figures[fi].node_id == fid) {
+                            fig_gen = m_figures[fi].generation;
+                            break;
+                        }
+                    }
+                    const keel::u64 seq = ++m_receivedPushSeq;
+                    keel::Arc<FigureViewResponse> arc = keel::make_arc<FigureViewResponse>(keel::move(vr.value()));
+                    bool found = false;
+                    for (keel::usize pi = 0u; pi < m_pushedFigureViews.size(); ++pi) {
+                        if (m_pushedFigureViews[pi].fig_node_id == fid) {
+                            m_pushedFigureViews[pi].fig_generation = fig_gen;
+                            m_pushedFigureViews[pi].push_seq = seq;
+                            m_pushedFigureViews[pi].view = keel::move(arc);
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (!found) {
+                        m_pushedFigureViews.push_back(PushedFigureViewEntry{fid, fig_gen, seq, keel::move(arc)});
+                    }
+                    ++m_pushedFigureViewRev;
+                    m_pendingAckPushSeq = seq;
+                }
+                break;
+            }
             for (keel::usize i = 0u; i < m_pendingFigureViews.size(); ++i) {
                 if (m_pendingFigureViews[i].req_id == frame.request_id) {
                     FigureViewCallback cb = keel::move(m_pendingFigureViews[i].cb);

@@ -73,7 +73,7 @@ void EngineFigureHost::clearViewportOverrides(keel::i32 fig_id) noexcept {
 
 const FigureViewResponse* EngineFigureHost::cachedWireFigure(keel::i32 fig_id) const noexcept {
     if (const CachedFigureEntry* e = findEntry(fig_id)) {
-        return e->has_data ? &e->wire_data : nullptr;
+        return e->activeWire();
     }
     return nullptr;
 }
@@ -432,6 +432,7 @@ void EngineFigureHost::requestRefresh(CachedFigureEntry& entry, bool include_ove
                         }
                     }
                 }
+                e->shared_wire_data.reset();
                 e->wire_data = keel::move(resp);
                 e->has_data = true;
             }
@@ -468,7 +469,7 @@ void EngineFigureHost::sendInteract(keel::i32 fig_id, const FigureInteractReques
                     --ce->in_flight_interacts;
                 }
                 if (!refresh_list) {
-                    self->requestRefresh(*ce, false);
+                    self->requestRefresh(*ce, !ce->overrides.empty());
                 }
             }
         }
@@ -529,16 +530,27 @@ bool EngineFigureHost::TryGetFigureScene(
         return false;
     }
     CachedFigureEntry* e = findOrCreateEntry(figId);
+    if (const EngineSession::PushedFigureViewEntry* pushed = m_session->findPushedFigureView(figId);
+        pushed != nullptr && pushed->view && e->in_flight_interacts == 0u) {
+        if (pushed->push_seq != e->adopted_push_seq && pushed->view->scene_generation >= e->synced_scene_gen) {
+            e->shared_wire_data = pushed->view;
+            e->adopted_push_seq = pushed->push_seq;
+            e->has_data = true;
+            e->synced_scene_gen = pushed->view->scene_generation;
+            e->synced_fig_gen = (pushed->fig_generation > 0u) ? pushed->fig_generation : expectedGen;
+        }
+    }
     const keel::u64 curSceneGen = m_session->figureSceneGeneration();
     if (!e->has_data ||
         (e->in_flight_interacts == 0u &&
          (e->synced_fig_gen != expectedGen || e->synced_scene_gen != curSceneGen))) {
-        requestRefresh(*e, false);
+        requestRefresh(*e, !e->overrides.empty());
     }
-    if (!e->has_data) {
+    const FigureViewResponse* wire = e->activeWire();
+    if (wire == nullptr) {
         return false;
     }
-    outScene = projectWireFigure(e->wire_data, arena);
+    outScene = projectWireFigure(*wire, arena);
     return true;
 }
 
@@ -548,8 +560,10 @@ bool EngineFigureHost::TryGetCachedPreviewScene(
     guikit::plot::FigureSceneView& outScene
 ) {
     const CachedFigureEntry* e = findEntry(figId);
-    if (e == nullptr || !e->has_data) return false;
-    outScene = projectWireFigure(e->wire_data, arena);
+    if (e == nullptr) return false;
+    const FigureViewResponse* wire = e->activeWire();
+    if (wire == nullptr) return false;
+    outScene = projectWireFigure(*wire, arena);
     return true;
 }
 
@@ -692,16 +706,12 @@ void EngineFigureHost::ApplyStylePatch(keel::i32 figId, keel::i32 targetAxesId, 
 }
 
 void EngineFigureHost::SetActiveFigure(keel::i32 figId) {
-    if (m_session == nullptr || !m_session->isConnected()) return;
+    if (m_session == nullptr || !m_session->isConnected() || figId <= 0) return;
     if (figId == m_session->currentFigureId()) return;
-    const auto figs = m_session->figures();
-    for (keel::usize i = 0u; i < figs.size(); ++i) {
-        if (figs[i].node_id == figId) {
-            keel::discard(m_session->eval(keel::format("figure({});", figs[i].number), true));
-            keel::discard(m_session->requestFigureList());
-            return;
-        }
-    }
+    FigureInteractRequest req;
+    req.kind = FigureInteractKind::ActivateFigure;
+    req.fig_node_id = figId;
+    sendInteract(figId, req, true);
 }
 
 void EngineFigureHost::CreateFigure() {
