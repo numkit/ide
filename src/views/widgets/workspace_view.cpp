@@ -923,7 +923,7 @@ void WorkspaceView::render(
         .width = opts.width,
         .height = opts.height,
         .border = opts.border,
-        .surface = guikit::SurfaceRole::Flat,
+        .surface = guikit::SurfaceRole::Window,
         .clipChildren = true
     })) {
         // ── 1. Top Window Title Bar (identical in embedded modal & standalone CSD window) ─

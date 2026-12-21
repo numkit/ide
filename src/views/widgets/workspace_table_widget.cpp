@@ -4,10 +4,12 @@
 #include <guikit/display/heading.hpp>
 #include <guikit/display/text.hpp>
 #include <guikit/fields/input_field.hpp>
+#include <guikit/layout/column.hpp>
 #include <guikit/layout/row.hpp>
 #include <guikit/overlays/context_menu.hpp>
 #include <guikit/overlays/modal.hpp>
 #include <guikit/surfaces/card.hpp>
+#include <guikit/surfaces/header_bar.hpp>
 #include <guikit/surfaces/status_bar.hpp>
 #include <keel/format.h>
 #include <keel/math.h>
@@ -374,12 +376,27 @@ bool WorkspaceTableWidget::renderTable(
     if (m_renameOpen) {
         if (auto modal = guikit::Modal(ui, m_renameOpen)) {
             if (auto card = guikit::Card(ui, {
-                .gap = 10.0f,
-                .padding = guikit::Padding::All(16.0f),
+                .gap = 0.0f,
+                .padding = guikit::Padding::All(0.0f),
                 .width = 360.0f,
-                .surface = guikit::SurfaceRole::Raised
+                .surface = guikit::SurfaceRole::Window,
+                .clipChildren = true
             })) {
-                guikit::Heading(ui, {.label = ui.Format("Rename variable '{}'", m_renameTarget)});
+                if (auto hb = guikit::HeaderBar(ui, {
+                    .title = ui.Format("Rename variable '{}'", m_renameTarget),
+                    .showWindowTitle = false,
+                    .showWindowControls = false,
+                    .bindToWindow = false,
+                    .allowDrag = false,
+                    .allowDoubleClickMaximize = false,
+                    .size = guikit::UiSize::Sm
+                })) {
+                    hb.Spacer();
+                    if (hb.CaptionButton({.kind = guikit::WindowControlKind::Close, .tooltip = "Close (Esc)"})) {
+                        m_renameOpen = false;
+                    }
+                }
+                if (auto body = guikit::Column(ui, {.gap = 10.0f, .padding = guikit::Padding::All(14.0f), .width = guikit::SizeMode::Stretch})) {
 
                 const keel::StringRef trimmed_new = trimAsciiWs(m_renameNewName.as_ref());
                 const bool valid_ident = isValidMatlabIdentifierWs(trimmed_new);
@@ -432,6 +449,7 @@ bool WorkspaceTableWidget::renderTable(
                     }
                     m_renameOpen = false;
                     m_renameNeedsFocus = false;
+                }
                 }
             }
         }

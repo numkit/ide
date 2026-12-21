@@ -12,6 +12,7 @@
 #include <guikit/overlays/modal.hpp>
 #include <guikit/overlays/toast.hpp>
 #include <guikit/surfaces/card.hpp>
+#include <guikit/surfaces/header_bar.hpp>
 #include <guikit/text/text_util.hpp>
 #include <keel/bits.h>
 #include <keel/format.h>
@@ -554,12 +555,27 @@ void StructInspectorView::renderStructScalar(
     if (m_renameFieldOpen) {
         if (auto modal = guikit::Modal(ui, m_renameFieldOpen)) {
             if (auto card = guikit::Card(ui, {
-                .gap = 10.0f,
-                .padding = guikit::Padding::All(16.0f),
+                .gap = 0.0f,
+                .padding = guikit::Padding::All(0.0f),
                 .width = 360.0f,
-                .surface = guikit::SurfaceRole::Raised
+                .surface = guikit::SurfaceRole::Window,
+                .clipChildren = true
             })) {
-                guikit::Heading(ui, {.label = ui.Format("Rename field '{}'", m_renameTargetField)});
+                if (auto hb = guikit::HeaderBar(ui, {
+                    .title = ui.Format("Rename field '{}'", m_renameTargetField),
+                    .showWindowTitle = false,
+                    .showWindowControls = false,
+                    .bindToWindow = false,
+                    .allowDrag = false,
+                    .allowDoubleClickMaximize = false,
+                    .size = guikit::UiSize::Sm
+                })) {
+                    hb.Spacer();
+                    if (hb.CaptionButton({.kind = guikit::WindowControlKind::Close, .tooltip = "Close (Esc)"})) {
+                        m_renameFieldOpen = false;
+                    }
+                }
+                if (auto body = guikit::Column(ui, {.gap = 10.0f, .padding = guikit::Padding::All(14.0f), .width = guikit::SizeMode::Stretch})) {
                 const guikit::Response rn_res = guikit::InputField(ui, m_renameNewField, {
                     .placeholder = "New field name...",
                     .selectAllOnFocus = true
@@ -577,6 +593,7 @@ void StructInspectorView::renderStructScalar(
                     issueStructMutate(session, MutateKind::StructRenameField, root_name, path,
                                       m_renameTargetField.as_ref(), m_renameNewField.as_ref());
                     m_renameFieldOpen = false;
+                }
                 }
             }
         }

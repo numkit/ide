@@ -104,13 +104,10 @@ inline void renderIdeSurfaceHeaderBar(guikit::Context& ui, const IdeSurfaceHeade
 
         if (!opts.bind_to_window) {
             if (opts.show_popout_button) {
-                if (guikit::Button(ui, {
-                    .icon = guikit::Icon::ExternalLink(),
-                    .square = true,
+                if (hb.CaptionButton({
+                    .kind = guikit::WindowControlKind::PopOut,
                     .tooltip = opts.popout_tooltip,
-                    .disabled = opts.popout_disabled,
-                    .size = guikit::UiSize::Sm,
-                    .style = guikit::ButtonStyle::Ghost
+                    .disabled = opts.popout_disabled
                 })) {
                     if (opts.on_popout) {
                         opts.on_popout();
@@ -119,12 +116,10 @@ inline void renderIdeSurfaceHeaderBar(guikit::Context& ui, const IdeSurfaceHeade
             }
 
             if (opts.show_fullscreen_button) {
-                if (guikit::Button(ui, {
-                    .icon = opts.is_fullscreen ? guikit::Icon::Collapse() : guikit::Icon::Expand(),
-                    .square = true,
+                if (hb.CaptionButton({
+                    .kind = guikit::WindowControlKind::Maximize,
                     .tooltip = opts.is_fullscreen ? "Restore window size" : "Expand to full window",
-                    .size = guikit::UiSize::Sm,
-                    .style = guikit::ButtonStyle::Ghost
+                    .maximized = opts.is_fullscreen
                 })) {
                     if (opts.on_toggle_fullscreen) {
                         opts.on_toggle_fullscreen();
@@ -133,12 +128,9 @@ inline void renderIdeSurfaceHeaderBar(guikit::Context& ui, const IdeSurfaceHeade
             }
 
             if (opts.show_close_button) {
-                if (guikit::Button(ui, {
-                    .icon = guikit::Icon::Close(),
-                    .square = true,
-                    .tooltip = "Close (Esc)",
-                    .size = guikit::UiSize::Sm,
-                    .style = guikit::ButtonStyle::Ghost
+                if (hb.CaptionButton({
+                    .kind = guikit::WindowControlKind::Close,
+                    .tooltip = "Close (Esc)"
                 })) {
                     if (opts.on_close) {
                         opts.on_close();

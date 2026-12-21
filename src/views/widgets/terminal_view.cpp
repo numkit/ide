@@ -69,7 +69,7 @@ void TerminalView::render(
         .width = opts.width,
         .height = opts.height,
         .border = opts.border,
-        .surface = guikit::SurfaceRole::Flat,
+        .surface = guikit::SurfaceRole::Window,
         .clipChildren = true
     })) {
         // ── 1. Top Window / Modal HeaderBar (consistent with Filesystem, Workspace & Figures) ─

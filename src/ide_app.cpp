@@ -11,6 +11,7 @@
 #include <guikit/overlays/modal.hpp>
 #include <guikit/overlays/toast.hpp>
 #include <guikit/surfaces/card.hpp>
+#include <guikit/surfaces/header_bar.hpp>
 #include <keel/format.h>
 #include <keel/fs.h>
 #include <keel/hash.h>
@@ -2023,11 +2024,27 @@ void IdeApp::renderCloseConfirmModal(guikit::Context& ui, guikit::MainWindow* wi
         }
 
         if (auto card = guikit::Card(ui, {
-            .gap = 12.0f,
-            .padding = guikit::Padding::All(16.0f),
+            .gap = 0.0f,
+            .padding = guikit::Padding::All(0.0f),
             .width = 420.0f,
-            .surface = guikit::SurfaceRole::Raised
+            .surface = guikit::SurfaceRole::Window,
+            .clipChildren = true
         })) {
+            if (auto hb = guikit::HeaderBar(ui, {
+                .title = "Unsaved Changes",
+                .showWindowTitle = false,
+                .showWindowControls = false,
+                .bindToWindow = false,
+                .allowDrag = false,
+                .allowDoubleClickMaximize = false,
+                .size = guikit::UiSize::Sm
+            })) {
+                hb.Spacer();
+                if (hb.CaptionButton({.kind = guikit::WindowControlKind::Close, .tooltip = "Close (Esc)"})) {
+                    trigger_cancel = true;
+                }
+            }
+            if (auto body = guikit::Column(ui, {.gap = 12.0f, .padding = guikit::Padding::All(16.0f), .width = guikit::SizeMode::Stretch})) {
             const keel::usize dirty_count = dirty_indices.size();
             const keel::StringRef heading_lbl = (dirty_count == 1u)
                 ? ui.Format("Save changes to '{}'?", docs[dirty_indices[0u]]->title)
@@ -2081,6 +2098,7 @@ void IdeApp::renderCloseConfirmModal(guikit::Context& ui, guikit::MainWindow* wi
                 })) {
                     trigger_save = true;
                 }
+            }
             }
         }
     }

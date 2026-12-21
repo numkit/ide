@@ -68,7 +68,7 @@ void FilesystemView::render(
         .width = opts.width,
         .height = opts.height,
         .border = opts.border,
-        .surface = guikit::SurfaceRole::Flat,
+        .surface = guikit::SurfaceRole::Window,
         .clipChildren = true
     })) {
         // ── 1. Top Window / Modal HeaderBar (clean left brand, identical across Figures, Workspace & Filesystem) ─
