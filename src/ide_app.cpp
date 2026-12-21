@@ -116,6 +116,19 @@ void splitSlashSegments(keel::StringRef norm, keel::Array<keel::StringRef>& out)
     return rel;
 }
 
+[[nodiscard]] keel::String escapeSingleQuoteIde(keel::StringRef s) {
+    keel::String out;
+    out.reserve(s.size() + 4u);
+    for (keel::usize i = 0u; i < s.size(); ++i) {
+        if (s[i] == '\'') {
+            out.append("''");
+        } else {
+            out.push_back(s[i]);
+        }
+    }
+    return out;
+}
+
 } // namespace
 
 IdeApp::IdeApp() {
@@ -842,8 +855,9 @@ void IdeApp::pollCompanionServer(guikit::Context& ui, guikit::MainWindow* window
             }
         },
         .on_open_file = [this, &ui, window](keel::StringRef path, keel::u32 line, keel::u32 col) {
-            if (openScriptLocation(path, line, col)) {
-                if (window != nullptr) {
+            const keel::StringRef ext = keel::path_extension(path);
+            if (openFile(path, line, col)) {
+                if (window != nullptr && (!isHdf5FileExtension(ext) || m_workspaceMode == IdeSurfaceMode::ModalDialog)) {
                     window->Focus();
                 }
                 ui.RequestRepaint(2);
@@ -1792,6 +1806,34 @@ void IdeApp::syncActiveScriptWithFocusAndLayout(guikit::Context& ui) {
     }
 }
 
+void IdeApp::openHdf5File(keel::StringRef file_path) {
+    const keel::String root = makeHdf5InspectRoot(file_path);
+    if (m_workspaceMode == IdeSurfaceMode::SeparateWindow && !m_session.isConnected()) {
+        m_pendingHdf5InspectRoot = root.clone();
+        return;
+    }
+    m_pendingHdf5InspectRoot.clear();
+    openWorkspace(root.as_ref());
+}
+
+bool IdeApp::openFile(keel::StringRef file_path, keel::u32 line, keel::u32 col) {
+    const keel::StringRef ext = keel::path_extension(file_path);
+    if (isHdf5FileExtension(ext)) {
+        openHdf5File(file_path);
+        return true;
+    }
+    if (keel::ascii_equals_ignore_case(ext, ".mat")) {
+        if (m_session.isConnected()) {
+            const keel::String esc = escapeSingleQuoteIde(file_path);
+            keel::discard(m_session.eval(keel::format("load('{}');", esc).as_ref(), false));
+        } else {
+            m_pendingMatLoadPath = keel::String::from(file_path);
+        }
+        return true;
+    }
+    return openScriptLocation(file_path, line, col);
+}
+
 bool IdeApp::openScriptLocation(keel::StringRef file, keel::u32 line, keel::u32 col) {
     if (!m_editor.openLocation(file, line, col, &m_session, /*request_focus=*/true)) {
         return false;
@@ -2254,6 +2296,20 @@ void IdeApp::render(
         ui.RequestRepaint(1);
     }
     syncObservedCwdChanges();
+    if (m_session.isConnected()) {
+        if (!m_pendingHdf5InspectRoot.empty()) {
+            const keel::String pending_root = keel::move(m_pendingHdf5InspectRoot);
+            m_pendingHdf5InspectRoot.clear();
+            openWorkspace(pending_root.as_ref());
+            ui.RequestRepaint(2);
+        }
+        if (!m_pendingMatLoadPath.empty()) {
+            const keel::String esc = escapeSingleQuoteIde(m_pendingMatLoadPath.as_ref());
+            m_pendingMatLoadPath.clear();
+            keel::discard(m_session.eval(keel::format("load('{}');", esc).as_ref(), false));
+            ui.RequestRepaint(2);
+        }
+    }
     {
         const keel::StringRef watch_dir = !m_session.cwd().empty()
             ? m_session.cwd()
@@ -2374,14 +2430,14 @@ void IdeApp::render(
                     syncDocumentTabsToLayout();
                 },
                 .on_open_script = [this, &ui](keel::StringRef path) {
-                    if (m_editor.openFile(path)) {
-                        syncDocumentTabsToLayout();
+                    if (openFile(path)) {
+                        ui.RequestRepaint(2);
                     } else {
                         const keel::String err_msg = !m_editor.lastError().empty()
                             ? keel::String::from(m_editor.lastError())
                             : keel::format("Failed to open '{}'", path);
                         keel::discard(guikit::ShowToast(ui, {
-                            .title = "Cannot Open Script",
+                            .title = "Cannot Open File",
                             .message = ui.AllocString(err_msg.as_ref()),
                             .variant = guikit::UiVariant::Danger,
                             .duration = 4.0f
@@ -2549,9 +2605,7 @@ void IdeApp::render(
                         ui,
                         m_session,
                         [this](keel::StringRef file_path) {
-                            if (m_editor.openFile(file_path)) {
-                                syncDocumentTabsToLayout();
-                            }
+                            keel::discard(openFile(file_path));
                         },
                         [this](keel::StringRef script_path) {
                             if (m_editor.openFile(script_path)) {
@@ -2972,9 +3026,7 @@ void IdeApp::render(
             m_toolbar.workingDirBar(),
             window,
             [this](keel::StringRef file_path) {
-                if (m_editor.openFile(file_path)) {
-                    syncDocumentTabsToLayout();
-                }
+                keel::discard(openFile(file_path));
             },
             [this](keel::StringRef script_path) {
                 if (m_editor.openFile(script_path)) {
@@ -3074,6 +3126,19 @@ void IdeApp::render(
             m_sessionSavePending = false;
         }
     }
+}
+
+[[nodiscard]] keel::String escapeSingleQuoteIde(keel::StringRef s) {
+    keel::String out;
+    out.reserve(s.size() + 4u);
+    for (keel::usize i = 0u; i < s.size(); ++i) {
+        if (s[i] == '\'') {
+            out.append("''");
+        } else {
+            out.push_back(s[i]);
+        }
+    }
+    return out;
 }
 
 } // namespace numkit::ide

@@ -10,6 +10,7 @@
 #include <guikit/layout/row.hpp>
 #include <guikit/overlays/context_menu.hpp>
 #include <guikit/overlays/modal.hpp>
+#include <guikit/overlays/toast.hpp>
 #include <guikit/surfaces/card.hpp>
 #include <guikit/text/text_util.hpp>
 #include <keel/bits.h>
@@ -244,6 +245,7 @@ void StructInspectorView::emitStructArrayColumnsMenuItems(
 
 void StructInspectorView::renderToolbarControls(
     guikit::Context& ui,
+    keel::StringRef root_name,
     const InspectPathResponse& inspect,
     InspectorColumnWidthSettings& col_widths,
     InspectorArrayViewMode& cell_view_mode,
@@ -255,8 +257,9 @@ void StructInspectorView::renderToolbarControls(
 ) {
     switch (inspect.node_kind) {
         case InspectNodeKind::StructScalar: {
+            const keel::StringRef primary_col_label = isHdf5InspectRoot(root_name) ? "Name" : "Field";
             if (renderVarTableToolbarControls(
-                ui, "Field", list_cols_mask, saved_list_stats_mask, m_sortKey, m_sortAsc, kDefaultInspectorListColMask
+                ui, primary_col_label, list_cols_mask, saved_list_stats_mask, m_sortKey, m_sortAsc, kDefaultInspectorListColMask
             )) {
                 m_tableState.columnOrder.clear();
                 ++m_tableResetRev;
@@ -404,10 +407,11 @@ void StructInspectorView::renderStructScalar(
     keel::u32& list_cols_mask,
     const DrillStepCallback& on_drill
 ) {
-    // ── Fields Table (shared Workspace-style columns, sorting, and header RMB menu) ─
+    const bool is_h5_root = isHdf5InspectRoot(root_name);
+    // ── Fields / HDF5 Members Table (shared Workspace-style columns, sorting, and header RMB menu) ─
     VarTableBuiltColumns built{};
     buildVarTableColumns(
-        {.title = "Field", .width = 160.0f, .minWidth = 80.0f, .sortable = true},
+        {.title = is_h5_root ? "Name" : "Field", .width = is_h5_root ? 220.0f : 160.0f, .minWidth = 80.0f, .sortable = true},
         list_cols_mask,
         true,
         built
@@ -474,22 +478,56 @@ void StructInspectorView::renderStructScalar(
                 }
                 if (auto menu = guikit::ContextMenuOnRightClick(ui, row_res, {.size = guikit::UiSize::Sm})) {
                     tbl.HighlightRow(row.RowIndex());
-                    if (entry.can_drill && menu.Item("Inspect Field", {.icon = guikit::Icon::ArrowRight()})) {
-                        pending_drill = InspectStep{StepKind::Field, 0u, entry.name.clone()};
-                    }
-                    if (menu.Item("Rename Field...", {.icon = guikit::Icon::Edit()})) {
-                        m_renameTargetField = entry.name.clone();
-                        m_renameNewField = entry.name.clone();
-                        m_renameFieldOpen = true;
-                    }
-                    if (menu.Item("Duplicate Field", {.icon = guikit::Icon::Copy()})) {
-                        pending_mut = MutateKind::StructDuplicateField;
-                        pending_target = entry.name.clone();
-                    }
-                    menu.Separator();
-                    if (menu.Item("Delete Field", {.icon = guikit::Icon::Trash(), .variant = guikit::UiVariant::Danger})) {
-                        pending_mut = MutateKind::StructDeleteField;
-                        pending_target = entry.name.clone();
+                    if (is_h5_root) {
+                        if (entry.can_drill && menu.Item("Inspect", {.icon = guikit::Icon::ArrowRight()})) {
+                            pending_drill = InspectStep{StepKind::Field, 0u, entry.name.clone()};
+                        }
+                        if (menu.Item("Load into Workspace", {
+                            .icon = guikit::Icon::Download(),
+                            .disabled = !session.isConnected()
+                        })) {
+                            keel::Array<InspectStep> child_path;
+                            child_path.reserve(path.size() + 1u);
+                            for (keel::usize pi = 0u; pi < path.size(); ++pi) {
+                                child_path.push_back(path[pi].clone());
+                            }
+                            child_path.push_back(InspectStep{StepKind::Field, 0u, entry.name.clone()});
+                            keel::String dest_var;
+                            const keel::String cmd = buildHdf5LoadToWorkspaceCommand(
+                                root_name,
+                                child_path.as_ref(),
+                                dest_var,
+                                entry.class_name == "h5group"
+                            );
+                            if (!cmd.empty()) {
+                                keel::discard(session.eval(cmd.as_ref(), false));
+                                keel::discard(guikit::ShowToast(ui, {
+                                    .title = "Loaded to Workspace",
+                                    .message = ui.Format("Variable '{}' created from HDF5 node", dest_var),
+                                    .variant = guikit::UiVariant::Success,
+                                    .duration = 3.0f
+                                }));
+                                ui.RequestRepaint(2);
+                            }
+                        }
+                    } else {
+                        if (entry.can_drill && menu.Item("Inspect Field", {.icon = guikit::Icon::ArrowRight()})) {
+                            pending_drill = InspectStep{StepKind::Field, 0u, entry.name.clone()};
+                        }
+                        if (menu.Item("Rename Field...", {.icon = guikit::Icon::Edit()})) {
+                            m_renameTargetField = entry.name.clone();
+                            m_renameNewField = entry.name.clone();
+                            m_renameFieldOpen = true;
+                        }
+                        if (menu.Item("Duplicate Field", {.icon = guikit::Icon::Copy()})) {
+                            pending_mut = MutateKind::StructDuplicateField;
+                            pending_target = entry.name.clone();
+                        }
+                        menu.Separator();
+                        if (menu.Item("Delete Field", {.icon = guikit::Icon::Trash(), .variant = guikit::UiVariant::Danger})) {
+                            pending_mut = MutateKind::StructDeleteField;
+                            pending_target = entry.name.clone();
+                        }
                     }
                 }
             }
@@ -498,7 +536,7 @@ void StructInspectorView::renderStructScalar(
 
     if (renderVarTableHeaderContextMenu(
         ui, tbl_id, tbl_rect, kVarTableHeaderHeight, row_right_clicked,
-        "Field", list_cols_mask, m_sortKey, m_sortAsc, kDefaultInspectorListColMask
+        is_h5_root ? "Name" : "Field", list_cols_mask, m_sortKey, m_sortAsc, kDefaultInspectorListColMask
     )) {
         m_tableState.columnOrder.clear();
         ++m_tableResetRev;

@@ -19,6 +19,30 @@ namespace numkit::ide {
 
 inline constexpr keel::u32 kIdeMagic = 0x50494B4Eu; // 'NKIP' in little-endian
 inline constexpr keel::u32 kDefaultTileSize = 64u;
+inline constexpr keel::StringRef kHdf5InspectPrefix = "h5://";
+
+[[nodiscard]] inline bool isHdf5InspectRoot(keel::StringRef root_name) noexcept {
+    if (root_name.size() <= kHdf5InspectPrefix.size()) {
+        return false;
+    }
+    const char p[5] = {'h', '5', ':', '/', '/'};
+    for (keel::usize i = 0u; i < 5u; ++i) {
+        char c = root_name[i];
+        if (c >= 'A' && c <= 'Z') {
+            c = keel::as<char>(c - 'A' + 'a');
+        }
+        if (c != p[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+[[nodiscard]] inline keel::StringRef extractHdf5FilePath(keel::StringRef root_name) noexcept {
+    return isHdf5InspectRoot(root_name)
+        ? root_name.substr(kHdf5InspectPrefix.size())
+        : keel::StringRef{};
+}
 
 enum class IdeMsgType : keel::u16 {
     // Requests (Client -> Engine)

@@ -10,12 +10,14 @@
 #include <guikit/layout/column.hpp>
 #include <guikit/layout/row.hpp>
 #include <guikit/layout/spacer.hpp>
+#include <guikit/overlays/toast.hpp>
 #include <guikit/surfaces/box.hpp>
 #include <guikit/surfaces/card.hpp>
 #include <guikit/surfaces/header_bar.hpp>
 #include <guikit/surfaces/status_bar.hpp>
 #include <guikit/surfaces/toolbar.hpp>
 #include <keel/format.h>
+#include <keel/fs.h>
 #include <numkit/ide/value_formatter.hpp>
 #include <numkit/ide/views/modals/modal_surface_host.hpp>
 
@@ -52,6 +54,9 @@ inline constexpr keel::StringRef kWorkspaceHistoryToken = ":workspace";
 
 [[nodiscard]] keel::String formatSegmentLabel(const InspectStep& step) {
     if (step.kind == StepKind::Field) {
+        if (!step.field_name.empty() && (step.field_name[0u] == '/' || step.field_name[0u] == '@')) {
+            return step.field_name.clone();
+        }
         return keel::format(".{}", step.field_name);
     }
     if (step.kind == StepKind::StructElem) {
@@ -160,8 +165,10 @@ void fillDepthCacheSlot(
                 InspectStep st;
                 st.kind = StepKind::Field;
                 st.field_name = ir.children[i].name.clone();
+                const keel::StringRef cname = ir.children[i].name.as_ref();
+                const bool raw_prefix = !cname.empty() && (cname[0u] == '/' || cname[0u] == '@');
                 slot.children.push_back(InspectorChildOption{
-                    .label = keel::format(".{}", ir.children[i].name),
+                    .label = raw_prefix ? keel::String::from(cname) : keel::format(".{}", cname),
                     .suffix = formatEntryMetaSuffix(ir.children[i], scratch),
                     .step = keel::move(st)
                 });
@@ -399,7 +406,7 @@ keel::String WorkspaceView::buildWindowTitle() const {
     if (m_doc == nullptr || m_doc->root_name.empty()) {
         return keel::String::from("NumKit Workspace");
     }
-    const keel::String target = formatInspectTargetTitle(m_doc->root_name.as_ref(), m_doc->path.as_ref());
+    const keel::String target = formatInspectDisplayTitle(m_doc->root_name.as_ref(), m_doc->path.as_ref());
     return keel::format("NumKit — Workspace ({})", target);
 }
 
@@ -1066,7 +1073,12 @@ void WorkspaceView::render(
                 path_labels.reserve(path_seg_count);
                 path_prefix_keys.reserve(path_seg_count);
 
-                path_labels.push_back(doc.root_name.clone());
+                const bool is_h5_root = isHdf5InspectRoot(doc.root_name.as_ref());
+                const keel::StringRef h5_file = is_h5_root ? extractHdf5FilePath(doc.root_name.as_ref()) : keel::StringRef{};
+                const keel::StringRef h5_base = is_h5_root ? keel::path_basename(h5_file) : keel::StringRef{};
+                path_labels.push_back(
+                    (is_h5_root && !h5_base.empty()) ? keel::String::from(h5_base) : doc.root_name.clone()
+                );
                 path_prefix_keys.push_back(doc.root_name.clone());
                 for (keel::usize i = 0u; i < doc.path.size(); ++i) {
                     path_labels.push_back(formatSegmentLabel(doc.path[i]));
@@ -1086,8 +1098,13 @@ void WorkspaceView::render(
                 });
             }
             for (keel::usize i = 0u; i < path_seg_count; ++i) {
+                keel::StringRef seg_tip{};
+                if (i == 0u && m_doc != nullptr && isHdf5InspectRoot(m_doc->root_name.as_ref())) {
+                    seg_tip = extractHdf5FilePath(m_doc->root_name.as_ref());
+                }
                 seg_views.push_back(guikit::AddressBarSegment{
-                    .text = path_labels[i].as_ref()
+                    .text = path_labels[i].as_ref(),
+                    .tooltip = seg_tip
                 });
             }
 
@@ -1390,6 +1407,7 @@ void WorkspaceView::render(
                 } else if (is_dual_mode_kind) {
                     doc.struct_view.renderToolbarControls(
                         ui,
+                        doc.root_name.as_ref(),
                         doc.inspect_data,
                         m_colWidthSettings,
                         m_cellViewMode,
@@ -1438,6 +1456,7 @@ void WorkspaceView::render(
                 } else {
                     doc.struct_view.renderToolbarControls(
                         ui,
+                        doc.root_name.as_ref(),
                         doc.inspect_data,
                         m_colWidthSettings,
                         m_cellViewMode,
@@ -1450,6 +1469,35 @@ void WorkspaceView::render(
                     doc.matrix_view.setColumnWidthSettings(m_colWidthSettings);
                 }
                 tb.Spacer();
+                if (isHdf5InspectRoot(doc.root_name.as_ref())) {
+                    if (guikit::Button(ui, {
+                        .text = compact_labels ? "Load" : "Load to Workspace",
+                        .icon = guikit::Icon::Download(),
+                        .tooltip = "Import this HDF5 node into the Workspace",
+                        .disabled = !session.isConnected(),
+                        .size = guikit::UiSize::Sm,
+                        .style = guikit::ButtonStyle::Soft,
+                        .variant = guikit::UiVariant::Primary
+                    })) {
+                        keel::String dest_var;
+                        const keel::String cmd = buildHdf5LoadToWorkspaceCommand(
+                            doc.root_name.as_ref(),
+                            doc.path.as_ref(),
+                            dest_var,
+                            doc.inspect_data.self_meta.class_name == "h5group"
+                        );
+                        if (!cmd.empty()) {
+                            keel::discard(session.eval(cmd.as_ref(), false));
+                            keel::discard(guikit::ShowToast(ui, {
+                                .title = "Loaded to Workspace",
+                                .message = ui.Format("Variable '{}' created from HDF5 node", dest_var),
+                                .variant = guikit::UiVariant::Success,
+                                .duration = 3.0f
+                            }));
+                            ui.RequestRepaint(2);
+                        }
+                    }
+                }
             }
         }
 
@@ -1565,7 +1613,7 @@ void WorkspaceView::render(
                     doc.inspect_data.self_meta,
                     {},
                     !doc.path.empty() || !opts.can_escape_close,
-                    !session.isConnected(),
+                    !session.isConnected() || isHdf5InspectRoot(doc.root_name.as_ref()),
                     false,
                     {},
                     opts.window_metrics_text
@@ -1636,7 +1684,7 @@ void WorkspaceView::render(
                     .padding = guikit::Padding::All(0.0f),
                     .width = guikit::SizeMode::Stretch,
                     .height = guikit::SizeMode::Stretch,
-                    .background = guikit::StateColor{pal.background}
+                    .background = guikit::StateColor{pal.inputBackground}
                 })) {
                     doc.struct_view.render(
                         ui,

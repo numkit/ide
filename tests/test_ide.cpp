@@ -8485,11 +8485,11 @@ int main() {
             of_drv.Settle(2u);
             CHECK(of_app.toolbar().workingDirBar().recentDirectories().size() == 1u);
 
-            // 36b-iv. Unified File -> Open Script... routes through WindowHostService even when MainWindow* is null
+            // 36b-iv. Unified File -> Open... routes through WindowHostService even when MainWindow* is null
             mock_pick = file_b.clone();
             CHECK(of_drv.Click("File"));
-            CHECK(of_drv.Exists("Open Script..."));
-            CHECK(of_drv.Click("Open Script..."));
+            CHECK(of_drv.Exists("Open..."));
+            CHECK(of_drv.Click("Open..."));
             CHECK(last_kind == guikit::FileDialogKind::OpenFile);
             {
                 bool file_b_open = false;
@@ -8567,13 +8567,13 @@ int main() {
                 CHECK(!still_in_mru);
             }
 
-            // 36b-viii. File -> Open Script... failure displays "Cannot Open Script" Danger toast
+            // 36b-viii. File -> Open... failure displays "Cannot Open File" Danger toast
             guikit::ClearToasts(of_drv.GetContext());
             mock_pick = keel::path_normalize(keel::path_join(dir_a.as_ref(), "ghost_missing.m").as_ref());
             CHECK(of_drv.Click("File"));
-            CHECK(of_drv.Click("Open Script..."));
+            CHECK(of_drv.Click("Open..."));
             of_drv.Settle(2u);
-            CHECK(of_drv.Exists("Cannot Open Script"));
+            CHECK(of_drv.Exists("Cannot Open File"));
 
             // 36c. Virtual FS / headless fallback opens in-app FolderPickerModal
             native_dialogs = false;
@@ -9739,8 +9739,96 @@ int main() {
         l_app.session().stop();
     }
 
+    // ── Scenario 46: Native HDF5/NDE `h5://` path round-trips, load commands & E2E openFile ──
+    {
+        keel::println("[TEST] Scenario 46: Native HDF5/NDE h5:// path formatters and E2E openFile...");
+        CHECK(isHdf5FileExtension(".nde"));
+        CHECK(isHdf5FileExtension(".H5"));
+        CHECK(isHdf5FileExtension(".hdf5"));
+        CHECK(!isHdf5FileExtension(".mat"));
+        CHECK(!isHdf5FileExtension(".m"));
+
+        // 1. Canonical formatInspectTargetTitle / parseInspectExpressionPath round-trip
+        keel::Array<InspectStep> path;
+        path.push_back(InspectStep{StepKind::Field, 0u, keel::String::from("/Public")});
+        path.push_back(InspectStep{StepKind::Field, 0u, keel::String::from("/Setup")});
+        path.push_back(InspectStep{StepKind::Field, 0u, keel::String::from("@json:Setup")});
+        path.push_back(InspectStep{StepKind::Field, 0u, keel::String::from("groups")});
+        path.push_back(InspectStep{StepKind::CellElem, 1u, {}});
+        path.push_back(InspectStep{StepKind::Field, 0u, keel::String::from("datasets")});
+        path.push_back(InspectStep{StepKind::StructElem, 0u, {}});
+        const keel::String root = makeHdf5InspectRoot("C:\\Data\\my file;v1%2.nde");
+        const keel::String canon = formatInspectTargetTitle(root.as_ref(), path.as_ref());
+        CHECK(canon == "h5://C:/Data/my file;v1%2.nde#/Public/Setup#@json:Setup.groups{2}.datasets(1)");
+
+        keel::String parsed_root;
+        keel::Array<InspectStep> parsed_path;
+        CHECK(parseInspectExpressionPath(canon.as_ref(), parsed_root, parsed_path));
+        CHECK(parsed_root == root);
+        CHECK(parsed_path.size() == path.size());
+        CHECK(formatInspectTargetTitle(parsed_root.as_ref(), parsed_path.as_ref()) == canon);
+
+        // 2. Lossless encodeInspectPath / decodeInspectPath with `;` and `%`
+        keel::Array<InspectStep> enc_test;
+        enc_test.push_back(InspectStep{StepKind::Field, 0u, keel::String::from("/a;b%c")});
+        const keel::Array<InspectStep> dec_test = decodeInspectPath(encodeInspectPath(enc_test.as_ref()).as_ref());
+        CHECK(dec_test.size() == 1u);
+        if (dec_test.size() == 1u) {
+            CHECK(dec_test[0u].field_name == "/a;b%c");
+        }
+
+        // 3. Generated Workspace load commands
+        keel::String dest_var;
+        const keel::String cmd_root = buildHdf5LoadToWorkspaceCommand("h5://C:/a.nde", {}, dest_var);
+        CHECK(cmd_root == "a_info = h5info('C:/a.nde');");
+        CHECK(dest_var == "a_info");
+
+        keel::Array<InspectStep> jpath;
+        jpath.push_back(InspectStep{StepKind::Field, 0u, keel::String::from("@json:Properties")});
+        const keel::String cmd_json = buildHdf5LoadToWorkspaceCommand("h5://C:/a.nde", jpath.as_ref(), dest_var);
+        CHECK(cmd_json == "Properties = jsondecode(char(h5read('C:/a.nde', '/Properties')));");
+
+        keel::Array<InspectStep> gpath;
+        gpath.push_back(InspectStep{StepKind::Field, 0u, keel::String::from("/Public")});
+        const keel::String cmd_grp = buildHdf5LoadToWorkspaceCommand("h5://C:/a.nde", gpath.as_ref(), dest_var, true);
+        CHECK(cmd_grp == "Public_info = h5info('C:/a.nde', '/Public');");
+        CHECK(dest_var == "Public_info");
+
+        // 4. E2E openFile on synthetic .nde file opens WorkspaceModal on h5:// root and lists HDF5 entries
+        auto tmp_dir_res = keel::fs_create_temp_dir("numkit_ide_open_nde_");
+        CHECK(tmp_dir_res.is_ok());
+        const keel::String tmp_dir = keel::path_normalize(tmp_dir_res.value());
+        const keel::String nde_path = keel::path_normalize(keel::path_join(tmp_dir.as_ref(), "demo.nde"));
+
+        IdeApp h_app;
+        CHECK(h_app.startEngine(numkit_exe.as_ref()));
+        h_app.setWorkspaceMode(IdeSurfaceMode::ModalDialog);
+        guikit::TestDriver h_drv({1280.0f, 800.0f});
+        h_drv.Mount([&](guikit::Context& ui) {
+            h_app.render(ui, nullptr, "Headless Test");
+        }, 2u);
+        CHECK(pumpUntil(h_drv, h_app, [&]() { return h_app.session().isConnected(); }, 8000ULL));
+
+        keel::discard(h_app.session().eval(
+            keel::format("h5create('{}', '/Public/Sig', [4 3], 'Datatype', 'double'); h5write('{}', '/Public/Sig', ones(4, 3));",
+                         nde_path, nde_path).as_ref(), true));
+        CHECK(pumpUntil(h_drv, h_app, [&]() { return !h_app.session().isBusy(); }, 8000ULL));
+
+        CHECK(h_app.openFile(nde_path.as_ref()));
+        CHECK(h_app.workspaceModal().isOpen());
+        CHECK(pumpUntil(h_drv, h_app, [&]() { return h_drv.Exists("/Public"); }, 8000ULL));
+        CHECK(h_drv.Exists("demo.nde"));
+        CHECK(h_drv.Exists("Load to Workspace"));
+        CHECK(h_drv.Exists("Sort: Name"));
+        CHECK(!h_drv.Exists("Sort: Field"));
+
+        h_app.workspaceModal().close();
+        h_app.session().stop();
+        keel::discard(keel::fs_remove_all(tmp_dir.as_ref()));
+    }
+
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 45 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 46 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

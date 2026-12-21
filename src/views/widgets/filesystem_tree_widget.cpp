@@ -2,6 +2,7 @@
 
 #include <keel/format.h>
 #include <keel/fs.h>
+#include <numkit/ide/value_formatter.hpp>
 
 namespace numkit::ide {
 
@@ -31,9 +32,36 @@ namespace {
            keel::ascii_equals_ignore_case(ext, ".json");
 }
 
+[[nodiscard]] keel::String sanitizeFsVarStem(keel::StringRef raw) {
+    keel::String out;
+    out.reserve(raw.size() + 4u);
+    for (keel::usize i = 0u; i < raw.size(); ++i) {
+        const char c = raw[i];
+        const bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                        (c >= '0' && c <= '9') || c == '_';
+        if (ok) {
+            out.push_back(c);
+        } else if (!out.empty() && out.back() != '_') {
+            out.push_back('_');
+        }
+    }
+    while (!out.empty() && out.back() == '_') {
+        out.pop_back();
+    }
+    if (out.empty()) {
+        return keel::String::from("h5");
+    }
+    if (out[0u] >= '0' && out[0u] <= '9') {
+        return keel::format("h5_{}", out);
+    }
+    return out;
+}
+
 [[nodiscard]] keel::StringRef extensionBadge(keel::StringRef ext) noexcept {
     if (keel::ascii_equals_ignore_case(ext, ".m") || keel::ascii_equals_ignore_case(ext, ".nk")) return "M";
     if (keel::ascii_equals_ignore_case(ext, ".mat")) return "MAT";
+    if (keel::ascii_equals_ignore_case(ext, ".nde")) return "NDE";
+    if (keel::ascii_equals_ignore_case(ext, ".h5") || keel::ascii_equals_ignore_case(ext, ".hdf5")) return "H5";
     if (keel::ascii_equals_ignore_case(ext, ".csv")) return "CSV";
     return {};
 }
@@ -42,6 +70,8 @@ namespace {
     if (keel::ascii_equals_ignore_case(ext, ".m")) return "M Script";
     if (keel::ascii_equals_ignore_case(ext, ".nk")) return "NK Script";
     if (keel::ascii_equals_ignore_case(ext, ".mat")) return "MAT Data";
+    if (keel::ascii_equals_ignore_case(ext, ".nde")) return "NDE Data";
+    if (keel::ascii_equals_ignore_case(ext, ".h5") || keel::ascii_equals_ignore_case(ext, ".hdf5")) return "HDF5 Data";
     return {};
 }
 
@@ -49,7 +79,7 @@ namespace {
     if (is_dir) return 0u;
     const keel::StringRef ext = keel::path_extension(name);
     if (keel::ascii_equals_ignore_case(ext, ".m") || keel::ascii_equals_ignore_case(ext, ".nk")) return 1u;
-    if (keel::ascii_equals_ignore_case(ext, ".mat")) return 2u;
+    if (keel::ascii_equals_ignore_case(ext, ".mat") || isHdf5FileExtension(ext)) return 2u;
     if (keel::ascii_equals_ignore_case(ext, ".csv") ||
         keel::ascii_equals_ignore_case(ext, ".json") ||
         keel::ascii_equals_ignore_case(ext, ".txt") ||
@@ -63,7 +93,7 @@ namespace {
     switch (bucket) {
         case 0u: return "Folders";
         case 1u: return "Scripts";
-        case 2u: return "MAT Data";
+        case 2u: return "MAT & HDF5 Data";
         case 3u: return "Data & Text";
         default: return "Other Files";
     }
@@ -156,7 +186,8 @@ void FilesystemTreeWidget::render(
             AddSubfolders,
             RemoveDir,
             RemoveSubfolders,
-            RunScript
+            RunScript,
+            OpenFile
         };
         Kind kind = Kind::None;
         keel::String path{};
@@ -181,6 +212,8 @@ void FilesystemTreeWidget::render(
         const keel::StringRef ext = keel::path_extension(name);
         if (keel::ascii_equals_ignore_case(ext, ".m") || keel::ascii_equals_ignore_case(ext, ".nk")) {
             v.icon = guikit::Icon::Edit();
+        } else if (keel::ascii_equals_ignore_case(ext, ".mat") || isHdf5FileExtension(ext)) {
+            v.icon = guikit::Icon::Table();
         }
         if (!show_type_col) {
             v.badge = extensionBadge(ext);
@@ -203,7 +236,12 @@ void FilesystemTreeWidget::render(
         return isEditableTextExtension(ext);
     };
 
-    auto onActivateFn = [&session](keel::StringRef full_path, keel::StringRef ext) -> bool {
+    auto onActivateFn = [&session, &pending](keel::StringRef full_path, keel::StringRef ext) -> bool {
+        if (isHdf5FileExtension(ext)) {
+            pending.kind = DeferredSearchPathAction::Kind::OpenFile;
+            pending.path = keel::String::from(full_path);
+            return true;
+        }
         if (keel::ascii_equals_ignore_case(ext, ".mat")) {
             if (session.isConnected()) {
                 const keel::String esc = escapeMatlabSingleQuotes(full_path);
@@ -271,6 +309,23 @@ void FilesystemTreeWidget::render(
                 })) {
                     pending.kind = DeferredSearchPathAction::Kind::RunScript;
                     pending.path = keel::String::from(full_path);
+                }
+            }
+            if (isHdf5FileExtension(ext)) {
+                if (menu.Item("Open in Inspector", {
+                    .shortcut = "Enter",
+                    .icon = guikit::Icon::Table()
+                })) {
+                    pending.kind = DeferredSearchPathAction::Kind::OpenFile;
+                    pending.path = keel::String::from(full_path);
+                }
+                if (menu.Item("Load Metadata into Workspace (h5info)", {
+                    .icon = guikit::Icon::Download(),
+                    .disabled = !session.isConnected()
+                })) {
+                    const keel::String esc = escapeMatlabSingleQuotes(full_path);
+                    const keel::String stem_var = sanitizeFsVarStem(keel::path_stem(full_path));
+                    keel::discard(session.eval(keel::format("{}_info = h5info('{}');", stem_var, esc).as_ref(), false));
                 }
             }
             if (keel::ascii_equals_ignore_case(ext, ".mat")) {
@@ -361,6 +416,11 @@ void FilesystemTreeWidget::render(
         case DeferredSearchPathAction::Kind::RunScript:
             if (on_run_script) {
                 on_run_script(pending.path.as_ref());
+            }
+            break;
+        case DeferredSearchPathAction::Kind::OpenFile:
+            if (on_open_file) {
+                on_open_file(pending.path.as_ref());
             }
             break;
         case DeferredSearchPathAction::Kind::None:

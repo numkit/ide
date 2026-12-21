@@ -32,6 +32,7 @@ public:
     /// Emits node-appropriate toolbar controls inline inside the shared inspector `guikit::Toolbar`.
     void renderToolbarControls(
         guikit::Context& ui,
+        keel::StringRef root_name,
         const InspectPathResponse& inspect,
         InspectorColumnWidthSettings& col_widths,
         InspectorArrayViewMode& cell_view_mode,

@@ -45,16 +45,19 @@ void IdeToolbar::render(
                     }
                 }
                 if (supports_native_dialogs) {
-                    if (file.Item("Open Script...", {.action = guikit::KeyAction::Open, .icon = guikit::Icon::Edit()})) {
-                        const guikit::FileDialogFilter filters[2] = {
-                            {.name = "NumKit / MATLAB Scripts", .pattern = "*.m;*.nk"},
+                    if (file.Item("Open...", {.action = guikit::KeyAction::Open, .icon = guikit::Icon::Edit()})) {
+                        const guikit::FileDialogFilter filters[5] = {
+                            {.name = "NumKit Files", .pattern = "*.m;*.nk;*.mat;*.h5;*.hdf5;*.nde"},
+                            {.name = "Scripts", .pattern = "*.m;*.nk"},
+                            {.name = "HDF5 & NDE Data", .pattern = "*.h5;*.hdf5;*.nde"},
+                            {.name = "MAT Data", .pattern = "*.mat"},
                             {.name = "All Files", .pattern = "*.*"}
                         };
                         guikit::FileDialogOptions fopts;
                         fopts.kind = guikit::FileDialogKind::OpenFile;
-                        fopts.title = "Open Script";
+                        fopts.title = "Open File";
                         fopts.defaultPath = session.cwd();
-                        fopts.filters = keel::ArrayRef<guikit::FileDialogFilter>(filters, 2u);
+                        fopts.filters = keel::ArrayRef<guikit::FileDialogFilter>(filters, 5u);
                         const guikit::FileDialogResult sel = showOpenFileDialog(fopts);
                         if (sel.accepted && !sel.paths.empty() && cb.on_open_script) {
                             cb.on_open_script(sel.paths[0u].as_ref());

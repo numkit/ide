@@ -76,7 +76,7 @@ int main(int argc, char* argv[]) {
         ide.applySessionState(saved_session);
     }
     for (keel::usize fi = 0u; fi < cli_open_files.size(); ++fi) {
-        keel::discard(ide.openScriptLocation(cli_open_files[fi].as_ref()));
+        keel::discard(ide.openFile(cli_open_files[fi].as_ref()));
     }
     ide.setSessionFilePath(session_path.as_ref());
 

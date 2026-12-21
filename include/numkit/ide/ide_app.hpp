@@ -198,6 +198,12 @@ public:
     /// Opens or focuses `file` in a dedicated editor tab and jumps to 1-based `(line, col)`.
     bool openScriptLocation(keel::StringRef file, keel::u32 line = 0u, keel::u32 col = 1u);
 
+    /// Opens an HDF5 / NDE file (`.h5`, `.hdf5`, `.nde`) natively inside the Workspace Inspector via `h5://`.
+    void openHdf5File(keel::StringRef file_path);
+
+    /// Dispatches file opening by extension: `.h5`/`.hdf5`/`.nde` -> Inspector, `.mat` -> `load()`, otherwise Script Editor.
+    bool openFile(keel::StringRef file_path, keel::u32 line = 0u, keel::u32 col = 1u);
+
     /// Reveals `file_path` in the docked `Filesystem` panel (or opens `Filesystem` modal/window when collapsed/hidden).
     void revealFileInFilesystem(keel::StringRef file_path);
 
@@ -313,6 +319,8 @@ private:
     bool m_hasPendingWorkspaceNav = false;
     keel::String m_pendingWorkspaceVar{};
     keel::String m_pendingWorkspacePath{};
+    keel::String m_pendingHdf5InspectRoot{};
+    keel::String m_pendingMatLoadPath{};
 
     guikit::DockLayout m_layout{};
     keel::Array<keel::String> m_trackedDocIds{};
