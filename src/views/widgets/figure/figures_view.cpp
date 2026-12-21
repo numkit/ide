@@ -44,6 +44,7 @@ void FiguresView::render(
     eopts.showPopoutButton = opts.show_popout_button;
     eopts.showFullscreenButton = opts.show_fullscreen_button;
     eopts.showCloseButton = opts.show_close_button;
+    eopts.allowCloseFigure = true;
     eopts.isFullscreen = opts.is_fullscreen;
     eopts.rootLabel = "Figures";
     eopts.activeBadgeText = "gcf";

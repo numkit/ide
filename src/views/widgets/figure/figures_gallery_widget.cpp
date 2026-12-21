@@ -14,6 +14,7 @@ void FiguresGalleryWidget::render(
     guikit::plot::FiguresGalleryOptions opts;
     opts.compactLayout = compact_layout;
     opts.showStatusBar = !compact_layout;
+    opts.allowCloseFigure = true;
     opts.activeBadgeText = "gcf";
     opts.emptyTitle = "No open figures";
     opts.windowMetricsText = window_metrics_text;

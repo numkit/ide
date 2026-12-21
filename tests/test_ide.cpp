@@ -9886,8 +9886,50 @@ int main() {
         c_app.workspaceModal().close();
     }
 
+    // ── Test 48: FiguresGallery toolbar "Close All" & accordion close in docked Figures panel ──
+    {
+        guikit::TestDriver f_drv({1800.0f, 900.0f});
+        IdeApp f_app;
+        f_drv.Mount([&](guikit::Context& ui) {
+            f_app.render(ui, nullptr, "Headless Figures Close");
+        });
+        f_drv.Settle(3u);
+
+        CHECK(f_app.startEngine(numkit_exe.as_ref()));
+        CHECK(pumpUntil(f_drv, f_app, [&]() { return f_app.session().isConnected(); }, 10000ULL));
+
+        keel::discard(f_app.session().eval("figure(1); plot(1:4); figure(2); plot(4:-1:1); figure(3); plot([1 3 2 4]);", true));
+        CHECK(pumpUntil(f_drv, f_app, [&]() { return !f_app.session().isBusy() && f_app.session().figures().size() == 3u; }, 10000ULL));
+        f_drv.Settle(4u);
+
+        // 1. Close figure 1 individually via its accordion trailing [x] button over IPC.
+        const keel::i32 fid1 = f_app.session().figures()[0u].node_id;
+        const guikit::Rect h1 = f_app.figuresPanel().headerRect(fid1);
+        CHECK(h1.w > 100.0f && h1.h > 10.0f);
+        f_drv.Click({h1.Right() - 14.0f, h1.Center().y});
+        CHECK(pumpUntil(f_drv, f_app, [&]() { return f_app.session().figures().size() == 2u; }, 10000ULL));
+        bool fid1_still_present = false;
+        for (const auto& fs : f_app.session().figures()) {
+            if (fs.node_id == fid1) fid1_still_present = true;
+        }
+        CHECK(!fid1_still_present);
+        f_drv.Settle(3u);
+
+        // 2. Close all remaining figures via the toolbar "Close All" button over IPC.
+        CHECK(f_drv.Exists("Close All"));
+        const guikit::Rect close_all_r = f_drv.GetBounds("Close All");
+        CHECK(close_all_r.w > 20.0f && close_all_r.Right() <= 1800.0f);
+
+        CHECK(f_drv.Click("Close All"));
+        CHECK(pumpUntil(f_drv, f_app, [&]() { return f_app.session().figures().empty(); }, 10000ULL));
+        f_drv.Settle(3u);
+        CHECK(f_drv.Exists("No open figures"));
+
+        f_app.session().stop();
+    }
+
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 47 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 48 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);
