@@ -26,6 +26,9 @@ void FiguresGalleryWidget::render(
     opts.onOpenWindow = [&](keel::i32 fid) {
         if (cb.on_open_window) cb.on_open_window(fid);
     };
+    opts.onFigureReset = [&](keel::i32 fid) {
+        if (cb.on_figure_reset) cb.on_figure_reset(fid);
+    };
 
     m_gallery.Render(ui, m_host, opts);
 }

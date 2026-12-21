@@ -19,6 +19,7 @@ struct FiguresGalleryCallbacks {
     keel::Function<void(keel::i32 fig_node_id)> on_open_figure{};
     keel::Function<void(keel::i32 fig_node_id, keel::i32 axes_node_id)> on_open_subplot{};
     keel::Function<void(keel::i32 fig_node_id)> on_open_window{};
+    keel::Function<void(keel::i32 fig_node_id)> on_figure_reset{};
 };
 
 /// Thin `numkit::ide` wrapper binding `EngineFigureHost` to `guikit::plot::FiguresGallery` (`activeBadgeText = "gcf"`).
@@ -43,6 +44,9 @@ public:
 
     [[nodiscard]] FigurePreviewAspect aspectRatio() const noexcept { return m_gallery.AspectRatio(); }
     void setAspectRatio(FigurePreviewAspect aspect) noexcept { m_gallery.SetAspectRatio(aspect); }
+
+    void resetLayout() noexcept { m_gallery.ResetLayout(); }
+    [[nodiscard]] guikit::plot::FiguresGallery& gallery() noexcept { return m_gallery; }
 
     [[nodiscard]] keel::i32 selectedFigureId() const noexcept { return m_gallery.SelectedFigureId(); }
     void setSelectedFigureId(keel::i32 fig_node_id) noexcept { m_gallery.SetSelectedFigureId(fig_node_id); }

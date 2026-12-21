@@ -20,6 +20,9 @@ void FiguresPanel::render(
             },
             .on_open_window = [&cb](keel::i32 fid) {
                 if (cb.on_open_window) cb.on_open_window(fid);
+            },
+            .on_figure_reset = [&cb](keel::i32 fid) {
+                if (cb.on_figure_reset) cb.on_figure_reset(fid);
             }
         }
     );

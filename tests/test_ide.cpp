@@ -9,6 +9,7 @@
 #include <keel/io.h>
 #include <keel/json.h>
 #include <keel/memory.h>
+#include <keel/smart_ptr.h>
 #include <keel/process.h>
 #include <keel/time.h>
 #include <keel/utf8.h>
@@ -1965,7 +1966,8 @@ int main() {
 
         // Verify hierarchical AddressBar sits right above FigureToolbar ("Figures" > "Figure 1: Million Signal")
         {
-            const guikit::Rect reset_r = drv.GetBounds("Reset");
+            const keel::usize reset_occ = drv.CountText("Reset") > 0u ? (drv.CountText("Reset") - 1u) : 0u;
+            const guikit::Rect reset_r = drv.GetBounds("Reset", reset_occ);
             const guikit::Rect exp_r = drv.GetBounds("Export");
             guikit::Rect figs_seg_r{};
             {
@@ -2034,7 +2036,8 @@ int main() {
             }));
 
             // Click "Reset" button on FigureToolbar -> restores [0, 100]
-            CHECK(drv.Click("Reset"));
+            const keel::usize reset_occ = drv.CountText("Reset") > 0u ? (drv.CountText("Reset") - 1u) : 0u;
+            CHECK(drv.Click("Reset", reset_occ));
             CHECK(pumpUntil(drv, app, [&]() {
                 return !fv.interactiveStates().empty() &&
                        keel::abs(fv.interactiveStates()[0u].xLo - 0.0) < 1e-3 &&
@@ -9327,8 +9330,97 @@ int main() {
         m_app.session().stop();
     }
 
+    // ── Scenario 42: FiguresGallery unified Reset menu (Reset Layout & Reset All Figures) ──
+    {
+        keel::println("[TEST] Scenario 42: FiguresGallery Reset menu and cross-view baseline restore...");
+        auto g_app_ptr = keel::make_unique<IdeApp>();
+        IdeApp& g_app = *g_app_ptr;
+        CHECK(g_app.startEngine(numkit_exe.as_ref()));
+        auto g_drv_ptr = keel::make_unique<guikit::TestDriver>(guikit::Vec2{1280.0f, 800.0f});
+        guikit::TestDriver& g_drv = *g_drv_ptr;
+        g_drv.Mount([&](guikit::Context& ui) {
+            g_app.render(ui, nullptr, "Headless Test");
+        }, 2u);
+
+        keel::discard(g_app.session().eval("close all; figure(1); plot(0:10, 0:10); figure(2); plot(0:10, (0:10).^2);", true));
+        CHECK(pumpUntil(g_drv, g_app, [&]() {
+            return !g_app.session().isBusy() && g_app.session().figures().size() == 2u;
+        }, 8000ULL));
+        g_drv.Settle(3u);
+
+        const keel::i32 fid1 = g_app.session().figures()[0u].node_id;
+        g_app.figuresModal().openFigure(fid1);
+        CHECK(pumpUntil(g_drv, g_app, [&]() {
+            return g_app.figuresModal().isOpen() &&
+                   g_app.figuresModal().view().hasFigure() &&
+                   !g_app.figuresModal().view().layoutBoxes().empty();
+        }, 8000ULL));
+
+        // Zoom in on Figure 1 and switch to Dark Canvas theme, then close modal
+        {
+            const guikit::Rect pr = g_app.figuresModal().view().layoutBoxes()[0u].plotRect;
+            const guikit::Vec2 center = pr.Center();
+            g_drv.GetContext().OnMouseMove(center);
+            g_drv.StepFrame();
+            g_drv.GetContext().OnMouseWheel(0.0f, 2.0f);
+            g_drv.StepFrame();
+            g_drv.GetContext().AdvanceTime(0.20);
+            CHECK(pumpUntil(g_drv, g_app, [&]() {
+                return !g_app.figuresModal().view().interactiveStates().empty() &&
+                       (g_app.figuresModal().view().interactiveStates()[0u].xHi -
+                        g_app.figuresModal().view().interactiveStates()[0u].xLo) < 9.0;
+            }, 8000ULL));
+
+            CHECK(g_drv.Click("Theme"));
+            g_drv.Settle(2u);
+            CHECK(g_drv.Click("Dark Canvas"));
+            CHECK(pumpUntil(g_drv, g_app, [&]() {
+                return !g_app.session().isBusy() &&
+                       g_app.figuresModal().view().figureData().canvas_theme == 2u;
+            }, 8000ULL));
+        }
+
+        g_app.figuresModal().close();
+        g_drv.Settle(3u);
+
+        // Modify docked Figures sidebar layout (2x, 1:1) and reset layout via unified Reset menu
+        g_app.figuresPanel().setColumns(2u);
+        g_app.figuresPanel().setAspectRatio(FigurePreviewAspect::Square1x1);
+        g_drv.Settle(2u);
+        CHECK(g_app.figuresPanel().columns() == 2u);
+        CHECK(g_app.figuresPanel().aspectRatio() == FigurePreviewAspect::Square1x1);
+
+        CHECK(g_drv.Click("Reset"));
+        g_drv.Settle(2u);
+        CHECK(g_drv.Click("Reset Layout"));
+        g_drv.Settle(2u);
+        CHECK(g_app.figuresPanel().columns() == 1u);
+        CHECK(g_app.figuresPanel().aspectRatio() == FigurePreviewAspect::Widescreen16x9);
+
+        // Reset all figures via docked sidebar Reset menu and confirm Figure 1 returns to [0, 10] & default theme
+        CHECK(g_drv.Click("Reset"));
+        g_drv.Settle(2u);
+        CHECK(g_drv.Click("Reset All Figures"));
+        CHECK(pumpUntil(g_drv, g_app, [&]() {
+            return !g_app.session().isBusy();
+        }, 8000ULL));
+        g_drv.Settle(3u);
+
+        g_app.figuresModal().openFigure(fid1);
+        CHECK(pumpUntil(g_drv, g_app, [&]() {
+            return g_app.figuresModal().isOpen() &&
+                   g_app.figuresModal().view().hasFigure() &&
+                   !g_app.figuresModal().view().interactiveStates().empty() &&
+                   keel::abs(g_app.figuresModal().view().interactiveStates()[0u].xLo - 0.0) < 1e-3 &&
+                   keel::abs(g_app.figuresModal().view().interactiveStates()[0u].xHi - 10.0) < 1e-3 &&
+                   g_app.figuresModal().view().figureData().canvas_theme == 0u;
+        }, 8000ULL));
+        g_app.figuresModal().close();
+        g_app.session().stop();
+    }
+
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 41 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 42 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

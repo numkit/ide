@@ -2577,6 +2577,9 @@ void IdeApp::render(
                         },
                         .on_open_window = [this](keel::i32 fid) {
                             keel::discard(openFiguresWindow(fid, -1, false, /*allow_reuse=*/false));
+                        },
+                        .on_figure_reset = [this](keel::i32 fid) {
+                            m_figuresModal.view().notifyFigureReset(fid);
                         }
                     });
                 }

@@ -60,6 +60,17 @@ void EngineFigureHost::clearCache() noexcept {
     m_hasCompletedHit = false;
 }
 
+void EngineFigureHost::clearViewportOverrides(keel::i32 fig_id) noexcept {
+    for (keel::usize i = 0u; i < m_entries.size(); ++i) {
+        CachedFigureEntry& e = *m_entries[i];
+        if (fig_id < 0 || e.fig_node_id == fig_id) {
+            e.overrides.clear();
+            e.synced_fig_gen = 0u;
+            e.synced_scene_gen = 0u;
+        }
+    }
+}
+
 const FigureViewResponse* EngineFigureHost::cachedWireFigure(keel::i32 fig_id) const noexcept {
     if (const CachedFigureEntry* e = findEntry(fig_id)) {
         return e->has_data ? &e->wire_data : nullptr;
@@ -584,6 +595,11 @@ void EngineFigureHost::CommitAxesLimits(keel::i32 figId, keel::i32 axesId, const
 }
 
 void EngineFigureHost::ResetAxesView(keel::i32 figId, keel::i32 axesId) {
+    if (figId > 0) {
+        if (CachedFigureEntry* e = findOrCreateEntry(figId)) {
+            e->overrides.clear();
+        }
+    }
     FigureInteractRequest req;
     req.kind = FigureInteractKind::ResetView;
     req.fig_node_id = figId;
@@ -646,6 +662,20 @@ void EngineFigureHost::SetFigureColormap(keel::i32 figId, keel::i32 axesId, keel
 }
 
 void EngineFigureHost::ApplyStylePatch(keel::i32 figId, keel::i32 targetAxesId, const guikit::plot::FigureStylePatch& patch) {
+    if (figId > 0) {
+        const bool clears_ov =
+            patch.op == guikit::plot::FigurePatchOp::ResetCategory ||
+            patch.op == guikit::plot::FigurePatchOp::FitAxes ||
+            patch.op == guikit::plot::FigurePatchOp::SetView3D ||
+            patch.op == guikit::plot::FigurePatchOp::SetAspectPreset ||
+            patch.op == guikit::plot::FigurePatchOp::SetAxisLog ||
+            patch.op == guikit::plot::FigurePatchOp::SetAxisReverse;
+        if (clears_ov) {
+            if (CachedFigureEntry* e = findOrCreateEntry(figId)) {
+                e->overrides.clear();
+            }
+        }
+    }
     FigureInteractRequest req;
     req.kind = FigureInteractKind::ApplyStylePatch;
     req.fig_node_id = figId;

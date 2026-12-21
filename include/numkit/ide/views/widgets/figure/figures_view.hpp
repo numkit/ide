@@ -56,6 +56,10 @@ public:
     bool navigateAddress(const EngineSession& session, keel::StringRef expr);
     void goBack() noexcept { m_explorer.GoBack(); }
     void goForward() noexcept { m_explorer.GoForward(); }
+    void notifyFigureReset(keel::i32 fig_node_id = -1) noexcept {
+        m_explorer.NotifyFigureReset(fig_node_id);
+        m_host.clearViewportOverrides(fig_node_id);
+    }
     void clear() noexcept {
         m_explorer.Clear();
         m_host.clearCache();

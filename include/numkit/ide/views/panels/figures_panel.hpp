@@ -14,6 +14,7 @@ struct FiguresPanelCallbacks {
     keel::Function<void(keel::i32 fig_node_id)> on_open_figure{};
     keel::Function<void(keel::i32 fig_node_id, keel::i32 axes_node_id)> on_open_subplot{};
     keel::Function<void(keel::i32 fig_node_id)> on_open_window{};
+    keel::Function<void(keel::i32 fig_node_id)> on_figure_reset{};
 };
 
 /// Dockable `Figures` panel delegating to the shared `FiguresGalleryWidget` (`compact_layout = true`).
