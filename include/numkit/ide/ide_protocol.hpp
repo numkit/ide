@@ -2366,6 +2366,7 @@ struct WireAxesData {
     keel::f64 pos_bottom = 0.11;
     keel::f64 pos_width = 0.775;
     keel::f64 pos_height = 0.815;
+    bool pos_is_outer_slot = false;
 
     keel::f64 x_lo = 0.0;
     keel::f64 x_hi = 1.0;
@@ -2867,6 +2868,7 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
     w.write_f64(ax.pos_bottom);
     w.write_f64(ax.pos_width);
     w.write_f64(ax.pos_height);
+    w.write_bool(ax.pos_is_outer_slot);
 
     w.write_f64(ax.x_lo);
     w.write_f64(ax.x_hi);
@@ -3023,6 +3025,7 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
     KEEL_TRY_ASSIGN(ax.pos_bottom, r.read_f64());
     KEEL_TRY_ASSIGN(ax.pos_width, r.read_f64());
     KEEL_TRY_ASSIGN(ax.pos_height, r.read_f64());
+    KEEL_TRY_ASSIGN(ax.pos_is_outer_slot, r.read_bool());
 
     KEEL_TRY_ASSIGN(ax.x_lo, r.read_f64());
     KEEL_TRY_ASSIGN(ax.x_hi, r.read_f64());

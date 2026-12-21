@@ -175,6 +175,7 @@ guikit::plot::FigureSceneView EngineFigureHost::projectWireFigure(
             ax.posBottom = wa.pos_bottom;
             ax.posWidth = wa.pos_width;
             ax.posHeight = wa.pos_height;
+            ax.posIsOuterSlot = wa.pos_is_outer_slot;
             ax.xLo = wa.x_lo; ax.xHi = wa.x_hi;
             ax.yLo = wa.y_lo; ax.yHi = wa.y_hi;
             ax.y2Lo = wa.y2_lo; ax.y2Hi = wa.y2_hi;

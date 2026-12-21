@@ -9655,8 +9655,92 @@ int main() {
         }
     }
 
+    // ── Scenario 45: Subplot colorbar outer-slot alignment & tiledlayout decoration stacking ──
+    {
+        keel::println("[TEST] Scenario 45: Subplot colorbar outer-slot alignment and stacking...");
+        IdeApp l_app;
+        CHECK(l_app.startEngine(numkit_exe.as_ref()));
+        guikit::TestDriver l_drv({1280.0f, 800.0f});
+        l_drv.Mount([&](guikit::Context& ui) {
+            l_app.render(ui, nullptr, "Headless Test");
+        }, 2u);
+        CHECK(pumpUntil(l_drv, l_app, [&]() { return l_app.session().isConnected(); }, 8000ULL));
+        l_app.setAutoOpenFigures(false);
+
+        // 1. subplot(2,1,1) + subplot(2,1,2) with colorbar on a wide 1000x650 canvas
+        keel::discard(l_app.session().eval(
+            "close all force; figure(1); "
+            "subplot(2,1,1); plot(1:8, 1:8); "
+            "subplot(2,1,2); imagesc(eye(8)); colorbar;", true));
+        CHECK(pumpUntil(l_drv, l_app, [&]() {
+            return !l_app.session().isBusy() && !l_app.session().figures().empty();
+        }, 8000ULL));
+        const keel::i32 fid = l_app.session().figures()[0u].node_id;
+        bool view_ready = false;
+        FigureViewResponse wire_view{};
+        FigureViewRequest vreq;
+        vreq.fig_node_id = fid;
+        vreq.viewport_w_px = 1000u;
+        vreq.viewport_h_px = 650u;
+        keel::discard(l_app.session().queryFigureView(vreq, [&](keel::u32, bool ok, FigureViewResponse r, keel::StringRef) {
+            if (ok) {
+                wire_view = keel::move(r);
+                view_ready = true;
+            }
+        }));
+        CHECK(pumpUntil(l_drv, l_app, [&]() { return view_ready; }, 8000ULL));
+        CHECK(wire_view.axes.size() == 2u);
+        if (wire_view.axes.size() == 2u) {
+            keel::Arena arena(128u * 1024u);
+            const guikit::plot::FigureSceneView scene = EngineFigureHost::projectWireFigure(wire_view, arena);
+            CHECK(scene.axes.size() == 2u);
+            keel::Array<guikit::plot::AxesInteractiveState> ist;
+            guikit::Rect st_rect{};
+            keel::Array<guikit::plot::ResolvedAxesBox> boxes;
+            guikit::plot::AxesLayout::ComputeFigureLayout(
+                scene, ist.as_ref(), guikit::Rect(0.0f, 0.0f, 1000.0f, 650.0f), nullptr, st_rect, boxes, -1);
+            CHECK(boxes.size() == 2u);
+            const keel::usize top_i = (boxes[0u].plotRect.y < boxes[1u].plotRect.y) ? 0u : 1u;
+            const keel::usize bot_i = 1u - top_i;
+            CHECK(scene.axes[bot_i].posIsOuterSlot);
+            CHECK(keel::abs(boxes[top_i].plotRect.x - boxes[bot_i].plotRect.x) <= 1.0f);
+            CHECK(boxes[bot_i].hasColorbar);
+            CHECK(keel::abs(boxes[bot_i].colorbarRect.Right() - boxes[top_i].plotRect.Right()) <= 1.0f);
+        }
+
+        // 2. tiledlayout with simultaneous colorbar + eastoutside legend: posIsOuterSlot == false & no overlap
+        keel::discard(l_app.session().eval(
+            "figure(1); clf; tiledlayout(2, 1); "
+            "nexttile; plot(1:5, 1:5); "
+            "nexttile; imagesc(eye(4)); hold on; plot(1:4, 1:4); colorbar; legend('s', 'Location', 'eastoutside');", true));
+        CHECK(pumpUntil(l_drv, l_app, [&]() { return !l_app.session().isBusy(); }, 8000ULL));
+        view_ready = false;
+        keel::discard(l_app.session().queryFigureView(vreq, [&](keel::u32, bool ok, FigureViewResponse r, keel::StringRef) {
+            if (ok) {
+                wire_view = keel::move(r);
+                view_ready = true;
+            }
+        }));
+        CHECK(pumpUntil(l_drv, l_app, [&]() { return view_ready; }, 8000ULL));
+        if (wire_view.axes.size() == 2u) {
+            keel::Arena arena(128u * 1024u);
+            const guikit::plot::FigureSceneView scene = EngineFigureHost::projectWireFigure(wire_view, arena);
+            keel::Array<guikit::plot::AxesInteractiveState> ist;
+            guikit::Rect st_rect{};
+            keel::Array<guikit::plot::ResolvedAxesBox> boxes;
+            guikit::plot::AxesLayout::ComputeFigureLayout(
+                scene, ist.as_ref(), guikit::Rect(0.0f, 0.0f, 1000.0f, 650.0f), nullptr, st_rect, boxes, -1);
+            CHECK(boxes.size() == 2u);
+            const keel::usize bot_i = (boxes[0u].plotRect.y > boxes[1u].plotRect.y) ? 0u : 1u;
+            CHECK(!scene.axes[bot_i].posIsOuterSlot);
+            CHECK(boxes[bot_i].hasColorbar && boxes[bot_i].hasLegend);
+            CHECK(!boxes[bot_i].colorbarRect.Intersects(boxes[bot_i].legendRect));
+        }
+        l_app.session().stop();
+    }
+
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 44 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 45 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);
