@@ -55,7 +55,8 @@ struct ModalSurfaceFrame {
     frame.modal_opts = guikit::ModalOptions{
         .backdropOpacity = 0.55f,
         .closeOnBackdrop = !modal_busy,
-        .closeOnEscape = !editing_text && !modal_busy && !has_popup && !can_step_up
+        .closeOnEscape = !editing_text && !modal_busy && !has_popup && !can_step_up,
+        .role = guikit::ModalRole::Window
     };
     frame.editing_text = editing_text;
     frame.modal_busy = modal_busy;

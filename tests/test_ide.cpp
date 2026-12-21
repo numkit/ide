@@ -14,6 +14,7 @@
 #include <keel/time.h>
 #include <keel/utf8.h>
 #include <numkit/ide/ide_app.hpp>
+#include <numkit/ide/views/modals/modal_surface_host.hpp>
 #include <guikit/plot.hpp>
 #include <numkit/ide/views/widgets/figure/figures_view.hpp>
 
@@ -9827,8 +9828,66 @@ int main() {
         keel::discard(keel::fs_remove_all(tmp_dir.as_ref()));
     }
 
+    // ── Test 47: Commander theme parity for workbench modals (`ModalRole::Window`) ──
+    {
+        struct DrawnRectEntry {
+            guikit::Rect rect{};
+            guikit::Color color{};
+        };
+        struct RectSpyCanvas final : public guikit::NullCanvas {
+            keel::Array<DrawnRectEntry> rects{};
+            void DrawRect(guikit::Rect r, guikit::Color c) override {
+                rects.push_back(DrawnRectEntry{r, c});
+                guikit::NullCanvas::DrawRect(r, c);
+            }
+            void DrawRoundRect(guikit::Rect r, keel::f32 rad, guikit::Color fill, guikit::Color stroke, keel::f32 sw) override {
+                if (fill.a > 0u) {
+                    rects.push_back(DrawnRectEntry{r, fill});
+                }
+                guikit::NullCanvas::DrawRoundRect(r, rad, fill, stroke, sw);
+            }
+        };
+
+        IdeApp c_app;
+        c_app.setWorkspaceMode(IdeSurfaceMode::ModalDialog);
+        guikit::Context c_ui;
+        const guikit::UiTheme cmd_theme = guikit::UiTheme::Commander();
+        c_ui.SetTheme(cmd_theme);
+        RectSpyCanvas c_spy;
+        c_app.workspaceModal().openWorkspace();
+
+        bool modal_role_window = false;
+        for (keel::i32 frame = 0; frame < 3; ++frame) {
+            c_spy.rects.clear();
+            c_ui.InvalidateAll();
+            c_ui.BeginFrame({1280.0f, 800.0f}, 1.0f);
+            const ModalSurfaceFrame mf = prepareModalSurfaceFrame(c_ui, true, false, false);
+            modal_role_window = (mf.modal_opts.role == guikit::ModalRole::Window);
+            c_app.render(c_ui, nullptr, "Headless Commander");
+            c_ui.EndFrame(c_spy);
+        }
+        CHECK(modal_role_window);
+
+        bool saw_blue_window = false;
+        bool saw_gray_overlay = false;
+        for (keel::usize i = 0u; i < c_spy.rects.size(); ++i) {
+            const DrawnRectEntry& dr = c_spy.rects[i];
+            if (dr.rect.w >= 600.0f && dr.rect.h >= 400.0f) {
+                if (dr.color == cmd_theme.palette.surface) {
+                    saw_blue_window = true;
+                }
+                if (cmd_theme.overlayPalette.has_value() && dr.color == cmd_theme.overlayPalette->surface) {
+                    saw_gray_overlay = true;
+                }
+            }
+        }
+        CHECK(saw_blue_window);
+        CHECK(!saw_gray_overlay);
+        c_app.workspaceModal().close();
+    }
+
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 46 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 47 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);
