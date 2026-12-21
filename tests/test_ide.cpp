@@ -9276,8 +9276,59 @@ int main() {
         keel::discard(keel::fs_remove_all(d40.as_ref()));
     }
 
+    // ── Scenario 41: FiguresModal clean modal header chrome & Popover Escape priority ──
+    {
+        keel::println("[TEST] Scenario 41: FiguresModal header chrome isolation and Popover Escape dismissal...");
+        IdeApp m_app;
+        CHECK(m_app.startEngine(numkit_exe.as_ref()));
+        guikit::TestDriver m_drv({1280.0f, 800.0f});
+        m_drv.Mount([&](guikit::Context& ui) {
+            m_app.render(ui, nullptr, "Headless Test");
+        }, 2u);
+
+        keel::discard(m_app.session().eval("figure(1); plot([1 2 3], [4 5 6]);", true));
+        CHECK(pumpUntil(m_drv, m_app, [&]() {
+            return !m_app.session().isBusy() && !m_app.session().figures().empty();
+        }, 8000ULL));
+
+        const keel::i32 fid = m_app.session().figures()[0u].node_id;
+        m_app.figuresModal().openFigure(fid);
+        CHECK(pumpUntil(m_drv, m_app, [&]() {
+            return m_app.figuresModal().isOpen() &&
+                   m_app.figuresModal().view().hasFigure() &&
+                   m_drv.Exists("Axes");
+        }, 8000ULL));
+        m_drv.Settle(3u);
+
+        // Modal HeaderBar must not register OS CloseButton/MaximizeButton/Caption at modal header y
+        const guikit::Rect axes_btn_r = m_drv.GetBounds("Axes");
+        CHECK(axes_btn_r.w > 10.0f);
+        const keel::f32 modal_hdr_y = axes_btn_r.y - 54.0f;
+        const keel::f32 modal_right_x = 1280.0f * 0.91f - 18.0f;
+        CHECK(m_drv.Ui().ResolveWindowHitRegion({modal_right_x, modal_hdr_y}) == guikit::WindowHitRegion::Client);
+        CHECK(m_drv.Ui().ResolveWindowHitRegion({640.0f, modal_hdr_y}) == guikit::WindowHitRegion::Client);
+
+        // Opening `Axes` Popover inside FiguresModal and pressing Escape closes ONLY the Popover, NOT FiguresModal!
+        m_drv.Click(axes_btn_r.Center());
+        m_drv.Settle(3u);
+        CHECK(m_drv.Ui().HasOpenTransientOverlay());
+        CHECK(m_app.figuresModal().isOpen());
+
+        m_drv.PressKey(guikit::Key::Escape);
+        m_drv.Settle(3u);
+        CHECK(!m_drv.Ui().HasOpenTransientOverlay());
+        CHECK(m_app.figuresModal().isOpen());
+
+        // Second Escape (with no transient popover open) dismisses FiguresModal cleanly
+        m_drv.PressKey(guikit::Key::Escape);
+        m_drv.Settle(3u);
+        CHECK(!m_app.figuresModal().isOpen());
+
+        m_app.session().stop();
+    }
+
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 40 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 41 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

@@ -1,11 +1,16 @@
 #pragma once
 
+#include <guikit/actions/button.hpp>
 #include <guikit/context.hpp>
 #include <guikit/core/geometry.hpp>
+#include <guikit/graphics/icon.hpp>
 #include <guikit/overlays/modal.hpp>
 #include <guikit/style/state_color.hpp>
+#include <guikit/surfaces/header_bar.hpp>
 #include <keel/core.h>
+#include <keel/function.h>
 #include <keel/math.h>
+#include <keel/string.h>
 
 namespace numkit::ide {
 
@@ -21,7 +26,7 @@ struct ModalSurfaceFrame {
 };
 
 /// Resolves unified modal dimensions (`82%` viewport or `100%` fullscreen) and consistent Escape priority:
-/// active popup -> focused text input (letting child widgets handle Escape first) -> caller step-up/submodal -> dismiss modal.
+/// active popup/popover -> focused text input (letting child widgets handle Escape first) -> caller step-up/submodal -> dismiss modal.
 [[nodiscard]] inline ModalSurfaceFrame prepareModalSurfaceFrame(
     guikit::Context& ui,
     bool open,
@@ -30,7 +35,7 @@ struct ModalSurfaceFrame {
     bool can_step_up = false,
     bool allow_escape_close_while_focused = false
 ) noexcept {
-    const bool has_popup = ui.GetOpenPopupId().IsValid();
+    const bool has_popup = ui.GetOpenPopupId().IsValid() || ui.HasOpenTransientOverlay();
     const bool editing_text = open && ui.WantsTextInput() && !allow_escape_close_while_focused;
 
     const guikit::Vec2 vp = ui.GetLogicalViewport();
@@ -62,6 +67,89 @@ struct ModalSurfaceFrame {
 inline void finalizeModalSurfaceFrame(guikit::Context& ui, const ModalSurfaceFrame& frame) noexcept {
     if (frame.editing_text && !frame.modal_busy && !frame.has_popup && ui.ConsumeKey(guikit::Key::Escape)) {
         ui.ClearFocus();
+    }
+}
+
+/// Shared options for dual-mode (embedded modal vs standalone CSD window) workbench `HeaderBar` chrome.
+struct IdeSurfaceHeaderOptions {
+    keel::StringRef title{};
+    guikit::Icon icon{};
+    bool bind_to_window = false;
+    bool show_popout_button = false;
+    bool popout_disabled = false;
+    keel::StringRef popout_tooltip{"Open in separate window"};
+    bool show_fullscreen_button = false;
+    bool is_fullscreen = false;
+    bool show_close_button = false;
+    keel::FunctionRef<void()> on_popout{};
+    keel::FunctionRef<void()> on_toggle_fullscreen{};
+    keel::FunctionRef<void()> on_close{};
+};
+
+/// Renders unified workbench `HeaderBar`: native CSD window controls when `bind_to_window == true`,
+/// or right-aligned `[Pop-out] [Expand/Restore] [Close]` modal controls + double-click caption fullscreen toggle when `false`.
+inline void renderIdeSurfaceHeaderBar(guikit::Context& ui, const IdeSurfaceHeaderOptions& opts) {
+    if (auto hb = guikit::HeaderBar(ui, {
+        .title = opts.title,
+        .icon = opts.icon,
+        .showWindowTitle = false,
+        .centerTitle = false,
+        .showWindowControls = opts.bind_to_window,
+        .bindToWindow = opts.bind_to_window,
+        .allowDrag = opts.bind_to_window,
+        .allowDoubleClickMaximize = opts.bind_to_window || opts.show_fullscreen_button,
+        .size = guikit::UiSize::Sm
+    })) {
+        hb.Spacer();
+
+        if (!opts.bind_to_window) {
+            if (opts.show_popout_button) {
+                if (guikit::Button(ui, {
+                    .icon = guikit::Icon::ExternalLink(),
+                    .square = true,
+                    .tooltip = opts.popout_tooltip,
+                    .disabled = opts.popout_disabled,
+                    .size = guikit::UiSize::Sm,
+                    .style = guikit::ButtonStyle::Ghost
+                })) {
+                    if (opts.on_popout) {
+                        opts.on_popout();
+                    }
+                }
+            }
+
+            if (opts.show_fullscreen_button) {
+                if (guikit::Button(ui, {
+                    .icon = opts.is_fullscreen ? guikit::Icon::Collapse() : guikit::Icon::Expand(),
+                    .square = true,
+                    .tooltip = opts.is_fullscreen ? "Restore window size" : "Expand to full window",
+                    .size = guikit::UiSize::Sm,
+                    .style = guikit::ButtonStyle::Ghost
+                })) {
+                    if (opts.on_toggle_fullscreen) {
+                        opts.on_toggle_fullscreen();
+                    }
+                }
+            }
+
+            if (opts.show_close_button) {
+                if (guikit::Button(ui, {
+                    .icon = guikit::Icon::Close(),
+                    .square = true,
+                    .tooltip = "Close (Esc)",
+                    .size = guikit::UiSize::Sm,
+                    .style = guikit::ButtonStyle::Ghost
+                })) {
+                    if (opts.on_close) {
+                        opts.on_close();
+                    }
+                }
+            }
+
+            if (opts.show_fullscreen_button && opts.on_toggle_fullscreen && hb.ConsumeCaptionDoubleClick()) {
+                opts.on_toggle_fullscreen();
+            }
+        }
     }
 }
 

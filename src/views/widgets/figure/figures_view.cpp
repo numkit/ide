@@ -53,21 +53,31 @@ void FiguresView::render(
     eopts.width = opts.width;
     eopts.height = opts.height;
     eopts.border = opts.border;
-    eopts.onPopout = [&](keel::i32 fid) {
-        if (opts.on_popout) opts.on_popout(fid);
-    };
-    eopts.onPopoutState = [&](keel::i32 fid, keel::i32 aid, bool ov) {
-        if (opts.on_popout_state) opts.on_popout_state(fid, aid, ov);
-    };
-    eopts.onOpenFigureInWindow = [&](keel::i32 fid) {
-        if (opts.on_open_figure_in_window) opts.on_open_figure_in_window(fid);
-    };
-    eopts.onToggleFullscreen = [&]() {
-        if (opts.on_toggle_fullscreen) opts.on_toggle_fullscreen();
-    };
-    eopts.onClose = [&]() {
-        if (opts.on_close) opts.on_close();
-    };
+    if (opts.on_popout) {
+        eopts.onPopout = [&](keel::i32 fid) {
+            opts.on_popout(fid);
+        };
+    }
+    if (opts.on_popout_state) {
+        eopts.onPopoutState = [&](keel::i32 fid, keel::i32 aid, bool ov) {
+            opts.on_popout_state(fid, aid, ov);
+        };
+    }
+    if (opts.on_open_figure_in_window) {
+        eopts.onOpenFigureInWindow = [&](keel::i32 fid) {
+            opts.on_open_figure_in_window(fid);
+        };
+    }
+    if (opts.on_toggle_fullscreen) {
+        eopts.onToggleFullscreen = [&]() {
+            opts.on_toggle_fullscreen();
+        };
+    }
+    if (opts.on_close) {
+        eopts.onClose = [&]() {
+            opts.on_close();
+        };
+    }
     eopts.onDisconnectedAction = opts.on_restart_engine;
 
     m_explorer.Render(ui, m_host, eopts);

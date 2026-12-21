@@ -17,6 +17,7 @@
 #include <guikit/surfaces/toolbar.hpp>
 #include <keel/format.h>
 #include <numkit/ide/value_formatter.hpp>
+#include <numkit/ide/views/modals/modal_surface_host.hpp>
 
 namespace numkit::ide {
 
@@ -829,6 +830,7 @@ void WorkspaceView::render(
             !doc.matrix_view.isEditingCell() &&
             !ui.WantsTextInput() &&
             !ui.GetOpenPopupId().IsValid() &&
+            !ui.HasOpenTransientOverlay() &&
             ui.ConsumeKey(guikit::Key::Escape)) {
             keel::discard(goBack(session));
         }
@@ -919,80 +921,35 @@ void WorkspaceView::render(
     })) {
         // ── 1. Top Window Title Bar (identical in embedded modal & standalone CSD window) ─
         if (opts.show_title_bar) {
-            if (auto hb = guikit::HeaderBar(ui, {
+            auto popout_fn = [&]() {
+                if (opts.on_popout) {
+                    opts.on_popout();
+                }
+            };
+            auto toggle_fs_fn = [&]() {
+                if (opts.on_toggle_fullscreen) {
+                    opts.on_toggle_fullscreen();
+                }
+            };
+            auto close_fn = [&]() {
+                if (opts.on_close) {
+                    opts.on_close();
+                }
+            };
+            renderIdeSurfaceHeaderBar(ui, IdeSurfaceHeaderOptions{
                 .title = "Workspace",
                 .icon = guikit::Icon::Table(),
-                .showWindowTitle = false,
-                .centerTitle = false,
-                .showWindowControls = opts.bind_to_window,
-                .bindToWindow = opts.bind_to_window,
-                .allowDrag = opts.bind_to_window,
-                .allowDoubleClickMaximize = opts.bind_to_window,
-                .size = guikit::UiSize::Sm
-            })) {
-                hb.Spacer();
-
-                if (!opts.bind_to_window) {
-                    const guikit::Vec2 mouse_pos = ui.GetMousePos();
-                    bool on_action_btn = false;
-
-                    if (opts.show_popout_button && (m_doc != nullptr || isWorkspaceRoot())) {
-                        const guikit::Response btn = guikit::Button(ui, {
-                            .icon = guikit::Icon::ExternalLink(),
-                            .square = true,
-                            .tooltip = "Open Workspace in separate window",
-                            .disabled = !session.isConnected(),
-                            .size = guikit::UiSize::Sm,
-                            .style = guikit::ButtonStyle::Ghost
-                        });
-                        on_action_btn = on_action_btn || btn.hovered || btn.clicked || btn.rect.Contains(mouse_pos);
-                        if (btn.clicked && opts.on_popout) {
-                            opts.on_popout();
-                        }
-                    }
-
-                    if (opts.show_fullscreen_button) {
-                        const guikit::Response btn = guikit::Button(ui, {
-                            .icon = opts.is_fullscreen ? guikit::Icon::Collapse() : guikit::Icon::Expand(),
-                            .square = true,
-                            .tooltip = opts.is_fullscreen ? "Restore window size" : "Expand to full window",
-                            .size = guikit::UiSize::Sm,
-                            .style = guikit::ButtonStyle::Ghost
-                        });
-                        on_action_btn = on_action_btn || btn.hovered || btn.clicked || btn.rect.Contains(mouse_pos);
-                        if (btn.clicked && opts.on_toggle_fullscreen) {
-                            opts.on_toggle_fullscreen();
-                        }
-                    }
-
-                    if (opts.show_close_button) {
-                        const guikit::Response btn = guikit::Button(ui, {
-                            .icon = guikit::Icon::Close(),
-                            .square = true,
-                            .tooltip = "Close (Esc)",
-                            .size = guikit::UiSize::Sm,
-                            .style = guikit::ButtonStyle::Ghost
-                        });
-                        on_action_btn = on_action_btn || btn.hovered || btn.clicked || btn.rect.Contains(mouse_pos);
-                        if (btn.clicked && opts.on_close) {
-                            opts.on_close();
-                        }
-                    }
-
-                    // Double-clicking free space in the modal header bar expands/restores fullscreen,
-                    // matching native CSD double-click maximize in the standalone window.
-                    if (opts.show_fullscreen_button &&
-                        opts.on_toggle_fullscreen &&
-                        !on_action_btn &&
-                        !ui.GetOpenPopupId().IsValid() &&
-                        hb.response.rect.w > 1.0f &&
-                        hb.response.rect.Contains(mouse_pos) &&
-                        ui.IsMouseDoubleClicked()) {
-                        ui.ConsumeMouseClick();
-                        opts.on_toggle_fullscreen();
-                    }
-                }
-            }
+                .bind_to_window = opts.bind_to_window,
+                .show_popout_button = opts.show_popout_button && (m_doc != nullptr || isWorkspaceRoot()),
+                .popout_disabled = !session.isConnected(),
+                .popout_tooltip = "Open Workspace in separate window",
+                .show_fullscreen_button = opts.show_fullscreen_button,
+                .is_fullscreen = opts.is_fullscreen,
+                .show_close_button = opts.show_close_button,
+                .on_popout = popout_fn,
+                .on_toggle_fullscreen = toggle_fs_fn,
+                .on_close = close_fn
+            });
         }
 
         if (m_doc == nullptr && !m_workspaceRootActive) {

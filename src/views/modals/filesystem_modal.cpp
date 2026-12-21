@@ -34,7 +34,7 @@ void FilesystemModal::render(
 ) {
     const bool modal_busy = m_open && (m_view.isModalBusy() || external_modal_busy);
     const bool has_active_cut = m_open && m_view.tree().hasActiveCut();
-    const bool has_popup = ui.GetOpenPopupId().IsValid();
+    const bool has_popup = ui.GetOpenPopupId().IsValid() || ui.HasOpenTransientOverlay();
     const ModalSurfaceFrame frame = prepareModalSurfaceFrame(ui, m_open, m_fullscreen, modal_busy, has_active_cut);
     if (has_active_cut && !modal_busy && !has_popup && !ui.WantsTextInput() && ui.ConsumeKey(guikit::Key::Escape)) {
         m_view.tree().clearActiveCut();
