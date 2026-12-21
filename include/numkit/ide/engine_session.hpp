@@ -85,6 +85,14 @@ public:
         keel::StringRef script_file = {},
         bool echo_command = true
     );
+    keel::u32 evalSection(
+        keel::StringRef snippet,
+        keel::u32 first_line,
+        keel::StringRef context_code,
+        keel::StringRef script_dir,
+        keel::StringRef script_file,
+        keel::StringRef display_command = {}
+    );
     void cancelEval();
     keel::u32 refreshWorkspace();
     keel::u32 resetWorkspace();
@@ -144,6 +152,7 @@ public:
     keel::u32 debugStart(const DebugStartRequest& req);
     keel::u32 debugStep(const DebugStepRequest& req);
     keel::u32 debugSelectFrame(keel::u32 depth);
+    bool syncBreakpoints(keel::ArrayRef<WireBreakpoint> breakpoints, bool stop_on_error);
     keel::u32 requestClientEndpoint(EndpointCallback on_done = {});
     keel::u32 requestFigureList();
     keel::u32 awaitFreshFigureList();
@@ -156,7 +165,10 @@ public:
     [[nodiscard]] bool isConnected() const noexcept { return m_connected; }
     [[nodiscard]] bool isBusy() const noexcept { return m_busy || (m_externalExecOverride && m_externalBusy); }
     [[nodiscard]] bool isDebugPaused() const noexcept {
-        return m_connected && (m_debugState.paused || (m_externalExecOverride && m_externalDebugPaused));
+        return m_connected && !isBusy() && (m_debugState.paused || (m_externalExecOverride && m_externalDebugPaused));
+    }
+    [[nodiscard]] bool isDebugSessionActive() const noexcept {
+        return m_connected && (m_debugInFlight || m_debugState.paused || (m_externalExecOverride && m_externalDebugPaused));
     }
     [[nodiscard]] keel::u64 workspaceGeneration() const noexcept { return m_workspaceGen; }
     [[nodiscard]] keel::u64 transcriptRevision() const noexcept { return m_console.Revision(); }
@@ -194,6 +206,7 @@ private:
     void triggerWake() noexcept;
     void failAllPendingRequests(keel::StringRef reason);
     void handleDisconnect(keel::StringRef reason);
+    void recordCompletedEvalOutcome(EvalResponse resp, keel::String cur_script_file);
     void sendTelemetrySubscription();
     void handleFrame(const keel::ipc::Frame& frame);
     [[nodiscard]] keel::u32 nextReqId() noexcept { return m_nextReqId++; }
@@ -255,6 +268,7 @@ private:
     bool m_hasStartedOnce = false;
     bool m_connected = false;
     bool m_busy = false;
+    bool m_debugInFlight = false;
     bool m_externalExecOverride = false;
     bool m_externalBusy = false;
     bool m_externalDebugPaused = false;

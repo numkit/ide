@@ -111,8 +111,23 @@ public:
     /// Runs only the `%%` section containing the active cursor line.
     void runActiveSection(EngineSession& session);
 
-    /// Dispatches a debugger step/continue/stop action with active document breakpoints.
+    /// Dispatches a debugger step/continue/stop action with session-wide breakpoints.
     void dispatchDebugAction(EngineSession& session, WireDebugAction action);
+
+    /// Returns true if any breakpoint exists across open tabs or the closed-tab registry.
+    [[nodiscard]] bool hasAnyBreakpoints() const noexcept;
+
+    /// Collects all file-scoped breakpoints across the session registry and open untitled tabs.
+    [[nodiscard]] keel::Array<WireBreakpoint> collectAllWireBreakpoints() const;
+
+    /// Exports persisted disk-backed breakpoint entries for `IdeSessionState`.
+    [[nodiscard]] keel::Array<IdeSavedBreakpointFile> exportSavedBreakpoints() const;
+
+    /// Imports persisted disk-backed breakpoint entries from `IdeSessionState` and applies them to open tabs.
+    void importSavedBreakpoints(keel::ArrayRef<IdeSavedBreakpointFile> saved);
+
+    /// Pushes `SyncBreakpointsReq` whenever breakpoints, `stopOnError`, or connection state change.
+    void syncBreakpointsIfNeeded(EngineSession& session);
 
     /// Resolves symbol at `(trigger_line, trigger_col)` asynchronously via the engine worker AST resolver and jumps to definition (or queues built-in toast).
     void requestGoToDefinition(
@@ -180,8 +195,22 @@ private:
     void dispatchDebugActionForDoc(EngineSession& session, ScriptDocument& doc, WireDebugAction action);
     void syncWorkingDirectoryForScriptRun(EngineSession& session, const ScriptDocument& doc) const;
     [[nodiscard]] keel::Array<keel::u16> collectU16Breakpoints(const ScriptDocument& doc) const;
+    void recordBreakpointsForFile(keel::StringRef file_path, keel::ArrayRef<keel::usize> lines);
+    void applyRegistryBreakpointsToDoc(ScriptDocument& doc);
+    void removeRegistryEntriesMatching(keel::StringRef deleted_path, bool is_dir);
+    void relocateRegistryEntries(keel::StringRef old_norm, keel::StringRef new_norm, bool is_dir);
+
+    struct BreakpointFileEntry {
+        keel::String file_path{};
+        keel::Array<keel::usize> lines{};
+    };
 
     keel::Array<keel::Arc<ScriptDocument>> m_docs{};
+    keel::Array<BreakpointFileEntry> m_breakpointRegistry{};
+    keel::u64 m_breakpointRev = 1u;
+    keel::u64 m_lastSyncedBpRev = 0u;
+    bool m_lastSyncedStopOnError = false;
+    bool m_wasSessionConnected = false;
     keel::i32 m_activeTab = 0;
     keel::u32 m_untitledCounter = 1u;
     keel::u64 m_nextDockId = 1u;

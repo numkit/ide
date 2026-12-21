@@ -50,6 +50,7 @@ enum class IdeMsgType : keel::u16 {
     GetSearchPathReq = 26u,
     ModifySearchPathReq = 27u,
     SetTelemetryReq = 28u,
+    SyncBreakpointsReq = 29u,
 
     // Responses & Push Events (Engine -> Client)
     PongResp = 101u,
@@ -231,6 +232,9 @@ struct EvalRequest {
     keel::String script_file{};
     bool silent = false;
     bool emit_workspace_snap = true;
+    keel::u32 first_line = 1u;
+    keel::String context_code{};
+    keel::String display_command{};
 };
 
 struct WireStackFrame {
@@ -653,19 +657,35 @@ struct WireWatchEntry {
     keel::String value{};
 };
 
+struct WireBreakpoint {
+    keel::String file{};
+    keel::u16 line = 0u;
+    keel::String condition{};
+};
+
+struct SyncBreakpointsRequest {
+    keel::Array<WireBreakpoint> breakpoints{};
+    bool stop_on_error = false;
+};
+
 struct DebugStartRequest {
     keel::String code{};
     keel::String script_dir{};
     keel::String script_file{};
     keel::Array<keel::u16> breakpoints{};
+    keel::Array<WireBreakpoint> file_breakpoints{};
     keel::Array<keel::String> watches{};
     bool stop_on_error = false;
     bool step_first_line = false;
+    keel::u32 first_line = 1u;
+    keel::String context_code{};
+    keel::String display_command{};
 };
 
 struct DebugStepRequest {
     WireDebugAction action = WireDebugAction::Continue;
     keel::Array<keel::u16> breakpoints{};
+    keel::Array<WireBreakpoint> file_breakpoints{};
     keel::Array<keel::String> watches{};
     bool stop_on_error = false;
 };
@@ -677,6 +697,7 @@ struct DebugSelectFrameRequest {
 struct DebugStateResponse {
     bool paused = false;
     bool at_error_pause = false;
+    bool cancelled = false;
     keel::u32 line = 0u;
     keel::u32 col = 0u;
     keel::u32 selected_depth = 0u;
@@ -688,6 +709,9 @@ struct DebugStateResponse {
     keel::i32 error_col = 0;
     keel::String error_id{};
     keel::String error_msg{};
+    keel::String error_file{};
+    keel::String error_context{};
+    keel::Array<WireStackFrame> error_stack{};
 };
 
 struct ClientEndpointResponse {
@@ -871,6 +895,11 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
     w.write_str(req.script_file.as_ref());
     w.write_bool(req.silent);
     w.write_bool(req.emit_workspace_snap);
+    if (req.first_line > 1u || !req.context_code.empty() || !req.display_command.empty()) {
+        w.write_u32(req.first_line);
+        w.write_str(req.context_code.as_ref());
+        w.write_str(req.display_command.as_ref());
+    }
     return w.finish_frame(keel::to_underlying(IdeMsgType::EvalReq), req_id);
 }
 
@@ -890,6 +919,18 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
     out.script_file = keel::String::from(sfile, alloc);
     out.silent = silent;
     out.emit_workspace_snap = emit_snap;
+    if (r.remaining() > 0u) {
+        KEEL_TRY_ASSIGN(out.first_line, r.read_u32());
+        if (out.first_line == 0u) {
+            out.first_line = 1u;
+        }
+        KEEL_TRY_ASSIGN(const keel::StringRef ctx, r.read_str());
+        out.context_code = keel::String::from(ctx, alloc);
+        if (r.remaining() > 0u) {
+            KEEL_TRY_ASSIGN(const keel::StringRef disp, r.read_str());
+            out.display_command = keel::String::from(disp, alloc);
+        }
+    }
     return out;
 }
 
@@ -1726,7 +1767,64 @@ inline void write_str_array(keel::ipc::WireWriter& w, keel::ArrayRef<keel::Strin
     return out;
 }
 
+inline void write_wire_breakpoints(
+    keel::ipc::WireWriter& w,
+    keel::ArrayRef<WireBreakpoint> bps
+) {
+    w.write_u32(keel::as<keel::u32>(bps.size()));
+    for (keel::usize i = 0u; i < bps.size(); ++i) {
+        w.write_str(bps[i].file.as_ref());
+        w.write_u16(bps[i].line);
+        w.write_str(bps[i].condition.as_ref());
+    }
+}
+
+[[nodiscard]] inline keel::Result<keel::Array<WireBreakpoint>> read_wire_breakpoints(
+    keel::ipc::WireReader& r,
+    keel::Allocator* alloc = nullptr
+) {
+    KEEL_TRY_ASSIGN(const keel::u32 n, r.read_u32());
+    if (n > 16384u) {
+        return keel::Error{keel::ErrorCode::InvalidData, 0};
+    }
+    keel::Array<WireBreakpoint> out(alloc);
+    out.reserve(n);
+    for (keel::u32 i = 0u; i < n; ++i) {
+        KEEL_TRY_ASSIGN(const keel::StringRef file_s, r.read_str());
+        KEEL_TRY_ASSIGN(const keel::u16 line, r.read_u16());
+        KEEL_TRY_ASSIGN(const keel::StringRef cond_s, r.read_str());
+        WireBreakpoint bp;
+        bp.file = keel::String::from(file_s, alloc);
+        bp.line = line;
+        bp.condition = keel::String::from(cond_s, alloc);
+        out.push_back(keel::move(bp));
+    }
+    return out;
+}
+
 } // namespace detail
+
+[[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_sync_breakpoints_req(
+    keel::u32 req_id,
+    const SyncBreakpointsRequest& req,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireWriter w(alloc);
+    detail::write_wire_breakpoints(w, req.breakpoints.as_ref());
+    w.write_bool(req.stop_on_error);
+    return w.finish_frame(keel::to_underlying(IdeMsgType::SyncBreakpointsReq), req_id);
+}
+
+[[nodiscard]] inline keel::Result<SyncBreakpointsRequest> decode_sync_breakpoints_req(
+    keel::ByteRef payload,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireReader r(payload);
+    SyncBreakpointsRequest req;
+    KEEL_TRY_ASSIGN(req.breakpoints, detail::read_wire_breakpoints(r, alloc));
+    KEEL_TRY_ASSIGN(req.stop_on_error, r.read_bool());
+    return req;
+}
 
 [[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_debug_start_req(
     keel::u32 req_id,
@@ -1741,6 +1839,12 @@ inline void write_str_array(keel::ipc::WireWriter& w, keel::ArrayRef<keel::Strin
     detail::write_str_array(w, req.watches.as_ref());
     w.write_bool(req.stop_on_error);
     w.write_bool(req.step_first_line);
+    detail::write_wire_breakpoints(w, req.file_breakpoints.as_ref());
+    if (req.first_line > 1u || !req.context_code.empty() || !req.display_command.empty()) {
+        w.write_u32(req.first_line);
+        w.write_str(req.context_code.as_ref());
+        w.write_str(req.display_command.as_ref());
+    }
     return w.finish_frame(keel::to_underlying(IdeMsgType::DebugStartReq), req_id);
 }
 
@@ -1757,6 +1861,21 @@ inline void write_str_array(keel::ipc::WireWriter& w, keel::ArrayRef<keel::Strin
     KEEL_TRY_ASSIGN(req.watches, detail::read_str_array(r, alloc));
     KEEL_TRY_ASSIGN(req.stop_on_error, r.read_bool());
     KEEL_TRY_ASSIGN(req.step_first_line, r.read_bool());
+    if (r.remaining() > 0u) {
+        KEEL_TRY_ASSIGN(req.file_breakpoints, detail::read_wire_breakpoints(r, alloc));
+    }
+    if (r.remaining() > 0u) {
+        KEEL_TRY_ASSIGN(req.first_line, r.read_u32());
+        if (req.first_line == 0u) {
+            req.first_line = 1u;
+        }
+        KEEL_TRY_ASSIGN(const keel::StringRef ctx_s, r.read_str());
+        req.context_code = keel::String::from(ctx_s, alloc);
+        if (r.remaining() > 0u) {
+            KEEL_TRY_ASSIGN(const keel::StringRef disp_s, r.read_str());
+            req.display_command = keel::String::from(disp_s, alloc);
+        }
+    }
     req.code = keel::String::from(code_s, alloc);
     req.script_dir = keel::String::from(dir_s, alloc);
     req.script_file = keel::String::from(file_s, alloc);
@@ -1773,6 +1892,7 @@ inline void write_str_array(keel::ipc::WireWriter& w, keel::ArrayRef<keel::Strin
     detail::write_u16_array(w, req.breakpoints.as_ref());
     detail::write_str_array(w, req.watches.as_ref());
     w.write_bool(req.stop_on_error);
+    detail::write_wire_breakpoints(w, req.file_breakpoints.as_ref());
     return w.finish_frame(keel::to_underlying(IdeMsgType::DebugStepReq), req_id);
 }
 
@@ -1790,6 +1910,9 @@ inline void write_str_array(keel::ipc::WireWriter& w, keel::ArrayRef<keel::Strin
     KEEL_TRY_ASSIGN(req.breakpoints, detail::read_u16_array(r, alloc));
     KEEL_TRY_ASSIGN(req.watches, detail::read_str_array(r, alloc));
     KEEL_TRY_ASSIGN(req.stop_on_error, r.read_bool());
+    if (r.remaining() > 0u) {
+        KEEL_TRY_ASSIGN(req.file_breakpoints, detail::read_wire_breakpoints(r, alloc));
+    }
     return req;
 }
 
@@ -1840,6 +1963,16 @@ inline void write_str_array(keel::ipc::WireWriter& w, keel::ArrayRef<keel::Strin
     w.write_i32(resp.error_col);
     w.write_str(resp.error_id.as_ref());
     w.write_str(resp.error_msg.as_ref());
+    w.write_bool(resp.cancelled);
+    w.write_str(resp.error_file.as_ref());
+    w.write_str(resp.error_context.as_ref());
+    w.write_u32(keel::as<keel::u32>(resp.error_stack.size()));
+    for (keel::usize i = 0u; i < resp.error_stack.size(); ++i) {
+        w.write_str(resp.error_stack[i].file.as_ref());
+        w.write_str(resp.error_stack[i].function_name.as_ref());
+        w.write_u32(resp.error_stack[i].line);
+        w.write_u32(resp.error_stack[i].col);
+    }
     return w.finish_frame(keel::to_underlying(IdeMsgType::DebugStateResp), req_id);
 }
 
@@ -1897,6 +2030,31 @@ inline void write_str_array(keel::ipc::WireWriter& w, keel::ArrayRef<keel::Strin
     KEEL_TRY_ASSIGN(const keel::StringRef emsg_s, r.read_str());
     resp.error_id = keel::String::from(eid_s, alloc);
     resp.error_msg = keel::String::from(emsg_s, alloc);
+    if (r.remaining() > 0u) {
+        KEEL_TRY_ASSIGN(resp.cancelled, r.read_bool());
+    }
+    if (r.remaining() > 0u) {
+        KEEL_TRY_ASSIGN(const keel::StringRef ef_s, r.read_str());
+        KEEL_TRY_ASSIGN(const keel::StringRef ec_s, r.read_str());
+        resp.error_file = keel::String::from(ef_s, alloc);
+        resp.error_context = keel::String::from(ec_s, alloc);
+        KEEL_TRY_ASSIGN(const keel::u32 n_es, r.read_u32());
+        if (n_es > 4096u) {
+            return keel::Error{keel::ErrorCode::InvalidData, 0};
+        }
+        resp.error_stack = keel::Array<WireStackFrame>(alloc);
+        resp.error_stack.reserve(n_es);
+        for (keel::u32 i = 0u; i < n_es; ++i) {
+            WireStackFrame f;
+            KEEL_TRY_ASSIGN(const keel::StringRef file_s, r.read_str());
+            KEEL_TRY_ASSIGN(const keel::StringRef name_s, r.read_str());
+            KEEL_TRY_ASSIGN(f.line, r.read_u32());
+            KEEL_TRY_ASSIGN(f.col, r.read_u32());
+            f.file = keel::String::from(file_s, alloc);
+            f.function_name = keel::String::from(name_s, alloc);
+            resp.error_stack.push_back(keel::move(f));
+        }
+    }
     return resp;
 }
 

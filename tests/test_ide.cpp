@@ -9103,8 +9103,181 @@ int main() {
         fp_app.session().stop();
     }
 
+    // ------------------------------------------------------------------------
+    // Scenario 39: File-scoped closed-tab breakpoints, line snapping, busy/paused Stop
+    // ------------------------------------------------------------------------
+    {
+        keel::println("[TEST] Scenario 39: File-scoped closed-tab breakpoints and cancelable debug continue...");
+        const auto tmp_base = keel::fs_temp_dir();
+        CHECK(tmp_base.is_ok());
+        const keel::String d39 = keel::path_join(
+            tmp_base.value().as_ref(),
+            keel::format("nk_ide_dbg39_{}", keel::monotonic_ns()).as_ref()
+        );
+        CHECK(keel::fs_create_dirs(d39.as_ref()).is_ok());
+
+        const keel::String place39 = keel::path_join(d39.as_ref(), "place_elements.m");
+        const keel::StringRef place39_src =
+            "function y = place_elements(x)\n"
+            "% 2\n% 3\n% 4\n% 5\n% 6\n% 7\n% 8\n% 9\n% 10\n% 11\n% 12\n"
+            "y = x + 1;\n"
+            "end\n";
+        CHECK(keel::fs_write_text(place39.as_ref(), place39_src).is_ok());
+
+        const keel::String helper39 = keel::path_join(d39.as_ref(), "helper_fn.m");
+        const keel::StringRef helper39_src =
+            "function y = helper_fn(x)\n"   // 1 (header bp -> snaps to 3)
+            "% comment\n"                    // 2
+            "y = x * 2;\n"                   // 3 (first exec line)
+            "end\n";                         // 4
+        CHECK(keel::fs_write_text(helper39.as_ref(), helper39_src).is_ok());
+
+        const keel::String main39 = keel::path_join(d39.as_ref(), "main_sscan.m");
+        const keel::StringRef main39_src =
+            "% 1\n% 2\n% 3\n% 4\n% 5\n% 6\n% 7\n% 8\n% 9\n% 10\n% 11\n% 12\n"
+            "v1 = place_elements(4);\n"      // 13
+            "v2 = helper_fn(v1);\n"          // 14
+            "while true\n"                   // 15
+            "  v2 = v2 + 1;\n"               // 16
+            "end\n";                         // 17
+        CHECK(keel::fs_write_text(main39.as_ref(), main39_src).is_ok());
+
+        IdeApp d_app;
+        CHECK(d_app.startEngine(numkit_exe.as_ref()));
+        guikit::TestDriver d_drv({1024.0f, 700.0f});
+        d_drv.Mount([&](guikit::Context& ui) {
+            d_app.render(ui, nullptr, "Headless Test");
+        }, 2u);
+
+        CHECK(d_app.editorPanel().openFile(helper39.as_ref()));
+        if (ScriptDocument* hdoc = d_app.editorPanel().activeDocument()) {
+            hdoc->breakpoints.push_back(1u);
+            IdeSavedBreakpointFile bf;
+            bf.path = helper39.clone();
+            bf.lines.push_back(1u);
+            d_app.editorPanel().importSavedBreakpoints(keel::ArrayRef<IdeSavedBreakpointFile>(&bf, 1u));
+        }
+        const keel::i32 helper_idx = d_app.editorPanel().activeIndex();
+        d_app.editorPanel().closeDocument(keel::as<keel::usize>(helper_idx));
+
+        // Closed-tab breakpoint survives JSON round-trip.
+        const auto exported = d_app.editorPanel().exportSavedBreakpoints();
+        CHECK(exported.size() >= 1u);
+        IdeSessionState s_state;
+        s_state.breakpoints.reserve(exported.size());
+        for (keel::usize i = 0u; i < exported.size(); ++i) {
+            s_state.breakpoints.push_back(exported[i].clone());
+        }
+        const keel::String json = serializeIdeSessionJson(s_state);
+        IdeSessionState parsed_state;
+        CHECK(parseIdeSessionJson(json.as_ref(), parsed_state));
+        CHECK(parsed_state.breakpoints.size() == exported.size());
+
+        CHECK(d_app.editorPanel().openFile(main39.as_ref()));
+        if (ScriptDocument* mdoc = d_app.editorPanel().activeDocument()) {
+            mdoc->breakpoints.push_back(13u);
+        }
+        d_app.editorPanel().runActiveScript(d_app.session(), false);
+        CHECK(pumpUntil(d_drv, d_app, [&]() {
+            return d_app.session().isDebugPaused() &&
+                   !d_app.session().isBusy() &&
+                   d_app.session().debugState().line == 13u;
+        }, 8000ULL));
+
+        // Continue skips place_elements.m:13 and snaps helper_fn.m:1 -> line 3, auto-opening tab with gutter bp.
+        d_app.editorPanel().dispatchDebugAction(d_app.session(), WireDebugAction::Continue);
+        CHECK(pumpUntil(d_drv, d_app, [&]() {
+            const ScriptDocument* active = d_app.editorPanel().activeDocument();
+            return d_app.session().isDebugPaused() &&
+                   !d_app.session().isBusy() &&
+                   d_app.session().debugState().line == 3u &&
+                   active != nullptr && active->title == "helper_fn.m" &&
+                   !active->breakpoints.empty();
+        }, 8000ULL));
+
+        // Continue into infinite loop -> immediately busy & NOT paused -> Stop cancels cleanly with no Error: line.
+        d_app.editorPanel().dispatchDebugAction(d_app.session(), WireDebugAction::Continue);
+        CHECK(d_app.session().isBusy());
+        CHECK(!d_app.session().isDebugPaused());
+        d_drv.Settle(2u);
+        d_app.editorPanel().dispatchDebugAction(d_app.session(), WireDebugAction::Stop);
+        CHECK(pumpUntil(d_drv, d_app, [&]() {
+            return !d_app.session().isBusy() && !d_app.session().isDebugPaused();
+        }, 8000ULL));
+        CHECK(d_app.session().debugState().cancelled);
+        const keel::String tx = d_app.session().transcript();
+        CHECK(tx.find("Error:") == keel::kInvalidIndex);
+
+        d_app.session().stop();
+        keel::discard(keel::fs_remove_all(d39.as_ref()));
+    }
+
+    // Scenario 40: Run Section (line > 10) with trailing local function & nested script breakpoint (0 bps in caller).
+    {
+        auto tmp40 = keel::fs_temp_dir();
+        CHECK(tmp40.is_ok());
+        const keel::String d40 = keel::path_join(tmp40.value().as_ref(), "nk_ide_test40");
+        keel::discard(keel::fs_remove_all(d40.as_ref()));
+        CHECK(keel::fs_create_dirs(d40.as_ref()).is_ok());
+
+        const keel::String nested40 = keel::path_join(d40.as_ref(), "nested_step.m");
+        CHECK(keel::fs_write_text(nested40.as_ref(), "n_out = n_in * 3;\n").is_ok());
+
+        const keel::String sec40 = keel::path_join(d40.as_ref(), "multi_sec.m");
+        const keel::StringRef sec40_src =
+            "%% Section 1\n"                 // 1
+            "a0 = 1;\n"                      // 2
+            "% 3\n% 4\n% 5\n% 6\n% 7\n% 8\n% 9\n% 10\n"
+            "%% Section 2\n"                 // 11
+            "n_in = sec_helper(4);\n"        // 12
+            "nested_step;\n"                 // 13
+            "final40 = n_out + 1;\n"         // 14
+            "function y = sec_helper(x)\n"   // 15
+            "y = x + 6;\n"                   // 16
+            "end\n";                         // 17
+        CHECK(keel::fs_write_text(sec40.as_ref(), sec40_src).is_ok());
+
+        IdeApp s_app;
+        CHECK(s_app.startEngine(numkit_exe.as_ref()));
+        guikit::TestDriver s_drv({1024.0f, 700.0f});
+        s_drv.Mount([&](guikit::Context& ui) {
+            s_app.render(ui, nullptr, "Headless Test");
+        }, 2u);
+
+        CHECK(s_app.editorPanel().openFile(nested40.as_ref()));
+        if (ScriptDocument* ndoc = s_app.editorPanel().activeDocument()) {
+            ndoc->breakpoints.push_back(1u);
+            IdeSavedBreakpointFile bf;
+            bf.path = nested40.clone();
+            bf.lines.push_back(1u);
+            s_app.editorPanel().importSavedBreakpoints(keel::ArrayRef<IdeSavedBreakpointFile>(&bf, 1u));
+        }
+
+        CHECK(s_app.editorPanel().openFile(sec40.as_ref()));
+        if (ScriptDocument* mdoc = s_app.editorPanel().activeDocument()) {
+            mdoc->cursor_line = 12u;
+        }
+        s_app.editorPanel().runActiveSection(s_app.session());
+        CHECK(pumpUntil(s_drv, s_app, [&]() {
+            const ScriptDocument* active = s_app.editorPanel().activeDocument();
+            return s_app.session().isDebugPaused() &&
+                   !s_app.session().isBusy() &&
+                   s_app.session().debugState().line == 1u &&
+                   active != nullptr && active->title == "nested_step.m";
+        }, 8000ULL));
+
+        s_app.editorPanel().dispatchDebugAction(s_app.session(), WireDebugAction::Continue);
+        CHECK(pumpUntil(s_drv, s_app, [&]() {
+            return !s_app.session().isBusy() && !s_app.session().isDebugPaused();
+        }, 8000ULL));
+        CHECK(s_app.session().lastEvalResponse().ok);
+
+        s_app.session().stop();
+        keel::discard(keel::fs_remove_all(d40.as_ref()));
+    }
+
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 38 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 40 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

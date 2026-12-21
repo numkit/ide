@@ -47,6 +47,22 @@ struct IdeSavedOpenFile {
     }
 };
 
+/// Persisted per-file breakpoint list in `IdeSessionState` (survives closing tabs).
+struct IdeSavedBreakpointFile {
+    keel::String path{};
+    keel::Array<keel::u32> lines{};
+
+    [[nodiscard]] IdeSavedBreakpointFile clone() const {
+        IdeSavedBreakpointFile out;
+        out.path = path.clone();
+        out.lines.reserve(lines.size());
+        for (keel::usize i = 0u; i < lines.size(); ++i) {
+            out.lines.push_back(lines[i]);
+        }
+        return out;
+    }
+};
+
 /// Complete persisted workspace & UI configuration snapshot for `NumKit IDE`.
 struct IdeSessionState {
     static constexpr keel::u32 kCurrentVersion = 1u;
@@ -91,6 +107,7 @@ struct IdeSessionState {
     keel::Array<keel::String> search_paths{};
     keel::Array<keel::String> recent_working_dirs{};
     keel::Array<IdeSavedOpenFile> open_files{};
+    keel::Array<IdeSavedBreakpointFile> breakpoints{};
     keel::String active_file{};
     keel::String dock_layout{};
 };

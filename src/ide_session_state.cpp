@@ -407,6 +407,29 @@ keel::String serializeIdeSessionJson(const IdeSessionState& state) {
     }
     w.end_array();
 
+    if (!state.breakpoints.empty()) {
+        w.key("breakpoints");
+        w.begin_array();
+        for (keel::usize i = 0u; i < state.breakpoints.size(); ++i) {
+            const IdeSavedBreakpointFile& bf = state.breakpoints[i];
+            if (bf.path.empty() || bf.lines.empty()) {
+                continue;
+            }
+            w.begin_object();
+            w.field("path", bf.path.as_ref());
+            w.key("lines");
+            w.begin_array();
+            for (keel::usize b = 0u; b < bf.lines.size(); ++b) {
+                if (bf.lines[b] > 0u) {
+                    w.value(bf.lines[b]);
+                }
+            }
+            w.end_array();
+            w.end_object();
+        }
+        w.end_array();
+    }
+
     w.field("dockLayout", state.dock_layout.as_ref());
 
     w.end_object();
@@ -670,6 +693,36 @@ bool parseIdeSessionJson(keel::StringRef json_text, IdeSessionState& out_state) 
                 }
             }
             st.open_files.push_back(keel::move(f));
+        }
+    }
+
+    if (const keel::json::ValueView bp_files = root["breakpoints"]; bp_files.is_array()) {
+        const keel::usize n = bp_files.size();
+        st.breakpoints.reserve(n);
+        for (keel::usize i = 0u; i < n; ++i) {
+            const keel::json::ValueView item = bp_files[i];
+            if (!item.is_object()) {
+                continue;
+            }
+            const keel::StringRef p = item["path"].str_or();
+            if (p.empty()) {
+                continue;
+            }
+            const keel::json::ValueView lines_arr = item["lines"];
+            if (!lines_arr.is_array()) {
+                continue;
+            }
+            IdeSavedBreakpointFile bf{};
+            bf.path = keel::path_normalize(p);
+            for (keel::usize b = 0u; b < lines_arr.size(); ++b) {
+                const keel::u32 ln = lines_arr[b].u32_or(0u);
+                if (ln > 0u) {
+                    bf.lines.push_back(ln);
+                }
+            }
+            if (!bf.lines.empty()) {
+                st.breakpoints.push_back(keel::move(bf));
+            }
         }
     }
 

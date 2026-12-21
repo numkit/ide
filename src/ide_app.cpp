@@ -380,6 +380,14 @@ keel::u64 IdeApp::computeSessionDirtyHash() const noexcept {
             keel::hash_append(h, d.breakpoints[b]);
         }
     }
+    const auto saved_bps = m_editor.exportSavedBreakpoints();
+    keel::hash_append(h, saved_bps.size());
+    for (keel::usize i = 0u; i < saved_bps.size(); ++i) {
+        keel::hash_append(h, saved_bps[i].path.as_ref(), saved_bps[i].lines.size());
+        for (keel::usize b = 0u; b < saved_bps[i].lines.size(); ++b) {
+            keel::hash_append(h, saved_bps[i].lines[b]);
+        }
+    }
     return h;
 }
 
@@ -478,6 +486,7 @@ IdeSessionState IdeApp::captureSessionState(const guikit::MainWindow* window) co
         }
     }
 
+    st.breakpoints = m_editor.exportSavedBreakpoints();
     st.dock_layout = m_layout.SaveLayout();
     return st;
 }
@@ -534,6 +543,7 @@ void IdeApp::applySessionState(const IdeSessionState& state) {
 
     m_session.setConfiguredSearchPaths(state.search_paths.as_ref());
 
+    m_editor.importSavedBreakpoints(state.breakpoints.as_ref());
     keel::discard(m_editor.restoreSavedFiles(state.open_files.as_ref(), state.active_file.as_ref()));
 
     const auto docs = m_editor.documents();
@@ -2193,6 +2203,7 @@ void IdeApp::render(
     }
     syncWorkspaceStatsScope();
     m_session.poll();
+    m_editor.syncBreakpointsIfNeeded(m_session);
     if (m_session.telemetryRevision() != m_lastObservedTelemetryRev) {
         m_lastObservedTelemetryRev = m_session.telemetryRevision();
         ui.RequestRepaint(1);

@@ -4,6 +4,7 @@
 #include <guikit/layout/column.hpp>
 #include <guikit/layout/row.hpp>
 #include <guikit/surfaces/dock_area.hpp>
+#include <keel/algo.h>
 #include <keel/format.h>
 #include <keel/fs.h>
 #include <keel/math.h>
@@ -13,6 +14,22 @@
 namespace numkit::ide {
 
 namespace {
+
+[[nodiscard]] keel::String canonicalScriptPath(keel::StringRef raw) {
+    const keel::StringRef trimmed = raw.trim();
+    if (trimmed.empty()) {
+        return {};
+    }
+    auto real_res = keel::fs_realpath(trimmed);
+    if (real_res.is_ok()) {
+        return keel::path_normalize(real_res.value().as_ref());
+    }
+    auto weak_res = keel::fs_weakly_canonical(trimmed);
+    if (weak_res.is_ok()) {
+        return keel::path_normalize(weak_res.value().as_ref());
+    }
+    return keel::path_normalize(trimmed);
+}
 
 [[nodiscard]] bool sameScriptPath(keel::StringRef a, keel::StringRef b) noexcept {
     if (a.empty() || b.empty()) {
@@ -59,6 +76,7 @@ void ScriptEditorPanel::newUntitled(keel::StringRef initial_code) {
     doc->last_edit_revision = doc->saved_revision;
     doc->syntax_checked_revision = initial_code.empty() ? doc->saved_revision : 0u;
     doc->controller.SetZoom(m_editorZoom);
+    applyRegistryBreakpointsToDoc(*doc);
     ScriptDocument* raw_doc = doc.get();
     m_docs.push_back(keel::move(doc));
     m_activeTab = keel::as<keel::i32>(m_docs.size() - 1u);
@@ -70,10 +88,7 @@ bool ScriptEditorPanel::openFile(keel::StringRef path) {
     if (path.empty()) {
         return false;
     }
-    auto real_res = keel::fs_realpath(path);
-    const keel::String norm = real_res.is_ok()
-        ? keel::move(real_res.value())
-        : keel::path_normalize(path);
+    const keel::String norm = canonicalScriptPath(path);
     for (keel::usize i = 0u; i < m_docs.size(); ++i) {
         if (!m_docs[i]->file_path.empty() &&
             sameScriptPath(m_docs[i]->file_path.as_ref(), norm.as_ref())) {
@@ -99,6 +114,7 @@ bool ScriptEditorPanel::openFile(keel::StringRef path) {
     doc->last_edit_revision = doc->saved_revision;
     doc->syntax_checked_revision = 0u;
     doc->controller.SetZoom(m_editorZoom);
+    applyRegistryBreakpointsToDoc(*doc);
     ScriptDocument* raw_doc = doc.get();
     m_docs.push_back(keel::move(doc));
     m_activeTab = keel::as<keel::i32>(m_docs.size() - 1u);
@@ -125,10 +141,7 @@ bool ScriptEditorPanel::restoreSavedFiles(
         if (sf.path.empty() || !keel::fs_is_file(sf.path.as_ref())) {
             continue;
         }
-        auto real_res = keel::fs_realpath(sf.path.as_ref());
-        const keel::String norm = real_res.is_ok()
-            ? keel::move(real_res.value())
-            : keel::path_normalize(sf.path.as_ref());
+        const keel::String norm = canonicalScriptPath(sf.path.as_ref());
 
         bool duplicate = false;
         for (keel::usize j = 0u; j < restored.size(); ++j) {
@@ -178,6 +191,7 @@ bool ScriptEditorPanel::restoreSavedFiles(
         doc->syntax_checked_revision = 0u;
 
         const keel::usize line_count = keel::max<keel::usize>(1u, doc->text_doc.LineCount());
+        applyRegistryBreakpointsToDoc(*doc);
         for (keel::usize b = 0u; b < sf.breakpoints.size(); ++b) {
             const keel::usize bp_line = keel::as<keel::usize>(sf.breakpoints[b]);
             if (bp_line >= 1u && bp_line <= line_count) {
@@ -192,6 +206,9 @@ bool ScriptEditorPanel::restoreSavedFiles(
                     doc->breakpoints.push_back(bp_line);
                 }
             }
+        }
+        if (!doc->breakpoints.empty()) {
+            recordBreakpointsForFile(doc->file_path.as_ref(), doc->breakpoints.as_ref());
         }
 
         const keel::usize clamped_line = keel::clamp<keel::usize>(
@@ -313,6 +330,7 @@ void ScriptEditorPanel::notifyPathRelocated(keel::StringRef old_path, keel::Stri
     };
     remapClosedEntries(m_navBack);
     remapClosedEntries(m_navForward);
+    relocateRegistryEntries(old_norm.as_ref(), new_norm.as_ref(), is_dir);
 }
 
 void ScriptEditorPanel::notifyPathDeleted(keel::StringRef deleted_path, bool is_dir) {
@@ -351,6 +369,7 @@ void ScriptEditorPanel::notifyPathDeleted(keel::StringRef deleted_path, bool is_
             doc.saved_revision = keel::Limits<keel::u64>::kMax;
         }
     }
+    removeRegistryEntriesMatching(del_norm.as_ref(), is_dir);
 }
 
 bool ScriptEditorPanel::openLocation(
@@ -752,9 +771,12 @@ bool ScriptEditorPanel::saveDocumentImpl(
             return false;
         }
         const keel::String old_id = !doc.file_path.empty() ? doc.file_path.clone() : doc.title.clone();
-        doc.file_path = keel::path_normalize(res.paths[0u].as_ref());
+        doc.file_path = canonicalScriptPath(res.paths[0u].as_ref());
         doc.title = keel::String::from(keel::path_basename(doc.file_path.as_ref()));
         remapNavHistoryTarget(old_id.as_ref(), doc.file_path.as_ref());
+        if (!doc.breakpoints.empty()) {
+            recordBreakpointsForFile(doc.file_path.as_ref(), doc.breakpoints.as_ref());
+        }
     }
 
     const keel::String content = doc.text_doc.ToString();
@@ -800,7 +822,7 @@ keel::String ScriptEditorPanel::resolvePausedFilePath(const EngineSession& sessi
     }
     const DebugStateResponse& dbg = session.debugState();
     if (dbg.selected_depth < dbg.frames.size() && !dbg.frames[dbg.selected_depth].file.empty()) {
-        return keel::path_normalize(dbg.frames[dbg.selected_depth].file.as_ref());
+        return canonicalScriptPath(dbg.frames[dbg.selected_depth].file.as_ref());
     }
     keel::StringRef fn_name = dbg.function_name.as_ref();
     if (dbg.selected_depth < dbg.frames.size()) {
@@ -827,7 +849,7 @@ keel::String ScriptEditorPanel::resolvePausedFilePath(const EngineSession& sessi
     }
 
     if (!dbg.script_file.empty()) {
-        return keel::path_normalize(dbg.script_file.as_ref());
+        return canonicalScriptPath(dbg.script_file.as_ref());
     }
     return {};
 }
@@ -868,6 +890,256 @@ keel::Array<keel::u16> ScriptEditorPanel::collectU16Breakpoints(const ScriptDocu
     return out;
 }
 
+void ScriptEditorPanel::recordBreakpointsForFile(
+    keel::StringRef file_path,
+    keel::ArrayRef<keel::usize> lines
+) {
+    if (file_path.empty()) {
+        return;
+    }
+    const keel::String norm = canonicalScriptPath(file_path);
+
+    keel::Array<keel::usize> clean;
+    clean.reserve(lines.size());
+    for (keel::usize i = 0u; i < lines.size(); ++i) {
+        if (lines[i] >= 1u && lines[i] <= 65535u) {
+            clean.push_back(lines[i]);
+        }
+    }
+    if (!clean.empty()) {
+        keel::sort(clean.begin(), clean.end());
+        keel::usize write_idx = 1u;
+        for (keel::usize i = 1u; i < clean.size(); ++i) {
+            if (clean[i] != clean[write_idx - 1u]) {
+                clean[write_idx++] = clean[i];
+            }
+        }
+        while (clean.size() > write_idx) {
+            clean.pop_back();
+        }
+    }
+
+    for (keel::usize i = 0u; i < m_breakpointRegistry.size(); ++i) {
+        if (sameScriptPath(m_breakpointRegistry[i].file_path.as_ref(), norm.as_ref())) {
+            if (clean.empty()) {
+                m_breakpointRegistry.erase(i);
+                ++m_breakpointRev;
+                return;
+            }
+            bool same = (m_breakpointRegistry[i].lines.size() == clean.size());
+            if (same) {
+                for (keel::usize k = 0u; k < clean.size(); ++k) {
+                    if (m_breakpointRegistry[i].lines[k] != clean[k]) {
+                        same = false;
+                        break;
+                    }
+                }
+            }
+            if (!same) {
+                m_breakpointRegistry[i].lines = keel::move(clean);
+                ++m_breakpointRev;
+            }
+            return;
+        }
+    }
+
+    if (!clean.empty()) {
+        m_breakpointRegistry.push_back(BreakpointFileEntry{norm.clone(), keel::move(clean)});
+        ++m_breakpointRev;
+    }
+}
+
+void ScriptEditorPanel::applyRegistryBreakpointsToDoc(ScriptDocument& doc) {
+    if (doc.file_path.empty()) {
+        return;
+    }
+    const keel::usize line_count = keel::max<keel::usize>(1u, doc.text_doc.LineCount());
+    for (keel::usize i = 0u; i < m_breakpointRegistry.size(); ++i) {
+        if (!sameScriptPath(m_breakpointRegistry[i].file_path.as_ref(), doc.file_path.as_ref())) {
+            continue;
+        }
+        for (keel::usize k = 0u; k < m_breakpointRegistry[i].lines.size(); ++k) {
+            const keel::usize bp_line = m_breakpointRegistry[i].lines[k];
+            if (bp_line < 1u || bp_line > line_count) {
+                continue;
+            }
+            bool exists = false;
+            for (keel::usize j = 0u; j < doc.breakpoints.size(); ++j) {
+                if (doc.breakpoints[j] == bp_line) {
+                    exists = true;
+                    break;
+                }
+            }
+            if (!exists) {
+                doc.breakpoints.push_back(bp_line);
+            }
+        }
+        return;
+    }
+}
+
+void ScriptEditorPanel::removeRegistryEntriesMatching(keel::StringRef deleted_path, bool is_dir) {
+    bool changed = false;
+    for (keel::usize i = m_breakpointRegistry.size(); i > 0u; --i) {
+        const keel::usize idx = i - 1u;
+        const keel::String entry_norm = keel::path_normalize(m_breakpointRegistry[idx].file_path.as_ref());
+        bool matched = false;
+        if (!is_dir) {
+            matched = keel::ascii_equals_ignore_case(entry_norm.as_ref(), deleted_path) ||
+                      sameScriptPath(m_breakpointRegistry[idx].file_path.as_ref(), deleted_path);
+        } else {
+            const keel::StringRef entry_ref = entry_norm.as_ref();
+            matched = (entry_ref.size() > deleted_path.size() &&
+                       keel::ascii_equals_ignore_case(entry_ref.substr(0u, deleted_path.size()), deleted_path) &&
+                       entry_ref[deleted_path.size()] == '/');
+        }
+        if (matched) {
+            m_breakpointRegistry.erase(idx);
+            changed = true;
+        }
+    }
+    if (changed) {
+        ++m_breakpointRev;
+    }
+}
+
+void ScriptEditorPanel::relocateRegistryEntries(
+    keel::StringRef old_norm,
+    keel::StringRef new_norm,
+    bool is_dir
+) {
+    bool changed = false;
+    for (keel::usize i = 0u; i < m_breakpointRegistry.size(); ++i) {
+        const keel::String entry_norm = keel::path_normalize(m_breakpointRegistry[i].file_path.as_ref());
+        if (!is_dir) {
+            if (keel::ascii_equals_ignore_case(entry_norm.as_ref(), old_norm)) {
+                m_breakpointRegistry[i].file_path = keel::String::from(new_norm);
+                changed = true;
+            }
+        } else {
+            const keel::StringRef entry_ref = entry_norm.as_ref();
+            if (entry_ref.size() > old_norm.size() &&
+                keel::ascii_equals_ignore_case(entry_ref.substr(0u, old_norm.size()), old_norm) &&
+                entry_ref[old_norm.size()] == '/') {
+                const keel::StringRef rel_tail = entry_ref.substr(old_norm.size() + 1u);
+                const keel::String rebound = canonicalScriptPath(
+                    keel::path_join(new_norm, rel_tail).as_ref()
+                );
+                m_breakpointRegistry[i].file_path = rebound.clone();
+                changed = true;
+            }
+        }
+    }
+    if (changed) {
+        ++m_breakpointRev;
+    }
+}
+
+bool ScriptEditorPanel::hasAnyBreakpoints() const noexcept {
+    if (!m_breakpointRegistry.empty()) {
+        return true;
+    }
+    for (keel::usize i = 0u; i < m_docs.size(); ++i) {
+        if (m_docs[i] && !m_docs[i]->breakpoints.empty()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+keel::Array<WireBreakpoint> ScriptEditorPanel::collectAllWireBreakpoints() const {
+    keel::Array<WireBreakpoint> out;
+    for (keel::usize i = 0u; i < m_breakpointRegistry.size(); ++i) {
+        const BreakpointFileEntry& entry = m_breakpointRegistry[i];
+        for (keel::usize k = 0u; k < entry.lines.size(); ++k) {
+            if (entry.lines[k] >= 1u && entry.lines[k] <= 65535u) {
+                out.push_back(WireBreakpoint{
+                    entry.file_path.clone(),
+                    keel::as<keel::u16>(entry.lines[k]),
+                    {}
+                });
+            }
+        }
+    }
+    for (keel::usize i = 0u; i < m_docs.size(); ++i) {
+        if (!m_docs[i] || !m_docs[i]->file_path.empty()) {
+            continue;
+        }
+        const ScriptDocument& doc = *m_docs[i];
+        for (keel::usize k = 0u; k < doc.breakpoints.size(); ++k) {
+            if (doc.breakpoints[k] >= 1u && doc.breakpoints[k] <= 65535u) {
+                out.push_back(WireBreakpoint{
+                    doc.title.clone(),
+                    keel::as<keel::u16>(doc.breakpoints[k]),
+                    {}
+                });
+            }
+        }
+    }
+    return out;
+}
+
+keel::Array<IdeSavedBreakpointFile> ScriptEditorPanel::exportSavedBreakpoints() const {
+    keel::Array<IdeSavedBreakpointFile> out;
+    out.reserve(m_breakpointRegistry.size());
+    for (keel::usize i = 0u; i < m_breakpointRegistry.size(); ++i) {
+        const BreakpointFileEntry& entry = m_breakpointRegistry[i];
+        if (entry.file_path.empty() || entry.lines.empty()) {
+            continue;
+        }
+        IdeSavedBreakpointFile bf;
+        bf.path = canonicalScriptPath(entry.file_path.as_ref());
+        bf.lines.reserve(entry.lines.size());
+        for (keel::usize k = 0u; k < entry.lines.size(); ++k) {
+            if (entry.lines[k] >= 1u && entry.lines[k] <= 65535u) {
+                bf.lines.push_back(keel::as<keel::u32>(entry.lines[k]));
+            }
+        }
+        if (!bf.lines.empty()) {
+            out.push_back(keel::move(bf));
+        }
+    }
+    return out;
+}
+
+void ScriptEditorPanel::importSavedBreakpoints(keel::ArrayRef<IdeSavedBreakpointFile> saved) {
+    for (keel::usize i = 0u; i < saved.size(); ++i) {
+        if (saved[i].path.empty() || saved[i].lines.empty()) {
+            continue;
+        }
+        keel::Array<keel::usize> lines;
+        lines.reserve(saved[i].lines.size());
+        for (keel::usize k = 0u; k < saved[i].lines.size(); ++k) {
+            if (saved[i].lines[k] >= 1u && saved[i].lines[k] <= 65535u) {
+                lines.push_back(keel::as<keel::usize>(saved[i].lines[k]));
+            }
+        }
+        recordBreakpointsForFile(saved[i].path.as_ref(), lines.as_ref());
+    }
+    for (keel::usize i = 0u; i < m_docs.size(); ++i) {
+        if (m_docs[i]) {
+            applyRegistryBreakpointsToDoc(*m_docs[i]);
+        }
+    }
+}
+
+void ScriptEditorPanel::syncBreakpointsIfNeeded(EngineSession& session) {
+    if (!session.isConnected()) {
+        m_wasSessionConnected = false;
+        return;
+    }
+    const bool just_connected = !m_wasSessionConnected;
+    m_wasSessionConnected = true;
+    if (!just_connected && m_breakpointRev == m_lastSyncedBpRev && m_stopOnError == m_lastSyncedStopOnError) {
+        return;
+    }
+    const auto all_bps = collectAllWireBreakpoints();
+    if (session.syncBreakpoints(all_bps.as_ref(), m_stopOnError)) {
+        m_lastSyncedBpRev = m_breakpointRev;
+        m_lastSyncedStopOnError = m_stopOnError;
+    }
+}
+
 void ScriptEditorPanel::dispatchDebugAction(EngineSession& session, WireDebugAction action) {
     if (ScriptDocument* doc = activeDocument()) {
         dispatchDebugActionForDoc(session, *doc, action);
@@ -875,6 +1147,7 @@ void ScriptEditorPanel::dispatchDebugAction(EngineSession& session, WireDebugAct
     }
     DebugStepRequest sreq;
     sreq.action = action;
+    sreq.file_breakpoints = collectAllWireBreakpoints();
     sreq.stop_on_error = m_stopOnError;
     keel::discard(session.debugStep(sreq));
 }
@@ -884,9 +1157,12 @@ void ScriptEditorPanel::dispatchDebugActionForDoc(
     ScriptDocument& doc,
     WireDebugAction action
 ) {
+    if (!doc.file_path.empty()) {
+        recordBreakpointsForFile(doc.file_path.as_ref(), doc.breakpoints.as_ref());
+    }
     DebugStepRequest sreq;
     sreq.action = action;
-    sreq.breakpoints = collectU16Breakpoints(doc);
+    sreq.file_breakpoints = collectAllWireBreakpoints();
     sreq.stop_on_error = m_stopOnError;
     keel::discard(session.debugStep(sreq));
 }
@@ -920,13 +1196,16 @@ void ScriptEditorPanel::runScriptForDoc(
     const keel::StringRef fpath = doc.file_path.as_ref();
     const keel::StringRef fdir = fpath.empty() ? session.cwd() : keel::path_dirname(fpath);
 
-    const bool use_debugger = force_debug_step || !doc.breakpoints.empty() || m_stopOnError;
+    if (!doc.file_path.empty()) {
+        recordBreakpointsForFile(doc.file_path.as_ref(), doc.breakpoints.as_ref());
+    }
+    const bool use_debugger = force_debug_step || hasAnyBreakpoints() || m_stopOnError;
     if (use_debugger) {
         DebugStartRequest dreq;
         dreq.code = code.clone();
         dreq.script_dir = keel::String::from(fdir);
         dreq.script_file = fpath.empty() ? doc.title.clone() : keel::String::from(fpath);
-        dreq.breakpoints = collectU16Breakpoints(doc);
+        dreq.file_breakpoints = collectAllWireBreakpoints();
         dreq.stop_on_error = m_stopOnError;
         dreq.step_first_line = force_debug_step;
         keel::discard(session.debugStart(dreq));
@@ -983,9 +1262,36 @@ void ScriptEditorPanel::runSectionForDoc(EngineSession& session, ScriptDocument&
 
     syncWorkingDirectoryForScriptRun(session, doc);
 
+    const keel::String full_code = doc.text_doc.ToString();
+    const keel::u32 first_line = keel::as<keel::u32>(start_line + 1u);
     const keel::StringRef fpath = doc.file_path.as_ref();
     const keel::StringRef fdir = fpath.empty() ? session.cwd() : keel::path_dirname(fpath);
-    keel::discard(session.eval(snippet.as_ref(), false, fdir, {}));
+    const keel::StringRef doc_file = fpath.empty() ? doc.title.as_ref() : fpath;
+
+    if (!doc.file_path.empty()) {
+        recordBreakpointsForFile(doc.file_path.as_ref(), doc.breakpoints.as_ref());
+    }
+    if (hasAnyBreakpoints() || m_stopOnError) {
+        DebugStartRequest dreq;
+        dreq.code = snippet.clone();
+        dreq.first_line = first_line;
+        dreq.context_code = full_code.clone();
+        dreq.display_command = snippet.clone();
+        dreq.script_dir = keel::String::from(fdir);
+        dreq.script_file = keel::String::from(doc_file);
+        dreq.file_breakpoints = collectAllWireBreakpoints();
+        dreq.stop_on_error = m_stopOnError;
+        keel::discard(session.debugStart(dreq));
+    } else {
+        keel::discard(session.evalSection(
+            snippet.as_ref(),
+            first_line,
+            full_code.as_ref(),
+            fdir,
+            doc_file,
+            snippet.as_ref()
+        ));
+    }
 }
 
 void ScriptEditorPanel::runActiveSection(EngineSession& session) {
@@ -1083,7 +1389,7 @@ void ScriptEditorPanel::renderDocument(
         // Merge paused error-pause diagnostic or last runtime Eval error for this script
         const DebugStateResponse& dbg = session.debugState();
         const keel::String paused_file = resolvePausedFilePath(session);
-        const bool paused_in_doc = paused && (paused_file.empty() || paused_file == doc_id);
+        const bool paused_in_doc = paused && (paused_file.empty() || sameScriptPath(paused_file.as_ref(), doc_id));
         const keel::usize paused_line = paused_in_doc ? resolvePausedLine(session) : 0u;
 
         if (paused_in_doc && dbg.at_error_pause && !dbg.error_msg.empty()) {
@@ -1280,7 +1586,29 @@ void ScriptEditorPanel::renderDocument(
             doc.pending_focus = false;
             doc.controller.RequestFocus();
         }
+        keel::Array<keel::usize> bps_before;
+        bps_before.reserve(doc.breakpoints.size());
+        for (keel::usize bi = 0u; bi < doc.breakpoints.size(); ++bi) {
+            bps_before.push_back(doc.breakpoints[bi]);
+        }
         const guikit::CodeEditorResponse ed_res = guikit::CodeEditor(ui, doc.text_doc, ed_opts);
+        bool bps_changed = (bps_before.size() != doc.breakpoints.size());
+        if (!bps_changed) {
+            for (keel::usize bi = 0u; bi < bps_before.size(); ++bi) {
+                if (bps_before[bi] != doc.breakpoints[bi]) {
+                    bps_changed = true;
+                    break;
+                }
+            }
+        }
+        if (bps_changed) {
+            if (!doc.file_path.empty()) {
+                recordBreakpointsForFile(doc.file_path.as_ref(), doc.breakpoints.as_ref());
+            } else {
+                ++m_breakpointRev;
+            }
+            syncBreakpointsIfNeeded(session);
+        }
         doc.editor_id = ed_res.id;
         doc.cursor_line = ed_res.cursorLine;
         doc.cursor_col = ed_res.cursorColumn;
@@ -1363,9 +1691,21 @@ void ScriptEditorPanel::renderDocument(
                 if (paused) dispatchDebugActionForDoc(session, doc, WireDebugAction::Stop);
                 else session.cancelEval();
                 break;
-            case guikit::CodeDebugAction::Restart:
-                runScriptForDoc(session, doc, true);
+            case guikit::CodeDebugAction::Restart: {
+                ScriptDocument* target_doc = &doc;
+                if (paused && !session.debugState().script_file.empty()) {
+                    const keel::StringRef entry_file = session.debugState().script_file.as_ref();
+                    for (keel::usize i = 0u; i < m_docs.size(); ++i) {
+                        if (m_docs[i] && (sameScriptPath(m_docs[i]->file_path.as_ref(), entry_file)
+                                          || m_docs[i]->title.as_ref() == entry_file)) {
+                            target_doc = m_docs[i].get();
+                            break;
+                        }
+                    }
+                }
+                runScriptForDoc(session, *target_doc, true);
                 break;
+            }
             case guikit::CodeDebugAction::ToggleBreakpoint:
             case guikit::CodeDebugAction::None:
             default:
