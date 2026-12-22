@@ -5722,6 +5722,61 @@ int main() {
                 app.toggleLeftSidebar();
                 drv.Settle(2u);
 
+                // 25b2. Double-clicking an already-open file in docked Filesystem switches tabs in BOTH orders
+                //       (`docs[0]` <- active `docs[2]`, and `docs[2]` <- active `docs[0]`) and keeps editor focus!
+                {
+                    const ScriptDocument* doc_a = nullptr;
+                    const ScriptDocument* doc_c = nullptr;
+                    for (keel::usize i = 0u; i < app.editorPanel().documentCount(); ++i) {
+                        const ScriptDocument* d = app.editorPanel().documents()[i].get();
+                        if (d->title == "tab_a.m") doc_a = d;
+                        if (d->title == "tab_c.m") doc_c = d;
+                    }
+                    CHECK(doc_a != nullptr && doc_c != nullptr);
+                    // Wait for left sidebar expand animation to settle so Filesystem tree bounds are full size
+                    drv.GetContext().AdvanceTime(0.4);
+                    drv.Settle(4u);
+                    const guikit::Rect fs_tb = app.filesystemPanel().treeBounds();
+                    CHECK(fs_tb.w > 40.0f && fs_tb.h > 40.0f);
+                    auto findInFsTree = [&](keel::StringRef name) -> guikit::Rect {
+                        const keel::usize n = drv.CountText(name);
+                        for (keel::usize i = 0u; i < n; ++i) {
+                            const guikit::Rect r = drv.GetBounds(name, i);
+                            if (fs_tb.Contains(r.Center())) {
+                                return r;
+                            }
+                        }
+                        return guikit::Rect{};
+                    };
+
+                    // Activate `tab_c.m` first, then double-click `tab_a.m` (lower index) in Filesystem
+                    drv.Click(drv.GetBounds("tab_c.m").Center());
+                    drv.Settle(2u);
+                    CHECK(app.editorPanel().activeDocument()->title == "tab_c.m");
+                    const guikit::Rect fs_a_r = findInFsTree("tab_a.m");
+                    CHECK(fs_a_r.w > 1.0f);
+                    drv.GetContext().AdvanceTime(0.6);
+                    drv.DoubleClick(fs_a_r.Center());
+                    drv.Settle(3u);
+                    CHECK(app.editorPanel().activeDocument()->title == "tab_a.m");
+                    CHECK(app.dockLayout().ActivePanelInGroup("scripts") == doc_a->dock_id.as_ref());
+                    CHECK(drv.GetContext().IsFocusWithin(doc_a->editor_id));
+
+                    // Opposite direction: double-click `tab_c.m` (higher index) in Filesystem
+                    const guikit::Rect fs_c_r = findInFsTree("tab_c.m");
+                    CHECK(fs_c_r.w > 1.0f);
+                    drv.GetContext().AdvanceTime(0.6);
+                    drv.DoubleClick(fs_c_r.Center());
+                    drv.Settle(3u);
+                    CHECK(app.editorPanel().activeDocument()->title == "tab_c.m");
+                    CHECK(app.dockLayout().ActivePanelInGroup("scripts") == doc_c->dock_id.as_ref());
+                    CHECK(drv.GetContext().IsFocusWithin(doc_c->editor_id));
+
+                    // Restore `tab_a.m` as active tab before continuing
+                    drv.Click(drv.GetBounds("tab_a.m").Center());
+                    drv.Settle(2u);
+                }
+
                 // 25c. Reorder dirty `tab_d.m *` to index 0 (leftmost) in DockLayout, leaving visual order:
                 //      `[tab_d.m *, tab_a.m, tab_b.m, tab_c.m]`.
                 //      Right-click `tab_b.m` -> `Close to the Right` MUST close only `tab_c.m` (NOT `tab_d.m *`!)

@@ -2510,9 +2510,7 @@ void IdeApp::render(
             .width = guikit::SizeMode::Stretch,
             .height = guikit::SizeMode::Stretch
         })) {
-            const keel::StringRef active_script_dock_id = m_layout.ActivePanelInGroup("scripts");
             const keel::StringRef closed_dock_id = dock.ClosedPanelId();
-            const bool has_pending_doc_act = m_editor.hasPendingActivation();
 
             const bool ws_on_left = m_layout.IsPanelInEdgeRegion("workspace", guikit::DockSide::Left, "scripts", "terminal");
             {
@@ -2622,6 +2620,11 @@ void IdeApp::render(
                 }
             }
 
+            // Sync layout -> editor once after side panes (Filesystem/Workspace/Figures) may have switched tabs
+            if (!m_editor.hasPendingActivation()) {
+                syncActiveScriptWithFocusAndLayout(ui);
+            }
+
             // First-class script document tabs directly in DockArea (strictly isolated to `"scripts"` group)
             const auto docs = m_editor.documents();
             for (keel::usize i = 0u; i < docs.size(); ++i) {
@@ -2630,11 +2633,6 @@ void IdeApp::render(
                 const keel::StringRef tab_title = doc.isDirty()
                     ? ui.Format("{} *", doc.title)
                     : doc.title.as_ref();
-
-                if (!has_pending_doc_act && active_script_dock_id == doc_id && m_editor.activeIndex() != keel::as<keel::i32>(i)) {
-                    m_editor.setActiveIndex(keel::as<keel::i32>(i));
-                    ui.RequestRepaint(2);
-                }
 
                 auto p_doc = dock.Panel(doc_id, {
                     .title = tab_title,
@@ -2788,6 +2786,7 @@ void IdeApp::render(
             if (m_editor.consumeActivationRequest()) {
                 if (const ScriptDocument* active = m_editor.activeDocument()) {
                     keel::discard(m_layout.SetActivePanel(active->dock_id.as_ref()));
+                    ui.RequestRepaint(2);
                 }
             }
 
@@ -2969,13 +2968,16 @@ void IdeApp::render(
             m_session,
             m_toolbar.workingDirBar(),
             window,
-            [this](keel::StringRef file_path) {
-                keel::discard(openFile(file_path));
+            [this, &ui](keel::StringRef file_path) {
+                if (openFile(file_path)) {
+                    ui.RequestRepaint(2);
+                }
             },
-            [this](keel::StringRef script_path) {
+            [this, &ui](keel::StringRef script_path) {
                 if (m_editor.openFile(script_path)) {
                     syncDocumentTabsToLayout();
                     m_editor.runActiveScript(m_session, false);
+                    ui.RequestRepaint(2);
                 }
             },
             [this](keel::StringRef cur_dir) {
