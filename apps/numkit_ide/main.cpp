@@ -3,6 +3,7 @@
 #include <keel/number.h>
 #include <keel/optional.h>
 #include <keel/string.h>
+#include <numkit/ide/app_branding.hpp>
 #include <numkit/ide/ide_app.hpp>
 #include <numkit/ide/ide_session_state.hpp>
 
@@ -62,6 +63,7 @@ int main(int argc, char* argv[]) {
     win_cfg.maximized = has_saved_session && saved_session.window_maximized;
     win_cfg.customTitleBar = custom_title_bar;
     win_cfg.initialThemePreset = initial_theme_preset;
+    win_cfg.iconAsset = numkit::ide::appIconAssetPath();
 
     guikit::MainWindow app(keel::move(win_cfg));
     if (has_saved_session && saved_session.syntax_preset != guikit::SyntaxPreset::Auto) {

@@ -117,6 +117,7 @@ endif()
 
 # ── 4. Library: numkit_ide_core ─────────────────────────────────────────────
 set(NUMKIT_IDE_CORE_SOURCES
+    src/app_branding.cpp
     src/value_formatter.cpp
     src/matrix_serializer.cpp
     src/tile_cache.cpp
@@ -157,6 +158,14 @@ set(NUMKIT_IDE_CORE_SOURCES
 add_library(numkit_ide_core STATIC ${NUMKIT_IDE_CORE_SOURCES})
 add_library(numkit::ide_core ALIAS numkit_ide_core)
 
+guikit_embed_assets(numkit_ide_core
+    ASSETS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets/embed"
+    VIRTUAL_PREFIX "assets"
+    NAMESPACE "numkit::ide::detail"
+    REGISTER_FUNCTION "registerEmbeddedAssets"
+    NO_AUTO_REGISTER
+)
+
 target_compile_features(numkit_ide_core PUBLIC cxx_std_20)
 target_include_directories(numkit_ide_core
     PUBLIC
@@ -195,7 +204,29 @@ guikit_enforce_guidelines(numkit_ide_core
 
 # ── 5. Executable: numkit_ide ───────────────────────────────────────────────
 if(NUMKIT_IDE_BUILD_APP)
-    add_executable(numkit_ide apps/numkit_ide/main.cpp)
+    set(_NUMKIT_IDE_WIN32_ICON_RC "")
+    if(WIN32 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/numkit.ico")
+        enable_language(RC OPTIONAL)
+        if(CMAKE_RC_COMPILER)
+            file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
+            configure_file(
+                "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/numkit.ico"
+                "${CMAKE_CURRENT_BINARY_DIR}/generated/numkit.ico"
+                COPYONLY
+            )
+            set(_NUMKIT_IDE_WIN32_ICON_RC "${CMAKE_CURRENT_BINARY_DIR}/generated/numkit_app_icon.rc")
+            configure_file(
+                "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/numkit_app_icon.rc.in"
+                "${_NUMKIT_IDE_WIN32_ICON_RC}"
+                COPYONLY
+            )
+            set_source_files_properties("${_NUMKIT_IDE_WIN32_ICON_RC}" PROPERTIES
+                OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/generated/numkit.ico"
+            )
+        endif()
+    endif()
+
+    add_executable(numkit_ide apps/numkit_ide/main.cpp ${_NUMKIT_IDE_WIN32_ICON_RC})
     target_link_libraries(numkit_ide
         PRIVATE
             numkit_ide_core
@@ -222,7 +253,7 @@ if(NUMKIT_IDE_BUILD_APP)
     )
 
     # ── 5b. Standalone Executable: numkit_workspace ─────────────────────────
-    add_executable(numkit_workspace apps/numkit_workspace/main.cpp)
+    add_executable(numkit_workspace apps/numkit_workspace/main.cpp ${_NUMKIT_IDE_WIN32_ICON_RC})
     target_link_libraries(numkit_workspace
         PRIVATE
             numkit_ide_core
@@ -249,7 +280,7 @@ if(NUMKIT_IDE_BUILD_APP)
     )
 
     # ── 5c. Standalone Executable: numkit_figures ───────────────────────────
-    add_executable(numkit_figures apps/numkit_figures/main.cpp)
+    add_executable(numkit_figures apps/numkit_figures/main.cpp ${_NUMKIT_IDE_WIN32_ICON_RC})
     target_link_libraries(numkit_figures
         PRIVATE
             numkit_ide_core
@@ -276,7 +307,7 @@ if(NUMKIT_IDE_BUILD_APP)
     )
 
     # ── 5d. Standalone Executable: numkit_filesystem ────────────────────────
-    add_executable(numkit_filesystem apps/numkit_filesystem/main.cpp)
+    add_executable(numkit_filesystem apps/numkit_filesystem/main.cpp ${_NUMKIT_IDE_WIN32_ICON_RC})
     target_link_libraries(numkit_filesystem
         PRIVATE
             numkit_ide_core
@@ -303,7 +334,7 @@ if(NUMKIT_IDE_BUILD_APP)
     )
 
     # ── 5e. Standalone Executable: numkit_terminal ──────────────────────────
-    add_executable(numkit_terminal apps/numkit_terminal/main.cpp)
+    add_executable(numkit_terminal apps/numkit_terminal/main.cpp ${_NUMKIT_IDE_WIN32_ICON_RC})
     target_link_libraries(numkit_terminal
         PRIVATE
             numkit_ide_core

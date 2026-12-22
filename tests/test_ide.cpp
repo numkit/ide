@@ -1,5 +1,6 @@
 #include <guikit/backend/null_canvas.hpp>
 #include <guikit/backend/system_dialogs.hpp>
+#include <guikit/core/assets.hpp>
 #include <guikit/fields/input_field.hpp>
 #include <guikit/overlays/toast.hpp>
 #include <guikit/testing/test_driver.hpp>
@@ -13,6 +14,7 @@
 #include <keel/process.h>
 #include <keel/time.h>
 #include <keel/utf8.h>
+#include <numkit/ide/app_branding.hpp>
 #include <numkit/ide/ide_app.hpp>
 #include <numkit/ide/views/modals/modal_surface_host.hpp>
 #include <guikit/plot.hpp>
@@ -10055,6 +10057,21 @@ int main() {
         }
 
         s_app.session().stop();
+    }
+
+    // Embedded NumKit application icon asset check
+    {
+        const keel::StringRef icon_path = numkit::ide::appIconAssetPath();
+        CHECK(!icon_path.empty());
+        const auto asset = guikit::Assets::Find(icon_path);
+        CHECK(asset.has_value() && !asset->Empty());
+        if (asset.has_value() && !asset->Empty()) {
+            keel::u32 icon_w = 0u;
+            keel::u32 icon_h = 0u;
+            keel::Array<keel::u32> icon_pixels;
+            CHECK(guikit::DecodeImageFromMemory(asset->Bytes(), icon_w, icon_h, icon_pixels));
+            CHECK(icon_w == 512u && icon_h == 512u && icon_pixels.size() == 512u * 512u);
+        }
     }
 
     if (g_failures == 0) {

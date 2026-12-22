@@ -6,6 +6,7 @@
 #include <keel/optional.h>
 #include <keel/process.h>
 #include <keel/string.h>
+#include <numkit/ide/app_branding.hpp>
 #include <numkit/ide/engine_session.hpp>
 #include <numkit/ide/ide_companion.hpp>
 #include <numkit/ide/ide_session_state.hpp>
@@ -89,7 +90,8 @@ int main(int argc, char* argv[]) {
         .height = 740,
         .customTitleBar = custom_title_bar,
         .initialThemeMode = light_mode ? guikit::ThemeMode::Light : guikit::ThemeMode::Dark,
-        .initialThemePreset = theme_preset
+        .initialThemePreset = theme_preset,
+        .iconAsset = numkit::ide::appIconAssetPath()
     });
 
     numkit::ide::EngineSession session;

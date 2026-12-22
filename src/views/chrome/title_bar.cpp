@@ -1,6 +1,7 @@
 #include <numkit/ide/views/chrome/title_bar.hpp>
 
 #include <guikit/surfaces/header_bar.hpp>
+#include <numkit/ide/app_branding.hpp>
 
 namespace numkit::ide {
 
@@ -30,7 +31,7 @@ void TitleBar::render(
 
     if (auto hb = guikit::HeaderBar(ui, {
         .title = window_title,
-        .icon = guikit::Icon::Flash(),
+        .icon = guikit::Icon::File(numkit::ide::appIconAssetPath()),
         .centerTitle = center_file.empty(),
         .size = guikit::UiSize::Sm,
         .centerText = center_file
