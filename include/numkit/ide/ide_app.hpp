@@ -141,6 +141,9 @@ public:
     [[nodiscard]] guikit::SyntaxPreset syntaxPreset() const noexcept { return m_syntaxPreset; }
     void setSyntaxPreset(guikit::SyntaxPreset preset) noexcept;
 
+    [[nodiscard]] keel::f32 uiScale() const noexcept { return m_uiScale; }
+    void setUiScale(keel::f32 scale) noexcept;
+
     [[nodiscard]] guikit::EditorScrollbarMode editorScrollbarMode() const noexcept { return m_editor.scrollbarMode(); }
     void setEditorScrollbarMode(guikit::EditorScrollbarMode mode) noexcept { m_editor.setScrollbarMode(mode); }
 
@@ -346,6 +349,9 @@ private:
     bool m_syntaxInitialized = false;
     bool m_pendingThemeApply = false;
     bool m_pendingSyntaxApply = false;
+    keel::f32 m_uiScale = 1.0f;
+    bool m_uiScaleInitialized = false;
+    bool m_pendingUiScaleApply = false;
     bool m_autoOpenPausedFile = true;
     keel::u64 m_lastAutoOpenedDebugRev = 0u;
     keel::u64 m_lastFigureListRev = 0u;

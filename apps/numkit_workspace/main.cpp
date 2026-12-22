@@ -20,6 +20,7 @@ int main(int argc, char* argv[]) {
     keel::String initial_path_raw;
     bool light_mode = false;
     keel::Optional<guikit::ThemePreset> theme_preset = keel::kNullOpt;
+    keel::Optional<keel::f32> cli_scale = keel::kNullOpt;
     bool custom_title_bar = true;
 
     const keel::i32 arg_count = keel::as<keel::i32>(argc);
@@ -53,6 +54,16 @@ int main(int argc, char* argv[]) {
             }
         } else if (arg == "--light") {
             light_mode = true;
+        } else if (arg == "--scale" && (i + 1) < arg_count) {
+            const auto parsed = keel::parse_f32(keel::StringRef(argv[++i]));
+            if (parsed.is_ok() && keel::is_finite(keel::as<keel::f64>(parsed.value()))) {
+                cli_scale = keel::clamp(parsed.value(), 0.75f, 2.0f);
+            }
+        } else if (arg.starts_with("--scale=")) {
+            const auto parsed = keel::parse_f32(arg.substr(8u));
+            if (parsed.is_ok() && keel::is_finite(keel::as<keel::f64>(parsed.value()))) {
+                cli_scale = keel::clamp(parsed.value(), 0.75f, 2.0f);
+            }
         } else if (arg == "--system-titlebar") {
             custom_title_bar = false;
         }
@@ -77,11 +88,14 @@ int main(int argc, char* argv[]) {
         ? keel::String::from("NumKit Workspace")
         : keel::format("NumKit — Workspace ({})", numkit::ide::formatInspectTargetTitle(initial_var.as_ref(), initial_path.as_ref()));
 
+    keel::f32 active_scale = cli_scale.value_or(has_saved_session ? saved_session.ui_scale : 1.0f);
+
     guikit::MainWindow app({
         .title = init_title.as_ref(),
         .width = 1040,
         .height = 720,
         .customTitleBar = custom_title_bar,
+        .initialScale = active_scale,
         .initialThemeMode = light_mode ? guikit::ThemeMode::Light : guikit::ThemeMode::Dark,
         .initialThemePreset = theme_preset,
         .iconAsset = numkit::ide::appIconAssetPath()
@@ -147,6 +161,8 @@ int main(int argc, char* argv[]) {
         owned_args.push_back(keel::String::from(var_name));
         owned_args.push_back(keel::String::from("--theme"));
         owned_args.push_back(keel::format("{}", keel::to_underlying(active_theme)));
+        owned_args.push_back(keel::String::from("--scale"));
+        owned_args.push_back(keel::format("{}", active_scale));
         if (!custom_title_bar) {
             owned_args.push_back(keel::String::from("--system-titlebar"));
         }
@@ -179,7 +195,9 @@ int main(int argc, char* argv[]) {
         companion.poll(numkit::ide::IdeCompanionClientCallbacks{
             .on_sync_state = [&](const numkit::ide::IdeCompanionSyncSnapshot& snap) {
                 active_theme = snap.theme_preset;
+                active_scale = snap.ui_scale;
                 app.SetShellThemePreset(snap.theme_preset);
+                app.SetShellScale(snap.ui_scale);
                 if (!snap.engine_endpoint.empty() &&
                     (snap.engine_endpoint != active_engine_ep || !session.isConnected())) {
                     active_engine_ep = snap.engine_endpoint.clone();
@@ -191,6 +209,10 @@ int main(int argc, char* argv[]) {
             .on_theme_changed = [&](guikit::ThemePreset preset) {
                 active_theme = preset;
                 app.SetShellThemePreset(preset);
+            },
+            .on_ui_scale_changed = [&](keel::f32 scale) {
+                active_scale = scale;
+                app.SetShellScale(scale);
             },
             .on_focus_window = [&]() {
                 app.Focus();

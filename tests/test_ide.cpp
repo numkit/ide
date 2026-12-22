@@ -1521,6 +1521,7 @@ int main() {
         CHECK(drv.Exists("File"));
         CHECK(drv.Exists("Engine"));
         CHECK(drv.Exists("View"));
+        CHECK(drv.Exists("Layout"));
         CHECK(app.toolbar().workingDirBar().browseButtonId().IsValid());
         CHECK(!drv.Exists("Editor"));             // Flat document tabs: no nested 'Editor' wrapper tab
         CHECK(!drv.Exists("Variable Inspector")); // Flat inspector tabs: no nested wrapper tab
@@ -1538,6 +1539,7 @@ int main() {
         const guikit::Rect title_rect = drv.GetBounds("NumKit IDE");
         const guikit::Rect file_rect = drv.GetBounds("File");
         const guikit::Rect view_rect = drv.GetBounds("View");
+        const guikit::Rect layout_rect = drv.GetBounds("Layout");
         const guikit::Rect new_rect = drv.GetBounds(rc.newButtonId());
         const guikit::Rect save_rect = drv.GetBounds(rc.saveButtonId());
         const guikit::Rect save_as_rect = drv.GetBounds(rc.saveAsButtonId());
@@ -1556,6 +1558,7 @@ int main() {
         CHECK(title_rect.w > 1.0f && title_rect.y < 34.0f);
         CHECK(file_rect.w > 1.0f && file_rect.y >= 34.0f && file_rect.y < 74.0f);
         CHECK(view_rect.Right() < 260.0f); // Compact MenuBar must fit tightly, never consume half the toolbar
+        CHECK(layout_rect.x > view_rect.Right() && layout_rect.Right() < 320.0f);
         CHECK(new_rect.w > 1.0f && new_rect.y >= 34.0f && new_rect.y < 74.0f);
         CHECK(save_rect.w > 1.0f && save_rect.y >= 34.0f && save_rect.y < 74.0f);
         CHECK(save_as_rect.w > 1.0f && save_as_rect.y >= 34.0f && save_as_rect.y < 74.0f);
@@ -1570,7 +1573,7 @@ int main() {
         CHECK(keel::abs(back_rect.Center().y - new_rect.Center().y) < 1.5f);
         CHECK(keel::abs(browse_rect.Center().y - new_rect.Center().y) < 1.5f);
         CHECK(keel::abs((fwd_rect.x - back_rect.Right()) - (save_rect.x - new_rect.Right())) < 1.0f);
-        CHECK(new_rect.x > view_rect.Right());
+        CHECK(new_rect.x > layout_rect.Right());
         CHECK(save_rect.x > new_rect.Right());
         CHECK(save_as_rect.x > save_rect.Right());
         CHECK(run_rect.x > save_as_rect.Right());
@@ -1603,16 +1606,15 @@ int main() {
         drv.PressKey(guikit::Key::Escape);
         drv.Settle(2u);
 
-        CHECK(drv.Click("View"));
-        CHECK(!drv.Exists("Inspect in Separate Window"));
-        CHECK(!drv.Exists("Figures in Separate Window"));
-        CHECK(!drv.Exists("Dark Theme"));
-        CHECK(!drv.Exists("Custom Title Bar"));
+        // Layout menu: panel visibility checkboxes, sidebars, Open…, surface modes, Reset Layout
+        CHECK(drv.Click("Layout"));
         CHECK(drv.Exists("Figures"));
         CHECK(drv.Exists("Workspace Mode"));
         CHECK(drv.Exists("Figures Mode"));
-        CHECK(drv.Exists("Theme"));
-        CHECK(drv.Exists("Editor Theme"));
+        CHECK(drv.Exists("Reset Layout"));
+        CHECK(!drv.Exists("Theme"));
+        CHECK(!drv.Exists("Editor Theme"));
+        CHECK(!drv.Exists("UI Scale"));
 
         // Inspect Mode nested submenu (Modal Dialog / Separate Window)
         CHECK(drv.MoveTo("Workspace Mode"));
@@ -1663,6 +1665,47 @@ int main() {
         CHECK(drv.Click("Modal Dialog"));
         CHECK(app.terminalMode() == IdeSurfaceMode::ModalDialog);
         CHECK(!app.terminalInSeparateWindow());
+
+        drv.PressKey(guikit::Key::Escape);
+        drv.Settle(2u);
+
+        // View menu: Theme, Editor Theme, UI Scale
+        CHECK(drv.Click("View"));
+        CHECK(!drv.Exists("Inspect in Separate Window"));
+        CHECK(!drv.Exists("Figures in Separate Window"));
+        CHECK(!drv.Exists("Dark Theme"));
+        CHECK(!drv.Exists("Custom Title Bar"));
+        CHECK(!drv.Exists("Workspace Mode"));
+        CHECK(!drv.Exists("Figures Mode"));
+        CHECK(!drv.Exists("Reset Layout"));
+        CHECK(drv.Exists("Theme"));
+        CHECK(drv.Exists("Editor Theme"));
+        CHECK(drv.Exists("UI Scale"));
+
+        // UI Scale nested submenu (Zoom In / Out / Reset + 75%..200%)
+        CHECK(keel::abs(app.uiScale() - 1.0f) < 0.001f);
+        CHECK(drv.MoveTo("UI Scale"));
+        drv.GetContext().AdvanceTime(0.30);
+        drv.Settle(2u);
+        CHECK(drv.Exists("Zoom In"));
+        CHECK(drv.Exists("Zoom Out"));
+        CHECK(drv.Exists("Reset Zoom"));
+        CHECK(drv.Exists("75%"));
+        CHECK(drv.Exists("100%"));
+        CHECK(drv.Exists("125%"));
+        CHECK(drv.Exists("200%"));
+        CHECK(drv.Click("125%"));
+        drv.Settle(2u);
+        CHECK(keel::abs(app.uiScale() - 1.25f) < 0.001f);
+        CHECK(drv.Click("Zoom In"));
+        drv.Settle(2u);
+        CHECK(keel::abs(app.uiScale() - 1.50f) < 0.001f);
+        CHECK(drv.Click("Zoom Out"));
+        drv.Settle(2u);
+        CHECK(keel::abs(app.uiScale() - 1.25f) < 0.001f);
+        CHECK(drv.Click("Reset Zoom"));
+        drv.Settle(2u);
+        CHECK(keel::abs(app.uiScale() - 1.0f) < 0.001f);
 
         // Theme nested submenu (all 14 GuiKit presets)
         CHECK(drv.MoveTo("Theme"));
@@ -1854,6 +1897,7 @@ int main() {
         CHECK(drv.Exists("File"));
         CHECK(drv.Exists("Engine"));
         CHECK(drv.Exists("View"));
+        CHECK(drv.Exists("Layout"));
         CHECK(drv.GetBounds(app.toolbar().workingDirBar().browseButtonId()).w > 1.0f);
         CHECK(!drv.Exists("Editor"));             // Flat document tabs: no nested 'Editor' wrapper tab
         CHECK(!drv.Exists("Variable Inspector")); // Flat inspector tabs: no nested wrapper tab
@@ -3011,6 +3055,7 @@ int main() {
 
                     app1.setThemePreset(guikit::ThemePreset::Nord);
                     app1.setSyntaxPreset(guikit::SyntaxPreset::MatlabClassic);
+                    app1.setUiScale(1.50f);
                     app1.setWorkspaceMode(IdeSurfaceMode::SeparateWindow);
                     app1.editorPanel().setStopOnError(true);
                     app1.workspaceModal().view().setCopySettings({
@@ -3049,6 +3094,7 @@ int main() {
                     CHECK(app2.enableSessionPersistence(session_json.as_ref()));
                     CHECK(app2.themePreset() == guikit::ThemePreset::Nord);
                     CHECK(app2.syntaxPreset() == guikit::SyntaxPreset::MatlabClassic);
+                    CHECK(keel::abs(app2.uiScale() - 1.50f) < 0.001f);
                     CHECK(keel::abs(app2.editorPanel().editorZoom() - 1.30f) < 0.01f);
                     CHECK(keel::abs(app2.terminalPanel().terminalZoom() - 1.45f) < 0.01f);
                     CHECK(app2.workspaceMode() == IdeSurfaceMode::SeparateWindow);
@@ -4993,7 +5039,7 @@ int main() {
                 return false;
             };
 
-            CHECK(drv.Click("View"));
+            CHECK(drv.Click("Layout"));
             drv.Settle(2u);
             CHECK(clickViewMenuFiguresItem());
             drv.Settle(2u);
@@ -5020,7 +5066,7 @@ int main() {
             CHECK(drv.Exists("Drag a panel here"));
 
             // Re-enabling View -> Figures Preview replaces the open empty right slot and docks on the RIGHT
-            CHECK(drv.Click("View"));
+            CHECK(drv.Click("Layout"));
             drv.Settle(2u);
             CHECK(clickViewMenuFiguresItem());
             drv.Settle(2u);
@@ -5168,8 +5214,8 @@ int main() {
             CHECK(app.isRightSidebarOpen());
             CHECK(app.dockLayout().IsPanelInEdgeRegion("figures", guikit::DockSide::Right, "scripts", "terminal"));
 
-            // View menu uses consistent "Toggle Bottom Panel" wording
-            CHECK(drv.Click("View"));
+            // View menu uses consistent "Toggle Bottom Panel" wording (now under Layout menu)
+            CHECK(drv.Click("Layout"));
             drv.Settle(2u);
             CHECK(drv.Exists("Toggle Bottom Panel"));
             drv.PressKey(guikit::Key::Escape);
@@ -5430,8 +5476,8 @@ int main() {
             CHECK(!app.workspaceModal().isOpen());
             CHECK(!app.workspaceModal().view().hasTarget());
 
-            // 23h. Direct entry point: `View -> Open Workspace`, and cleaned IdeStatusBar shows only engine telemetry (no vars / backend)
-            CHECK(drv.Click("View"));
+            // 23h. Direct entry point: `Layout -> Open Workspace`, and cleaned IdeStatusBar shows only engine telemetry (no vars / backend)
+            CHECK(drv.Click("Layout"));
             drv.Settle(2u);
             CHECK(drv.Exists("Open Workspace"));
             CHECK(drv.Click("Open Workspace"));
@@ -6278,6 +6324,7 @@ int main() {
                 keel::String synced_engine_ep{};
                 guikit::ThemePreset synced_theme = guikit::ThemePreset::Dark;
                 keel::u32 focus_count = 0u;
+                keel::f32 synced_ui_scale = 1.0f;
                 keel::String revealed_path{};
                 keel::u32 fs_mut_notifies = 0u;
                 keel::Array<keel::String> synced_recent_dirs{};
@@ -6288,9 +6335,13 @@ int main() {
                             got_sync = true;
                             synced_engine_ep = snap.engine_endpoint.clone();
                             synced_theme = snap.theme_preset;
+                            synced_ui_scale = snap.ui_scale;
                         },
                         .on_theme_changed = [&](guikit::ThemePreset p) {
                             synced_theme = p;
+                        },
+                        .on_ui_scale_changed = [&](keel::f32 sc) {
+                            synced_ui_scale = sc;
                         },
                         .on_fs_mutated = [&](keel::StringRef) {
                             ++fs_mut_notifies;
@@ -6315,6 +6366,18 @@ int main() {
                     return got_sync && !synced_engine_ep.empty();
                 }, 4000ULL));
                 CHECK(app.companionServer().hasConnectedRole(IdeCompanionRole::Filesystem));
+
+                // Live UI scale broadcast reaches connected companion window
+                app.setUiScale(1.25f);
+                CHECK(pumpUntil(drv, app, [&]() {
+                    pollBoth();
+                    return keel::abs(synced_ui_scale - 1.25f) < 0.001f;
+                }, 3000ULL));
+                app.setUiScale(1.0f);
+                CHECK(pumpUntil(drv, app, [&]() {
+                    pollBoth();
+                    return keel::abs(synced_ui_scale - 1.0f) < 0.001f;
+                }, 3000ULL));
 
                 // 27d. `Files Mode = SeparateWindow` reuses connected `Files` companion (`FocusWindow` + `RevealFile`)
                 app.setFilesystemMode(IdeSurfaceMode::SeparateWindow);
@@ -6779,7 +6842,7 @@ int main() {
                     }
                 }
 
-                const auto out_box = def_drv.FindContainingText("out");
+                const auto out_box = def_drv.FindContainingText("out =");
                 if (out_box.has_value()) {
                     def_drv.MoveTo(out_box->Center());
                     def_drv.StepFrame();

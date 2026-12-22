@@ -63,6 +63,7 @@ enum class IdeCompanionMsg : keel::u16 {
     TerminalTranscriptSync = 113u,
     TerminalZoomChanged = 114u,
     FsClipboardSync = 115u,
+    UiScaleChanged = 116u,
 };
 
 /// Wire-serializable snapshot of one `guikit::ConsoleLine` for lossless `Terminal` mirroring.
@@ -153,6 +154,7 @@ struct IdeCompanionSyncSnapshot {
     guikit::ThemePreset theme_preset = guikit::ThemePreset::Dark;
     guikit::SyntaxPreset syntax_preset = guikit::SyntaxPreset::Auto;
     bool terminal_auto_execute_paste = false;
+    keel::f32 ui_scale = 1.0f;
     keel::String cwd{};
     keel::Array<keel::String> recent_dirs{};
     keel::Array<keel::String> user_search_paths{};
@@ -226,11 +228,15 @@ public:
         keel::ArrayRef<keel::String> user_search_paths = {},
         guikit::SyntaxPreset syntax_preset = guikit::SyntaxPreset::Auto,
         bool terminal_auto_execute_paste = false,
-        const guikit::FileClipboardData& fs_clipboard = {}
+        const guikit::FileClipboardData& fs_clipboard = {},
+        keel::f32 ui_scale = 1.0f
     );
 
     /// Broadcasts a live UI theme change to all open companion windows.
     void broadcastTheme(guikit::ThemePreset preset);
+
+    /// Broadcasts a live UI shell scale (`[0.75, 2.0]`) to all open companion windows.
+    void broadcastUiScale(keel::f32 scale);
 
     /// Broadcasts a live editor/terminal syntax palette change to all open companion windows.
     void broadcastSyntax(guikit::SyntaxPreset preset);
@@ -305,6 +311,7 @@ private:
 struct IdeCompanionClientCallbacks {
     keel::Function<void(const IdeCompanionSyncSnapshot& snap)> on_sync_state{};
     keel::Function<void(guikit::ThemePreset preset)> on_theme_changed{};
+    keel::Function<void(keel::f32 scale)> on_ui_scale_changed{};
     keel::Function<void(guikit::SyntaxPreset preset)> on_syntax_changed{};
     keel::Function<void(bool enabled)> on_terminal_auto_paste_changed{};
     keel::Function<void(keel::f32 zoom)> on_terminal_zoom_changed{};

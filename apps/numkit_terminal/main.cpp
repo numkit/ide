@@ -36,6 +36,7 @@ int main(int argc, char* argv[]) {
     bool light_mode = false;
     keel::Optional<guikit::ThemePreset> theme_preset = keel::kNullOpt;
     keel::Optional<guikit::SyntaxPreset> syntax_preset = keel::kNullOpt;
+    keel::Optional<keel::f32> cli_scale = keel::kNullOpt;
     bool custom_title_bar = true;
 
     const keel::i32 arg_count = keel::as<keel::i32>(argc);
@@ -79,6 +80,16 @@ int main(int argc, char* argv[]) {
             }
         } else if (arg == "--light") {
             light_mode = true;
+        } else if (arg == "--scale" && (i + 1) < arg_count) {
+            const auto parsed = keel::parse_f32(keel::StringRef(argv[++i]));
+            if (parsed.is_ok() && keel::is_finite(keel::as<keel::f64>(parsed.value()))) {
+                cli_scale = keel::clamp(parsed.value(), 0.75f, 2.0f);
+            }
+        } else if (arg.starts_with("--scale=")) {
+            const auto parsed = keel::parse_f32(arg.substr(8u));
+            if (parsed.is_ok() && keel::is_finite(keel::as<keel::f64>(parsed.value()))) {
+                cli_scale = keel::clamp(parsed.value(), 0.75f, 2.0f);
+            }
         } else if (arg == "--system-titlebar") {
             custom_title_bar = false;
         }
@@ -100,11 +111,16 @@ int main(int argc, char* argv[]) {
         syntax_preset = saved_session.syntax_preset;
     }
 
+    const keel::f32 initial_scale = cli_scale.has_value()
+        ? *cli_scale
+        : (has_saved ? saved_session.ui_scale : 1.0f);
+
     guikit::MainWindow app({
         .title = "NumKit Terminal",
         .width = 1040,
         .height = 680,
         .customTitleBar = custom_title_bar,
+        .initialScale = initial_scale,
         .initialThemeMode = light_mode ? guikit::ThemeMode::Light : guikit::ThemeMode::Dark,
         .initialThemePreset = theme_preset,
         .iconAsset = numkit::ide::appIconAssetPath()
@@ -224,6 +240,7 @@ int main(int argc, char* argv[]) {
                 .on_sync_state = [&](const numkit::ide::IdeCompanionSyncSnapshot& snap) {
                     app.SetShellThemePreset(snap.theme_preset);
                     app.SetShellSyntaxPreset(snap.syntax_preset);
+                    app.SetShellScale(snap.ui_scale);
                     term_view.console().setAutoExecuteOnPaste(snap.terminal_auto_execute_paste);
                     if (!snap.recent_dirs.empty()) {
                         term_view.ownedWorkingDirBar().setRecentDirectories(snap.recent_dirs.as_ref());
@@ -242,6 +259,9 @@ int main(int argc, char* argv[]) {
                 },
                 .on_theme_changed = [&](guikit::ThemePreset preset) {
                     app.SetShellThemePreset(preset);
+                },
+                .on_ui_scale_changed = [&](keel::f32 scale) {
+                    app.SetShellScale(scale);
                 },
                 .on_syntax_changed = [&](guikit::SyntaxPreset preset) {
                     app.SetShellSyntaxPreset(preset);

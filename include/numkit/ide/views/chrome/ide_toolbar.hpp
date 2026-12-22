@@ -19,7 +19,7 @@ enum class IdeSurfaceMode : keel::u8 {
     SeparateWindow = 1u,
 };
 
-/// Visibility and appearance toggles bound to the `View` menu inside `IdeToolbar`.
+/// Visibility, layout, and appearance toggles bound to the `View` and `Layout` menus inside `IdeToolbar`.
 struct IdeViewToggles {
     bool* show_filesystem = nullptr;
     bool* show_workspace = nullptr;
@@ -33,6 +33,7 @@ struct IdeViewToggles {
     guikit::ThemePreset theme_preset = guikit::ThemePreset::Dark;
     guikit::SyntaxPreset syntax_preset = guikit::SyntaxPreset::Auto;
     guikit::EditorScrollbarMode editor_scrollbar_mode = guikit::EditorScrollbarMode::Standard;
+    keel::f32 ui_scale = 1.0f;
     bool left_sidebar_open = true;
     bool bottom_panel_open = true;
     bool right_sidebar_open = true;
@@ -75,12 +76,13 @@ struct IdeToolbarCallbacks {
     keel::Function<void(guikit::ThemePreset preset)> on_select_theme{};
     keel::Function<void(guikit::SyntaxPreset preset)> on_select_syntax_theme{};
     keel::Function<void(guikit::EditorScrollbarMode mode)> on_select_editor_scrollbar_mode{};
+    keel::Function<void(keel::f32 scale)> on_select_ui_scale{};
     keel::Function<void()> on_toggle_left_sidebar{};
     keel::Function<void()> on_toggle_bottom_panel{};
     keel::Function<void()> on_toggle_right_sidebar{};
 };
 
-/// Unified top IDE toolbar composing compact `File / Engine / View` menus, `RunControlsBar`, and `WorkingDirBar`.
+/// Unified top IDE toolbar composing compact `File / Engine / View / Layout` menus, `RunControlsBar`, and `WorkingDirBar`.
 class IdeToolbar {
 public:
     void render(

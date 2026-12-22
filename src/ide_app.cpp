@@ -228,6 +228,27 @@ void IdeApp::dockDocumentTabId(keel::StringRef id, bool activate) {
     }
 }
 
+namespace {
+
+[[nodiscard]] keel::f32 snapUiScalePreset(keel::f32 scale) noexcept {
+    const auto& vals = guikit::MainWindow::kScaleValues;
+    if (!keel::is_finite(keel::as<keel::f64>(scale))) {
+        return 1.0f;
+    }
+    keel::usize best_idx = 0u;
+    keel::f32 best_diff = 1e9f;
+    for (keel::usize i = 0u; i < vals.size(); ++i) {
+        const keel::f32 d = keel::abs(scale - vals[i]);
+        if (d < best_diff) {
+            best_diff = d;
+            best_idx = i;
+        }
+    }
+    return vals[best_idx];
+}
+
+} // namespace
+
 void IdeApp::setThemePreset(guikit::ThemePreset preset) noexcept {
     m_themePreset = preset;
     m_themeInitialized = true;
@@ -242,6 +263,14 @@ void IdeApp::setSyntaxPreset(guikit::SyntaxPreset preset) noexcept {
     m_companion.broadcastSyntax(preset);
 }
 
+void IdeApp::setUiScale(keel::f32 scale) noexcept {
+    const keel::f32 snapped = snapUiScalePreset(scale);
+    m_uiScale = snapped;
+    m_uiScaleInitialized = true;
+    m_pendingUiScaleApply = true;
+    m_companion.broadcastUiScale(snapped);
+}
+
 keel::u64 IdeApp::computeSessionDirtyHash() const noexcept {
     keel::u64 h = keel::hash_args(
         m_lastWindowWidth,
@@ -250,6 +279,7 @@ keel::u64 IdeApp::computeSessionDirtyHash() const noexcept {
         keel::to_underlying(m_themePreset),
         keel::to_underlying(m_syntaxPreset),
         keel::to_underlying(m_editor.scrollbarMode()),
+        keel::round_i32(m_uiScale * 100.0f),
         keel::round_i32(m_editor.editorZoom() * 100.0f),
         keel::round_i32(m_terminal.terminalZoom() * 100.0f),
         keel::to_underlying(m_workspaceModal.view().copySettings().format),
@@ -342,6 +372,9 @@ IdeSessionState IdeApp::captureSessionState(const guikit::MainWindow* window) co
     st.theme_preset = m_themePreset;
     st.syntax_preset = m_syntaxPreset;
     st.editor_scrollbar_mode = m_editor.scrollbarMode();
+    st.ui_scale = (window != nullptr && !m_pendingUiScaleApply)
+        ? snapUiScalePreset(window->GetShellScale())
+        : m_uiScale;
     st.editor_zoom = m_editor.editorZoom();
     st.terminal_zoom = m_terminal.terminalZoom();
     st.inspector_copy = m_workspaceModal.view().copySettings();
@@ -432,6 +465,7 @@ void IdeApp::applySessionState(const IdeSessionState& state) {
 
     setThemePreset(state.theme_preset);
     setSyntaxPreset(state.syntax_preset);
+    setUiScale(state.ui_scale);
     m_editor.setScrollbarMode(state.editor_scrollbar_mode);
     m_editor.setEditorZoom(state.editor_zoom);
     m_session.consoleBuffer().SetZoom(state.terminal_zoom);
@@ -659,6 +693,22 @@ void IdeApp::applyPendingTheme(guikit::Context& ui, guikit::MainWindow* window) 
             ui.InvalidateAll();
         }
     }
+
+    if (m_pendingUiScaleApply) {
+        m_pendingUiScaleApply = false;
+        if (window != nullptr) {
+            window->SetShellScale(m_uiScale);
+        }
+    } else if (window != nullptr) {
+        const keel::f32 win_scale = snapUiScalePreset(window->GetShellScale());
+        if (!m_uiScaleInitialized) {
+            m_uiScale = win_scale;
+            m_uiScaleInitialized = true;
+        } else if (keel::abs(win_scale - m_uiScale) > 0.001f) {
+            m_uiScale = win_scale;
+            m_companion.broadcastUiScale(m_uiScale);
+        }
+    }
 }
 
 void IdeApp::triggerUiWake() noexcept {
@@ -692,6 +742,7 @@ IdeCompanionSyncSnapshot IdeApp::buildCompanionSnapshot(keel::StringRef engine_e
     snap.theme_preset = m_themePreset;
     snap.syntax_preset = m_syntaxPreset;
     snap.terminal_auto_execute_paste = m_terminal.autoExecuteOnPaste();
+    snap.ui_scale = m_uiScale;
     if (!m_session.cwd().empty()) {
         snap.cwd = keel::path_normalize(m_session.cwd());
     } else if (!m_filesystem.displayedPath().empty()) {
@@ -1015,6 +1066,8 @@ void IdeApp::spawnWorkspaceWithEndpoint(
     }
     owned_args.push_back(keel::String::from("--theme"));
     owned_args.push_back(keel::format("{}", keel::to_underlying(m_themePreset)));
+    owned_args.push_back(keel::String::from("--scale"));
+    owned_args.push_back(keel::format("{}", m_uiScale));
 
     keel::Array<keel::StringRef> argv;
     argv.reserve(owned_args.size());
@@ -1156,6 +1209,8 @@ void IdeApp::spawnFiguresWithEndpoint(
     }
     owned_args.push_back(keel::String::from("--theme"));
     owned_args.push_back(keel::format("{}", keel::to_underlying(m_themePreset)));
+    owned_args.push_back(keel::String::from("--scale"));
+    owned_args.push_back(keel::format("{}", m_uiScale));
 
     keel::Array<keel::StringRef> argv;
     argv.reserve(owned_args.size());
@@ -1320,6 +1375,8 @@ void IdeApp::spawnFilesystemWithEndpoint(
     }
     owned_args.push_back(keel::String::from("--theme"));
     owned_args.push_back(keel::format("{}", keel::to_underlying(m_themePreset)));
+    owned_args.push_back(keel::String::from("--scale"));
+    owned_args.push_back(keel::format("{}", m_uiScale));
 
     keel::Array<keel::StringRef> argv;
     argv.reserve(owned_args.size());
@@ -1532,6 +1589,8 @@ void IdeApp::spawnTerminalWithEndpoint(
     }
     owned_args.push_back(keel::String::from("--theme"));
     owned_args.push_back(keel::format("{}", keel::to_underlying(m_themePreset)));
+    owned_args.push_back(keel::String::from("--scale"));
+    owned_args.push_back(keel::format("{}", m_uiScale));
     owned_args.push_back(keel::String::from("--syntax"));
     owned_args.push_back(keel::format("{}", keel::to_underlying(m_syntaxPreset)));
 
@@ -2358,6 +2417,7 @@ void IdeApp::render(
                 .theme_preset = m_themePreset,
                 .syntax_preset = m_syntaxPreset,
                 .editor_scrollbar_mode = m_editor.scrollbarMode(),
+                .ui_scale = m_uiScale,
                 .left_sidebar_open = isLeftSidebarOpen(),
                 .bottom_panel_open = isBottomPanelOpen(),
                 .right_sidebar_open = isRightSidebarOpen()
@@ -2481,6 +2541,10 @@ void IdeApp::render(
                 },
                 .on_select_editor_scrollbar_mode = [this](guikit::EditorScrollbarMode mode) {
                     setEditorScrollbarMode(mode);
+                },
+                .on_select_ui_scale = [this, &ui, window](keel::f32 scale) {
+                    setUiScale(scale);
+                    applyPendingTheme(ui, window);
                 },
                 .on_toggle_left_sidebar = [this]() {
                     toggleLeftSidebar();

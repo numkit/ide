@@ -281,6 +281,7 @@ keel::String serializeIdeSessionJson(const IdeSessionState& state) {
     w.field("themePreset", themePresetKey(state.theme_preset));
     w.field("syntaxPreset", syntaxPresetKey(state.syntax_preset));
     w.field("editorScrollbarMode", editorScrollbarModeKey(state.editor_scrollbar_mode));
+    w.field("uiScale", keel::clamp(state.ui_scale, 0.75f, 2.0f));
     w.field("editorZoom", keel::clamp(state.editor_zoom, 0.5f, 3.0f));
     w.field("terminalZoom", keel::clamp(state.terminal_zoom, 0.5f, 3.0f));
 
@@ -463,6 +464,13 @@ bool parseIdeSessionJson(keel::StringRef json_text, IdeSessionState& out_state) 
     }
     if (const auto sb = root["editorScrollbarMode"].as_str(); sb.has_value()) {
         st.editor_scrollbar_mode = parseEditorScrollbarModeKey(*sb, st.editor_scrollbar_mode);
+    }
+
+    if (root["uiScale"].is_number()) {
+        const keel::f32 sc = root["uiScale"].f32_or(1.0f);
+        if (keel::is_finite(keel::as<keel::f64>(sc))) {
+            st.ui_scale = keel::clamp(sc, 0.75f, 2.0f);
+        }
     }
 
     const bool has_explicit_editor_zoom = root["editorZoom"].is_number();

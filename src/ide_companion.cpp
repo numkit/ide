@@ -32,6 +32,7 @@ namespace {
     for (keel::u32 i = 0u; i < fc_cnt; ++i) {
         w.write_str(snap.fs_clipboard.paths[i].as_ref());
     }
+    w.write_f32(keel::clamp(snap.ui_scale, 0.75f, 2.0f));
     return w.finish_frame(keel::to_underlying(IdeCompanionMsg::SyncState));
 }
 
@@ -50,6 +51,7 @@ namespace {
         : guikit::ThemePreset::Dark;
     out.syntax_preset = guikit::SyntaxPreset::Auto;
     out.terminal_auto_execute_paste = false;
+    out.ui_scale = 1.0f;
     out.cwd = keel::String::from(*cwd);
     out.recent_dirs.clear();
     const keel::u32 n = (*cnt > 64u) ? 64u : *cnt;
@@ -96,6 +98,9 @@ namespace {
                 if (out.fs_clipboard.paths.empty()) {
                     out.fs_clipboard.op = guikit::FileClipboardOp::None;
                 }
+            }
+            if (const auto sc = r.read_f32(); sc.is_ok() && keel::is_finite(keel::as<keel::f64>(*sc))) {
+                out.ui_scale = keel::clamp(*sc, 0.75f, 2.0f);
             }
         }
     }
@@ -906,7 +911,8 @@ void IdeCompanionServer::broadcastEngineEndpoint(
     keel::ArrayRef<keel::String> user_search_paths,
     guikit::SyntaxPreset syntax_preset,
     bool terminal_auto_execute_paste,
-    const guikit::FileClipboardData& fs_clipboard
+    const guikit::FileClipboardData& fs_clipboard,
+    keel::f32 ui_scale
 ) {
     if (m_clients.empty()) {
         return;
@@ -916,6 +922,7 @@ void IdeCompanionServer::broadcastEngineEndpoint(
     snap.theme_preset = theme_preset;
     snap.syntax_preset = syntax_preset;
     snap.terminal_auto_execute_paste = terminal_auto_execute_paste;
+    snap.ui_scale = ui_scale;
     snap.cwd = keel::String::from(cwd);
     snap.recent_dirs.reserve(recent_dirs.size());
     for (keel::usize i = 0u; i < recent_dirs.size(); ++i) {
@@ -936,6 +943,18 @@ void IdeCompanionServer::broadcastTheme(guikit::ThemePreset preset) {
     keel::ipc::WireWriter w;
     w.write_u8(keel::as<keel::u8>(keel::to_underlying(preset)));
     if (const auto fr = w.finish_frame(keel::to_underlying(IdeCompanionMsg::ThemeChanged)); fr.is_ok()) {
+        sendFrameToAll(fr.value());
+    }
+}
+
+void IdeCompanionServer::broadcastUiScale(keel::f32 scale) {
+    if (m_clients.empty()) {
+        return;
+    }
+    const keel::f32 clamped = keel::clamp(scale, 0.75f, 2.0f);
+    keel::ipc::WireWriter w;
+    w.write_f32(clamped);
+    if (const auto fr = w.finish_frame(keel::to_underlying(IdeCompanionMsg::UiScaleChanged)); fr.is_ok()) {
         sendFrameToAll(fr.value());
     }
 }
@@ -1270,6 +1289,13 @@ void IdeCompanionClient::poll(const IdeCompanionClientCallbacks& cb) {
             case IdeCompanionMsg::ThemeChanged: {
                 if (const auto th = r.read_u8(); th.is_ok() && *th < guikit::kThemePresetCount && cb.on_theme_changed) {
                     cb.on_theme_changed(keel::from_underlying<guikit::ThemePreset>(*th));
+                }
+                break;
+            }
+            case IdeCompanionMsg::UiScaleChanged: {
+                if (const auto sc = r.read_f32();
+                    sc.is_ok() && keel::is_finite(keel::as<keel::f64>(*sc)) && cb.on_ui_scale_changed) {
+                    cb.on_ui_scale_changed(keel::clamp(*sc, 0.75f, 2.0f));
                 }
                 break;
             }

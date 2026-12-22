@@ -12,6 +12,7 @@ int main(int argc, char* argv[]) {
     keel::Array<keel::String> cli_open_files{};
     bool cli_light_mode = false;
     keel::Optional<guikit::ThemePreset> cli_theme_preset = keel::kNullOpt;
+    keel::Optional<keel::f32> cli_scale = keel::kNullOpt;
     bool custom_title_bar = true;
 
     const keel::i32 arg_count = keel::as<keel::i32>(argc);
@@ -37,6 +38,16 @@ int main(int argc, char* argv[]) {
             }
         } else if (arg == "--light") {
             cli_light_mode = true;
+        } else if (arg == "--scale" && (i + 1) < arg_count) {
+            const auto parsed = keel::parse_f32(keel::StringRef(argv[++i]));
+            if (parsed.is_ok() && keel::is_finite(keel::as<keel::f64>(parsed.value()))) {
+                cli_scale = keel::clamp(parsed.value(), 0.75f, 2.0f);
+            }
+        } else if (arg.starts_with("--scale=")) {
+            const auto parsed = keel::parse_f32(arg.substr(8u));
+            if (parsed.is_ok() && keel::is_finite(keel::as<keel::f64>(parsed.value()))) {
+                cli_scale = keel::clamp(parsed.value(), 0.75f, 2.0f);
+            }
         } else if (arg == "--system-titlebar") {
             custom_title_bar = false;
         } else if (!arg.empty() && arg[0u] != '-') {
@@ -62,6 +73,9 @@ int main(int argc, char* argv[]) {
     win_cfg.height = has_saved_session ? saved_session.window_height : 860;
     win_cfg.maximized = has_saved_session && saved_session.window_maximized;
     win_cfg.customTitleBar = custom_title_bar;
+    win_cfg.initialScale = cli_scale.has_value()
+        ? *cli_scale
+        : (has_saved_session ? saved_session.ui_scale : 1.0f);
     win_cfg.initialThemePreset = initial_theme_preset;
     win_cfg.iconAsset = numkit::ide::appIconAssetPath();
 
@@ -75,7 +89,12 @@ int main(int argc, char* argv[]) {
         if (cli_theme_preset.has_value()) {
             saved_session.theme_preset = *cli_theme_preset;
         }
+        if (cli_scale.has_value()) {
+            saved_session.ui_scale = *cli_scale;
+        }
         ide.applySessionState(saved_session);
+    } else if (cli_scale.has_value()) {
+        ide.setUiScale(*cli_scale);
     }
     for (keel::usize fi = 0u; fi < cli_open_files.size(); ++fi) {
         keel::discard(ide.openFile(cli_open_files[fi].as_ref()));
