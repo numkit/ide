@@ -75,7 +75,7 @@ endforeach()
 foreach(_gk_spec IN ITEMS
     "guikit|guikit::core|../../../guikit/bundle/guikit|../../guikit/bundle/guikit|../../guikit/guikit|https://github.com/guikit/guikit.git|1b0e2dc7519bc7721488a780a4258eba00d77556"
     "guikit_text|guikit::text|../../../guikit/bundle/text|../../guikit/bundle/text|../../guikit/text|https://github.com/guikit/text.git|71d75663344fefc41d72f0576abc63491c8d6676"
-    "guikit_plot|guikit::plot|../../../guikit/bundle/plot|../../guikit/bundle/plot|../../guikit/plot|https://github.com/guikit/plot.git|fe543ce8d43909a98c0fe295e08a93ae7780e2fb"
+    "guikit_plot|guikit::plot|../../../guikit/bundle/plot|../../guikit/bundle/plot|../../guikit/plot|https://github.com/guikit/plot.git|4f4ae3b373ace9ce861c40e532e4a7d269056690"
     "guikit_native|guikit::native|../../../guikit/bundle/native|../../guikit/bundle/native|../../guikit/native|https://github.com/guikit/native.git|15cca3868a4ced29f81b8a53440d3d7022043f18"
 )
     string(REPLACE "|" ";" _parts "${_gk_spec}")
