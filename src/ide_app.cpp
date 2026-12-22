@@ -24,19 +24,6 @@ namespace numkit::ide {
 
 namespace {
 
-[[nodiscard]] keel::String formatNativeOsPath(keel::StringRef normalized_path) {
-    keel::String out = keel::String::from(normalized_path);
-    constexpr char sep = keel::fs_native_sep();
-    if constexpr (sep != '/') {
-        for (keel::usize i = 0u; i < out.size(); ++i) {
-            if (out[i] == '/') {
-                out[i] = sep;
-            }
-        }
-    }
-    return out;
-}
-
 [[nodiscard]] bool isPathInsideDirIgnoreCase(keel::StringRef dir_norm, keel::StringRef file_norm) noexcept {
     while (dir_norm.size() > 1u && dir_norm.back() == '/') {
         dir_norm = dir_norm.substr(0u, dir_norm.size() - 1u);
@@ -48,73 +35,6 @@ namespace {
         return false;
     }
     return (dir_norm.back() == '/') || (file_norm[dir_norm.size()] == '/');
-}
-
-void splitSlashSegments(keel::StringRef norm, keel::Array<keel::StringRef>& out) {
-    out.clear();
-    keel::usize pos = 0u;
-    while (pos < norm.size()) {
-        while (pos < norm.size() && norm[pos] == '/') {
-            ++pos;
-        }
-        if (pos >= norm.size()) {
-            break;
-        }
-        const keel::usize slash = norm.find('/', pos);
-        const keel::usize end = (slash == keel::StringRef::npos) ? norm.size() : slash;
-        out.push_back(norm.substr(pos, end - pos));
-        if (slash == keel::StringRef::npos) {
-            break;
-        }
-        pos = slash + 1u;
-    }
-}
-
-[[nodiscard]] keel::String computeRelativeNativePath(keel::StringRef base_dir, keel::StringRef target_file) {
-    const keel::String target_norm = keel::path_normalize(target_file);
-    if (base_dir.empty()) {
-        return formatNativeOsPath(target_norm.as_ref());
-    }
-    const keel::String base_norm = keel::path_normalize(base_dir);
-
-    keel::Array<keel::StringRef> base_segs;
-    keel::Array<keel::StringRef> target_segs;
-    splitSlashSegments(base_norm.as_ref(), base_segs);
-    splitSlashSegments(target_norm.as_ref(), target_segs);
-    if (base_segs.empty() || target_segs.empty()) {
-        return formatNativeOsPath(target_norm.as_ref());
-    }
-    // Different Windows drive roots (e.g. C: vs D:) cannot form a relative path
-    if (base_segs[0u].find(':') != keel::StringRef::npos || target_segs[0u].find(':') != keel::StringRef::npos) {
-        if (!keel::ascii_equals_ignore_case(base_segs[0u], target_segs[0u])) {
-            return formatNativeOsPath(target_norm.as_ref());
-        }
-    }
-
-    keel::usize common = 0u;
-    const keel::usize min_n = keel::min(base_segs.size(), target_segs.size());
-    while (common < min_n && keel::ascii_equals_ignore_case(base_segs[common], target_segs[common])) {
-        ++common;
-    }
-
-    constexpr char sep = keel::fs_native_sep();
-    keel::String rel;
-    for (keel::usize i = common; i < base_segs.size(); ++i) {
-        if (!rel.empty()) {
-            rel.push_back(sep);
-        }
-        rel.append("..");
-    }
-    for (keel::usize i = common; i < target_segs.size(); ++i) {
-        if (!rel.empty()) {
-            rel.push_back(sep);
-        }
-        rel.append(target_segs[i]);
-    }
-    if (rel.empty()) {
-        return keel::String::from(".");
-    }
-    return rel;
 }
 
 [[nodiscard]] keel::String escapeSingleQuoteIde(keel::StringRef s) {
@@ -2805,17 +2725,17 @@ void IdeApp::render(
                         .icon = guikit::Icon::Copy(),
                         .disabled = !on_disk
                     })) {
-                        const keel::String native_p = formatNativeOsPath(norm_file.as_ref());
+                        const keel::String native_p = guikit::FormatNativePath(norm_file.as_ref());
                         ui.SetClipboardText(native_p.as_ref());
                     }
                     if (tab_menu.Item("Copy Relative Path", {.disabled = !on_disk})) {
-                        const keel::String rel_p = computeRelativeNativePath(norm_cwd.as_ref(), norm_file.as_ref());
+                        const keel::String rel_p = guikit::ComputeRelativeNativePath(norm_cwd.as_ref(), norm_file.as_ref());
                         ui.SetClipboardText(rel_p.as_ref());
                     }
                     const keel::StringRef file_name = on_disk
                         ? keel::path_basename(norm_file.as_ref())
                         : doc.title.as_ref();
-                    if (tab_menu.Item("Copy File Name", {.disabled = file_name.empty()})) {
+                    if (tab_menu.Item("Copy Name", {.disabled = file_name.empty()})) {
                         ui.SetClipboardText(file_name);
                     }
 

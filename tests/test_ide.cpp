@@ -5651,7 +5651,7 @@ int main() {
                 CHECK(drv.Exists("Close All"));
                 CHECK(drv.Exists("Copy Path"));
                 CHECK(drv.Exists("Copy Relative Path"));
-                CHECK(drv.Exists("Copy File Name"));
+                CHECK(drv.Exists("Copy Name"));
                 CHECK(drv.Exists("Reveal in File Explorer"));
                 CHECK(drv.Exists("Reveal in Filesystem"));
                 CHECK(drv.Exists("Set Folder as Working Directory"));
@@ -5670,11 +5670,11 @@ int main() {
                 }
                 CHECK(app.editorPanel().activeDocument()->title == "tab_a.m");
 
-                // Copy File Name on inactive `sub_pkg/tab_b.m`
+                // Copy Name on inactive `sub_pkg/tab_b.m`
                 drv.RightClick(tab_b_r.Center());
                 drv.Settle(2u);
                 drv.GetContext().SetClipboardText("");
-                CHECK(drv.Click("Copy File Name"));
+                CHECK(drv.Click("Copy Name"));
                 drv.Settle(2u);
                 CHECK(drv.GetContext().GetClipboardText() == "tab_b.m");
                 CHECK(app.editorPanel().activeDocument()->title == "tab_a.m");
@@ -8057,7 +8057,7 @@ int main() {
 
             fs_drv.PressChord(guikit::Key::C, {.ctrl = true, .shift = true});
             fs_drv.Settle(2u);
-            CHECK(fs_drv.GetContext().GetClipboardText() == orig_copy);
+            CHECK(fs_drv.GetContext().GetClipboardText() == guikit::FormatNativePath(orig_copy.as_ref()));
 
             // Duplicate folder `pkg` -> `pkg_copy` with `inner.m`
             CHECK(clickInFsTree("pkg"));
