@@ -176,14 +176,14 @@ bool WorkspaceTableWidget::renderTable(
     bool pending_open_ws_inspector = false;
 
     auto emitVarContextMenu = [&](guikit::MenuScope& menu, const WorkspaceVarEntry& entry) {
-        if (menu.Item("Inspect Variable", {
+        if (menu.Item("Inspect", {
             .icon = guikit::Icon::ArrowRight(),
             .disabled = !connected
         })) {
             pending_inspect = entry.name.clone();
         }
         if (on_inspect_in_window) {
-            if (menu.Item("Open in Separate Window", {
+            if (menu.Item("Inspect in Separate Window", {
                 .icon = guikit::Icon::ExternalLink(),
                 .disabled = !connected
             })) {

@@ -5396,7 +5396,8 @@ int main() {
                 drv.RightClick(str_row_r.Center());
                 drv.Settle(2u);
                 CHECK(drv.Exists("Rename..."));
-                CHECK(drv.Exists("Open in Separate Window"));
+                CHECK(drv.Exists("Inspect"));
+                CHECK(drv.Exists("Inspect in Separate Window"));
                 CHECK(drv.Click("Rename..."));
                 drv.Settle(2u);
                 CHECK(app.workspaceModal().view().isModalBusy());
@@ -5650,6 +5651,7 @@ int main() {
                 CHECK(drv.Exists("Close All"));
                 CHECK(drv.Exists("Copy Path"));
                 CHECK(drv.Exists("Copy Relative Path"));
+                CHECK(drv.Exists("Copy File Name"));
                 CHECK(drv.Exists("Reveal in File Explorer"));
                 CHECK(drv.Exists("Reveal in Filesystem"));
                 CHECK(drv.Exists("Set Folder as Working Directory"));
@@ -5666,6 +5668,15 @@ int main() {
                     expected_rel.append("tab_b.m");
                     CHECK(drv.GetContext().GetClipboardText() == expected_rel);
                 }
+                CHECK(app.editorPanel().activeDocument()->title == "tab_a.m");
+
+                // Copy File Name on inactive `sub_pkg/tab_b.m`
+                drv.RightClick(tab_b_r.Center());
+                drv.Settle(2u);
+                drv.GetContext().SetClipboardText("");
+                CHECK(drv.Click("Copy File Name"));
+                drv.Settle(2u);
+                CHECK(drv.GetContext().GetClipboardText() == "tab_b.m");
                 CHECK(app.editorPanel().activeDocument()->title == "tab_a.m");
 
                 // 25b. First click `tab_c.m` inside Current Folder so TreeView records a valid `selectedId`,

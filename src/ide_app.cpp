@@ -2812,6 +2812,12 @@ void IdeApp::render(
                         const keel::String rel_p = computeRelativeNativePath(norm_cwd.as_ref(), norm_file.as_ref());
                         ui.SetClipboardText(rel_p.as_ref());
                     }
+                    const keel::StringRef file_name = on_disk
+                        ? keel::path_basename(norm_file.as_ref())
+                        : doc.title.as_ref();
+                    if (tab_menu.Item("Copy File Name", {.disabled = file_name.empty()})) {
+                        ui.SetClipboardText(file_name);
+                    }
 
                     tab_menu.Separator();
 
