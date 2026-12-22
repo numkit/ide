@@ -9928,8 +9928,71 @@ int main() {
         f_app.session().stop();
     }
 
+    // ── Test 49: Symmetric 2x2 subplot widths & progressive LOD over live IPC ──
+    {
+        guikit::TestDriver s_drv({1280.0f, 800.0f});
+        IdeApp s_app;
+        s_drv.Mount([&](guikit::Context& ui) {
+            s_app.render(ui, nullptr, "Headless Subplot Grid");
+        });
+        s_drv.Settle(2u);
+
+        CHECK(s_app.startEngine(numkit_exe.as_ref()));
+        CHECK(pumpUntil(s_drv, s_app, [&]() { return s_app.session().isConnected(); }, 10000ULL));
+
+        keel::discard(s_app.session().eval(
+            "figure(1); clf; "
+            "subplot(2,2,1); imagesc(magic(6)); colorbar; title('GR-1 - C-Scan (max=199.2 Percent)'); xlabel('Scan U (mm)'); ylabel('Lateral V (mm)'); "
+            "subplot(2,2,2); imagesc(magic(6)); colorbar; title('B/S-Scan @ U=600.0 (idx 136)'); xlabel('Lateral V (mm)'); ylabel('Time (us)'); "
+            "subplot(2,2,3); imagesc(magic(6)); colorbar; title('D-Scan @ Lateral V (mm)=62.4 (idx 15)'); xlabel('Scan U (mm)'); ylabel('Time (us)'); "
+            "subplot(2,2,4); plot(1:6, [1 4 2 5 3 6]); title('Long Sample Title - Peak A-Scan'); xlabel('Time (us)'); ylabel('Amplitude (Percent)');",
+            true
+        ));
+        CHECK(pumpUntil(s_drv, s_app, [&]() { return !s_app.session().isBusy() && s_app.session().figures().size() == 1u; }, 10000ULL));
+
+        const keel::i32 fig_id = s_app.session().figures()[0u].node_id;
+        FigureViewRequest vreq;
+        vreq.fig_node_id = fig_id;
+        vreq.viewport_w_px = 700u;
+        vreq.viewport_h_px = 460u;
+        FigureViewResponse wire_view;
+        bool view_ready = false;
+        keel::discard(s_app.session().queryFigureView(vreq, [&](keel::u32, bool ok, FigureViewResponse r, keel::StringRef) {
+            if (ok) {
+                wire_view = keel::move(r);
+                view_ready = true;
+            }
+        }));
+        CHECK(pumpUntil(s_drv, s_app, [&]() { return view_ready; }, 8000ULL));
+        CHECK(wire_view.axes.size() == 4u);
+        if (wire_view.axes.size() == 4u) {
+            keel::Arena arena(256u * 1024u);
+            const guikit::plot::FigureSceneView scene = EngineFigureHost::projectWireFigure(wire_view, arena);
+            keel::Array<guikit::plot::AxesInteractiveState> ist;
+            guikit::Rect st_rect{};
+            keel::Array<guikit::plot::ResolvedAxesBox> boxesFull, boxesTight;
+
+            guikit::plot::AxesLayout::ComputeFigureLayout(
+                scene, ist.as_ref(), guikit::Rect(0.0f, 0.0f, 700.0f, 460.0f), nullptr, st_rect, boxesFull, -1);
+            CHECK(boxesFull.size() == 4u);
+            CHECK(keel::abs(boxesFull[0u].plotRect.w - boxesFull[1u].plotRect.w) <= 1.0f);
+            CHECK(keel::abs(boxesFull[0u].plotRect.w - boxesFull[2u].plotRect.w) <= 1.0f);
+            CHECK(boxesFull[0u].hasColorbar && boxesFull[1u].hasColorbar && boxesFull[2u].hasColorbar);
+            CHECK(keel::abs(boxesFull[3u].plotRect.Right() - boxesFull[1u].colorbarRect.Right()) <= 1.0f);
+
+            guikit::plot::AxesLayout::ComputeFigureLayout(
+                scene, ist.as_ref(), guikit::Rect(0.0f, 0.0f, 350.0f, 195.0f), nullptr, st_rect, boxesTight, -1);
+            CHECK(boxesTight.size() == 4u);
+            CHECK(keel::abs(boxesTight[0u].plotRect.w - boxesTight[1u].plotRect.w) <= 1.0f);
+            CHECK(!boxesTight[0u].showAxisLabels && !boxesTight[3u].showAxisLabels);
+            CHECK(boxesTight[0u].hasColorbar && boxesTight[1u].hasColorbar && boxesTight[2u].hasColorbar);
+        }
+
+        s_app.session().stop();
+    }
+
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 48 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 49 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);
