@@ -2473,6 +2473,9 @@ struct WireAnnotationData {
     WireRgb color{38u, 38u, 38u};
     WireRgb face_color{255u, 255u, 255u};
     bool has_face_color = false;
+    bool has_edge = true;
+    keel::u8 halign = 0u;
+    keel::u8 valign = 1u;
     keel::f32 font_size = 10.0f;
     bool font_bold = false;
     bool font_italic = false;
@@ -3366,6 +3369,9 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
         detail::write_rgb(w, an.color);
         detail::write_rgb(w, an.face_color);
         w.write_bool(an.has_face_color);
+        w.write_bool(an.has_edge);
+        w.write_u8(an.halign);
+        w.write_u8(an.valign);
         w.write_f32(an.font_size);
         w.write_bool(an.font_bold);
         w.write_bool(an.font_italic);
@@ -3436,6 +3442,9 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
         KEEL_TRY_ASSIGN(an.color, detail::read_rgb(r));
         KEEL_TRY_ASSIGN(an.face_color, detail::read_rgb(r));
         KEEL_TRY_ASSIGN(an.has_face_color, r.read_bool());
+        KEEL_TRY_ASSIGN(an.has_edge, r.read_bool());
+        KEEL_TRY_ASSIGN(an.halign, r.read_u8());
+        KEEL_TRY_ASSIGN(an.valign, r.read_u8());
         KEEL_TRY_ASSIGN(an.font_size, r.read_f32());
         KEEL_TRY_ASSIGN(an.font_bold, r.read_bool());
         KEEL_TRY_ASSIGN(an.font_italic, r.read_bool());

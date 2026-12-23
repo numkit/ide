@@ -341,7 +341,8 @@ guikit::plot::FigureSceneView EngineFigureHost::projectWireFigure(
             ann[i] = guikit::plot::AnnotationSceneView{
                 wn.node_id, wn.shape_type.as_ref(), wn.x1, wn.y1, wn.x2, wn.y2,
                 wn.text.as_ref(), toGuiColor(wn.color), toGuiColor(wn.face_color),
-                wn.has_face_color, wn.font_size, wn.font_bold, wn.font_italic
+                wn.has_face_color, wn.has_edge, wn.halign, wn.valign,
+                wn.font_size, wn.font_bold, wn.font_italic
             };
         }
         out.annotations = keel::ArrayRef<guikit::plot::AnnotationSceneView>(ann.data(), ann.size());
