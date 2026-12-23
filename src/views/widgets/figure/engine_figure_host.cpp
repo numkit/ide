@@ -423,7 +423,7 @@ void EngineFigureHost::requestRefresh(CachedFigureEntry& entry, bool include_ove
             if (!*alive) return;
             CachedFigureEntry* e = self->findOrCreateEntry(fid);
             e->query_pending = false;
-            if (ok && resp.ok) {
+            if (ok && resp.ok && (e->in_flight_interacts == 0u || !e->has_data)) {
                 e->synced_scene_gen = (resp.scene_generation > 0u) ? resp.scene_generation : target_scene_gen;
                 if (self->m_session != nullptr) {
                     const auto figs = self->m_session->figures();
@@ -438,7 +438,7 @@ void EngineFigureHost::requestRefresh(CachedFigureEntry& entry, bool include_ove
                 e->wire_data = keel::move(resp);
                 e->has_data = true;
             }
-            if (e->queued_refresh) {
+            if (e->queued_refresh && e->in_flight_interacts == 0u) {
                 const bool inc = e->queued_include_overrides;
                 e->queued_refresh = false;
                 e->queued_include_overrides = false;
@@ -470,7 +470,9 @@ void EngineFigureHost::sendInteract(keel::i32 fig_id, const FigureInteractReques
                 if (ce->in_flight_interacts > 0u) {
                     --ce->in_flight_interacts;
                 }
-                if (!refresh_list) {
+                if (!refresh_list && ce->in_flight_interacts == 0u) {
+                    ce->queued_refresh = false;
+                    ce->queued_include_overrides = false;
                     self->requestRefresh(*ce, !ce->overrides.empty());
                 }
             }
@@ -536,6 +538,7 @@ bool EngineFigureHost::TryGetFigureScene(
         pushed != nullptr && pushed->view && e->in_flight_interacts == 0u) {
         if (pushed->push_seq != e->adopted_push_seq && pushed->view->scene_generation >= e->synced_scene_gen) {
             e->shared_wire_data = pushed->view;
+            e->wire_data = FigureViewResponse{};
             e->adopted_push_seq = pushed->push_seq;
             e->has_data = true;
             e->synced_scene_gen = pushed->view->scene_generation;
@@ -595,7 +598,9 @@ void EngineFigureHost::NotifyViewportOverrides(
         dst.has_view = src.hasView; dst.view_az = src.viewAz; dst.view_el = src.viewEl;
         e->overrides.push_back(dst);
     }
-    requestRefresh(*e, true);
+    if (e->in_flight_interacts == 0u) {
+        requestRefresh(*e, true);
+    }
 }
 
 void EngineFigureHost::CommitAxesLimits(keel::i32 figId, keel::i32 axesId, const guikit::plot::AxesLimitsCommit& commit) {

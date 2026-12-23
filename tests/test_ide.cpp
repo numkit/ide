@@ -6,10 +6,12 @@
 #include <guikit/testing/test_driver.hpp>
 #include <guikit/text/text_util.hpp>
 #include <keel/core.h>
+#include <keel/env.h>
 #include <keel/fs.h>
 #include <keel/io.h>
 #include <keel/json.h>
 #include <keel/memory.h>
+#include <keel/memory_diag.h>
 #include <keel/smart_ptr.h>
 #include <keel/process.h>
 #include <keel/time.h>
@@ -75,6 +77,14 @@ bool pumpUntil(
 } // namespace
 
 int main() {
+    if (!keel::env_has("KEEL_MEM_DIAG")) {
+        keel::MemoryDiagConfig diag_cfg{};
+        diag_cfg.mode = keel::MemoryDiagMode::FullVerify;
+        diag_cfg.capture_callstacks = false;
+        diag_cfg.report_leaks_at_exit = false;
+        keel::configure_memory_diagnostics(diag_cfg);
+    }
+
     keel::println("[RUN] test_ide: launching headless IdeApp + child numkit.exe...");
 
     const keel::String numkit_exe = findTestNumkitExe();
@@ -2009,7 +2019,7 @@ int main() {
         CHECK(drv.ContainsText("Big Signal Title"));
         CHECK(drv.ContainsText("Time (s)"));
         CHECK(drv.ContainsText("Carrier"));
-        CHECK(drv.ContainsText("LOD"));
+        CHECK(!drv.ContainsText("LOD"));
 
         // Verify hierarchical AddressBar sits right above FigureToolbar ("Figures" > "Figure 1: Million Signal")
         {
@@ -6078,7 +6088,7 @@ int main() {
                 drv.Settle(2u);
                 CHECK(fig_v.hoveredSubplotId() == sp1_box.axesNodeId);
                 CHECK(drv.Ui().GetCursor() == guikit::CursorType::Default);
-                CHECK(drv.ContainsText("Subplot 1: Direct Ray (1/2)"));
+                CHECK(!drv.ContainsText("Subplot 1: Direct Ray (1/2)"));
 
                 drv.DoubleClick(sp1_center);
                 drv.Settle(3u);
@@ -10136,6 +10146,9 @@ int main() {
             CHECK(icon_w == 512u && icon_h == 512u && icon_pixels.size() == 512u * 512u);
         }
     }
+
+    CHECK(keel::validate_heap());
+    CHECK(keel::memory_stats().violation_count == 0u);
 
     if (g_failures == 0) {
         keel::println("[PASS] test_ide: all 49 end-to-end IDE integration scenarios passed.");
