@@ -27,6 +27,7 @@ public:
 
     void bindSession(EngineSession* session) noexcept;
     void clearCache() noexcept;
+    void clearTransientState() noexcept;
     void clearViewportOverrides(keel::i32 fig_id = -1) noexcept;
 
     [[nodiscard]] const FigureViewResponse* cachedWireFigure(keel::i32 fig_id) const noexcept;

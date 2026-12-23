@@ -58,6 +58,16 @@ void EngineFigureHost::clearCache() noexcept {
     m_entries.clear();
     m_hoverHitPending = false;
     m_hasCompletedHit = false;
+    m_completedHit = {};
+    m_statusBanner.clear();
+}
+
+void EngineFigureHost::clearTransientState() noexcept {
+    m_hoverHitPending = false;
+    m_hasCompletedHit = false;
+    m_completedHit = {};
+    m_statusBanner.clear();
+    pruneClosedEntries();
 }
 
 void EngineFigureHost::clearViewportOverrides(keel::i32 fig_id) noexcept {

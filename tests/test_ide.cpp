@@ -6141,6 +6141,14 @@ int main() {
             CHECK(!app.figuresModal().isOpen());
             CHECK(!app.figuresModal().isFullscreen());
             CHECK(!fig_v.canGoBack());
+            CHECK(fig_v.gallery().CachedPreviewCount() >= 2u);
+            app.figuresModal().openOverview();
+            drv.Settle(1u);
+            CHECK(app.figuresModal().isOpen());
+            CHECK(fig_v.gallery().CachedPreviewCount() >= 2u);
+            app.figuresModal().close();
+            drv.Settle(2u);
+            CHECK(!app.figuresModal().isOpen());
 
             // 26h. Fresh secondary EngineSession (like numkit_figures --fig <id>) preserves target figure before FigureListResp arrives!
             {

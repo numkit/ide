@@ -989,6 +989,7 @@ bool IdeApp::startEngine(keel::StringRef explicit_exe, EngineSession::WakeFn ui_
     if (res.is_ok()) {
         m_lastHandledRaiseSerial = 0u;
         m_lastKnownFigureCount = 0u;
+        m_figuresModal.view().clear();
         m_filesystem.refresh();
         m_filesystemModal.refresh();
         if (m_companion.clientCount() > 0u) {

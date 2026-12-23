@@ -7,7 +7,7 @@ namespace numkit::ide {
 void FiguresModal::openOverview() noexcept {
     if (m_pendingClear) {
         m_pendingClear = false;
-        m_view.clear();
+        m_view.closeSession();
     }
     m_open = true;
     m_view.openOverview();
@@ -16,7 +16,7 @@ void FiguresModal::openOverview() noexcept {
 void FiguresModal::openFigure(keel::i32 fig_node_id, keel::i32 axes_node_id) noexcept {
     if (m_pendingClear) {
         m_pendingClear = false;
-        m_view.clear();
+        m_view.closeSession();
     }
     m_open = true;
     m_view.openFigure(fig_node_id, axes_node_id);
@@ -29,7 +29,7 @@ void FiguresModal::close() noexcept {
         m_pendingClear = true;
     } else {
         m_pendingClear = false;
-        m_view.clear();
+        m_view.closeSession();
     }
 }
 
@@ -41,7 +41,7 @@ void FiguresModal::render(
 ) {
     if (!m_open && m_pendingClear) {
         m_pendingClear = false;
-        m_view.clear();
+        m_view.closeSession();
     }
     m_inRender = true;
     const bool subplot_focused = m_open && m_view.isSubplotFocused();

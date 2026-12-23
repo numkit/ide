@@ -60,6 +60,10 @@ public:
         m_explorer.NotifyFigureReset(fig_node_id);
         m_host.clearViewportOverrides(fig_node_id);
     }
+    void closeSession() noexcept {
+        m_explorer.ResetNavigationSession();
+        m_host.clearTransientState();
+    }
     void clear() noexcept {
         m_explorer.Clear();
         m_host.clearCache();
