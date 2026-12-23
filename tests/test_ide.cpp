@@ -10140,6 +10140,197 @@ int main() {
         s_app.session().stop();
     }
 
+    // ── Test 50: Linked audio waveform + log-frequency spectrogram pipeline ──
+    {
+        guikit::TestDriver a_drv({1280.0f, 800.0f});
+        IdeApp a_app;
+        a_drv.Mount([&](guikit::Context& ui) {
+            a_app.render(ui, nullptr, "Headless Audio Spectrogram");
+        });
+        a_drv.Settle(2u);
+
+        CHECK(a_app.startEngine(numkit_exe.as_ref()));
+        CHECK(pumpUntil(a_drv, a_app, [&]() { return a_app.session().isConnected(); }, 10000ULL));
+
+        // First verify direct linkaxes projection + eastoutside colorbar horizontal alignment
+        keel::discard(a_app.session().eval(
+            "figure(1); clf; "
+            "ax1 = subplot(2,1,1); plot(linspace(0,10,200), sin(linspace(0,20,200))); ylabel('Amp'); "
+            "ax2 = subplot(2,1,2); pcolor(linspace(0,10,50), logspace(log10(20),log10(20000),40), randn(40,50)); "
+            "shading flat; set(ax2, 'YScale', 'log'); colorbar; xlabel('Time (s)'); ylabel('Hz'); "
+            "linkaxes([ax1, ax2], 'x');",
+            true
+        ));
+        CHECK(pumpUntil(a_drv, a_app, [&]() { return !a_app.session().isBusy() && a_app.session().figures().size() == 1u; }, 10000ULL));
+
+        auto queryFig = [&](keel::i32 fid, FigureViewResponse& out_resp) -> bool {
+            FigureViewRequest vreq;
+            vreq.fig_node_id = fid;
+            vreq.viewport_w_px = 1280u;
+            vreq.viewport_h_px = 780u;
+            bool ready = false;
+            keel::discard(a_app.session().queryFigureView(vreq, [&](keel::u32, bool ok, FigureViewResponse r, keel::StringRef) {
+                if (ok) { out_resp = keel::move(r); ready = true; }
+            }));
+            return pumpUntil(a_drv, a_app, [&]() { return ready; }, 10000ULL);
+        };
+
+        FigureViewResponse wire_link;
+        CHECK(queryFig(a_app.session().figures()[0u].node_id, wire_link));
+        CHECK(wire_link.axes.size() == 2u);
+        if (wire_link.axes.size() == 2u) {
+            const auto& wa0 = wire_link.axes[0u];
+            const auto& wa1 = wire_link.axes[1u];
+            CHECK(wa0.link_group_id >= 0 && wa0.link_group_id == wa1.link_group_id);
+            CHECK(wa0.link_x && wa1.link_x && !wa0.link_y && !wa1.link_y);
+            const bool a1IsLog = wa1.y_log || wa0.y_log;
+            CHECK(a1IsLog);
+            CHECK(wa0.colorbar_visible || wa1.colorbar_visible);
+            keel::Arena arena(512u * 1024u);
+            const guikit::plot::FigureSceneView scene = EngineFigureHost::projectWireFigure(wire_link, arena);
+            keel::Array<guikit::plot::AxesInteractiveState> ist;
+            guikit::Rect st_rect{};
+            keel::Array<guikit::plot::ResolvedAxesBox> boxes;
+            guikit::plot::AxesLayout::ComputeFigureLayout(
+                scene, ist.as_ref(), guikit::Rect(0.0f, 0.0f, 1280.0f, 780.0f), nullptr, st_rect, boxes, -1);
+            CHECK(boxes.size() == 2u);
+            if (boxes.size() == 2u) {
+                CHECK(keel::abs(boxes[0u].plotRect.x - boxes[1u].plotRect.x) <= 1.0f);
+                CHECK(keel::abs(boxes[0u].plotRect.w - boxes[1u].plotRect.w) <= 1.0f);
+            }
+        }
+
+        // Now execute examples/audio_waveform_spectrogram.m end-to-end when present
+        const keel::StringRef test_dir = keel::path_dirname(__FILE__);
+        keel::String demo_script = keel::path_normalize(
+            keel::path_join(test_dir, "..", "examples", "audio_waveform_spectrogram.m").as_ref()
+        );
+        if (!keel::fs_exists(demo_script.as_ref())) {
+            demo_script = keel::path_normalize(
+                keel::path_join(
+                    keel::path_join(test_dir, "..", "..", "..").as_ref(),
+                    "examples",
+                    "audio_waveform_spectrogram.m"
+                ).as_ref()
+            );
+        }
+        if (!keel::fs_exists(demo_script.as_ref())) {
+            demo_script = keel::path_normalize(
+                keel::path_join(
+                    keel::path_join(test_dir, "..", "..", "bundle").as_ref(),
+                    "examples",
+                    "audio_waveform_spectrogram.m"
+                ).as_ref()
+            );
+        }
+        CHECK(keel::fs_exists(demo_script.as_ref()));
+        if (keel::fs_exists(demo_script.as_ref())) {
+            keel::discard(a_app.session().eval("close all;", true));
+            CHECK(pumpUntil(a_drv, a_app, [&]() { return !a_app.session().isBusy() && a_app.session().figures().empty(); }, 10000ULL));
+            auto demo_text = keel::fs_read_text(demo_script.as_ref());
+            CHECK(demo_text.is_ok());
+            if (demo_text.is_ok()) {
+                const keel::String demo_dir = keel::String::from(keel::path_dirname(demo_script.as_ref()));
+                keel::discard(a_app.session().eval(
+                    demo_text.value().as_ref(),
+                    false,
+                    demo_dir.as_ref(),
+                    demo_script.as_ref(),
+                    false
+                ));
+                CHECK(pumpUntil(a_drv, a_app, [&]() { return !a_app.session().isBusy() && a_app.session().figures().size() == 1u; }, 45000ULL));
+
+                FigureViewResponse demo_view;
+                CHECK(queryFig(a_app.session().figures()[0u].node_id, demo_view));
+                CHECK(demo_view.axes.size() == 2u);
+                if (demo_view.axes.size() == 2u) {
+                    const WireAxesData* waveAx = nullptr;
+                    const WireAxesData* specAx = nullptr;
+                    for (keel::usize i = 0u; i < demo_view.axes.size(); ++i) {
+                        if (demo_view.axes[i].y_log) specAx = &demo_view.axes[i];
+                        else waveAx = &demo_view.axes[i];
+                    }
+                    CHECK(waveAx != nullptr && specAx != nullptr);
+                    if (waveAx != nullptr && specAx != nullptr) {
+                        CHECK(waveAx->link_group_id >= 0 && waveAx->link_group_id == specAx->link_group_id);
+                        CHECK(waveAx->link_x && specAx->link_x && !waveAx->link_y && !specAx->link_y);
+                        CHECK(waveAx->series.size() >= 3u);
+                        CHECK(specAx->colorbar_visible);
+                        CHECK(specAx->colorbar_label == "Level (dBFS)");
+                        CHECK(keel::abs(waveAx->auto_x_lo - specAx->auto_x_lo) <= 1e-9);
+                        CHECK(keel::abs(waveAx->auto_x_hi - specAx->auto_x_hi) <= 1e-9);
+                        bool foundSurf = false;
+                        bool bass1to1 = false;
+                        for (keel::usize si = 0u; si < specAx->series.size(); ++si) {
+                            const WireSeriesData& s = specAx->series[si];
+                            if (s.kind == WireChartKind::Surface) {
+                                foundSurf = true;
+                                if (s.y.size() >= 6u) {
+                                    // Native bin spacing for 48 kHz / 4096 FFT is 11.71875 Hz
+                                    const keel::f64 df = 48000.0 / 4096.0;
+                                    bass1to1 = true;
+                                    for (keel::usize r = 1u; r < 6u; ++r) {
+                                        if (keel::abs((s.y[r] - s.y[r - 1u]) - df) > 1e-4) {
+                                            bass1to1 = false;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        CHECK(foundSurf);
+                        CHECK(bass1to1);
+
+                        keel::Arena arena(1024u * 1024u);
+                        const guikit::plot::FigureSceneView scene = EngineFigureHost::projectWireFigure(demo_view, arena);
+                        keel::Array<guikit::plot::AxesInteractiveState> ist;
+                        guikit::Rect st_rect{};
+                        keel::Array<guikit::plot::ResolvedAxesBox> boxes;
+                        guikit::plot::AxesLayout::ComputeFigureLayout(
+                            scene, ist.as_ref(), guikit::Rect(0.0f, 0.0f, 1280.0f, 780.0f), nullptr, st_rect, boxes, -1);
+                        CHECK(boxes.size() == 2u);
+                        if (boxes.size() == 2u) {
+                            CHECK(keel::abs(boxes[0u].plotRect.x - boxes[1u].plotRect.x) <= 1.0f);
+                            CHECK(keel::abs(boxes[0u].plotRect.w - boxes[1u].plotRect.w) <= 1.0f);
+                        }
+
+                        // Verify zoom + ResetView on specAx restores unified XLim on BOTH linked subplots
+                        const keel::i32 fig_id_demo = a_app.session().figures()[0u].node_id;
+                        const keel::i32 spec_id = specAx->node_id;
+                        FigureInteractRequest zreq;
+                        zreq.kind = FigureInteractKind::SetLimits;
+                        zreq.fig_node_id = fig_id_demo;
+                        zreq.axes_node_id = spec_id;
+                        zreq.has_xlim = true; zreq.x_lo = 3.0; zreq.x_hi = 5.0;
+                        bool z_done = false;
+                        keel::discard(a_app.session().figureInteract(zreq, [&](keel::u32, FigureInteractResponse) { z_done = true; }));
+                        CHECK(pumpUntil(a_drv, a_app, [&]() { return z_done; }, 8000ULL));
+
+                        FigureInteractRequest rreq;
+                        rreq.kind = FigureInteractKind::ResetView;
+                        rreq.fig_node_id = fig_id_demo;
+                        rreq.axes_node_id = spec_id;
+                        bool r_done = false;
+                        keel::discard(a_app.session().figureInteract(rreq, [&](keel::u32, FigureInteractResponse) { r_done = true; }));
+                        CHECK(pumpUntil(a_drv, a_app, [&]() { return r_done; }, 8000ULL));
+
+                        FigureViewResponse reset_view;
+                        CHECK(queryFig(fig_id_demo, reset_view));
+                        if (reset_view.axes.size() == 2u) {
+                            const auto& ra0 = reset_view.axes[0u];
+                            const auto& ra1 = reset_view.axes[1u];
+                            CHECK(keel::abs(ra0.x_lo - ra1.x_lo) <= 1e-6);
+                            CHECK(keel::abs(ra0.x_hi - ra1.x_hi) <= 1e-6);
+                            CHECK(ra0.x_lo <= 0.01 && ra0.x_hi >= 13.99);
+                        }
+                    }
+                }
+            }
+        }
+
+        a_app.session().stop();
+    }
+
     // Embedded NumKit application icon asset check
     {
         const keel::StringRef icon_path = numkit::ide::appIconAssetPath();
@@ -10159,7 +10350,7 @@ int main() {
     CHECK(keel::memory_stats().violation_count == 0u);
 
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 49 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 50 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);
