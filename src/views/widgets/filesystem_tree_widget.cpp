@@ -1,5 +1,6 @@
 #include <numkit/ide/views/widgets/filesystem_tree_widget.hpp>
 
+#include <guikit/backend/system_dialogs.hpp>
 #include <keel/format.h>
 #include <keel/fs.h>
 #include <numkit/ide/value_formatter.hpp>
@@ -151,6 +152,12 @@ FilesystemTreeWidget::FilesystemTreeWidget() {
     });
 }
 
+FilesystemTreeWidget::~FilesystemTreeWidget() noexcept {
+    if (m_alive) {
+        *m_alive = false;
+    }
+}
+
 void FilesystemTreeWidget::setSharedClipboard(
     guikit::FileClipboardData* shared_clip,
     ClipboardChangedCallback on_changed
@@ -178,6 +185,18 @@ void FilesystemTreeWidget::render(
     keel::StringRef window_metrics_text
 ) {
     m_activeSession = &session;
+    if (m_pendingFsMutated) {
+        m_pendingFsMutated = false;
+        session.notifyLocalVfsMutated();
+        m_explorer.Refresh();
+        if (!m_pendingImportedReveal.empty()) {
+            m_explorer.RevealFile(m_pendingImportedReveal.as_ref());
+            m_pendingImportedReveal.clear();
+        }
+        if (on_fs_mutated) {
+            on_fs_mutated();
+        }
+    }
 
     struct DeferredSearchPathAction {
         enum class Kind : keel::u8 {
@@ -187,7 +206,9 @@ void FilesystemTreeWidget::render(
             RemoveDir,
             RemoveSubfolders,
             RunScript,
-            OpenFile
+            OpenFile,
+            DownloadFile,
+            ImportToDir
         };
         Kind kind = Kind::None;
         keel::String path{};
@@ -270,13 +291,22 @@ void FilesystemTreeWidget::render(
         }
     };
 
-    auto onExtendItemFn = [&session, &on_run_script, &pending](
+    const bool supports_vfs_transfer = guikit::SupportsVirtualFileTransfer(ui);
+
+    auto onExtendItemFn = [&session, &on_run_script, &pending, supports_vfs_transfer](
         guikit::MenuScope& menu,
         keel::StringRef full_path,
         keel::StringRef name,
         bool is_dir
     ) {
         if (is_dir) {
+            if (supports_vfs_transfer) {
+                if (menu.Item("Import Files Here...", {.icon = guikit::Icon::Plus()})) {
+                    pending.kind = DeferredSearchPathAction::Kind::ImportToDir;
+                    pending.path = keel::String::from(full_path);
+                }
+                menu.Separator();
+            }
             const bool exact_on_path = session.isDirOnSearchPath(full_path);
             const bool any_on_path = session.hasSubtreeOnSearchPath(full_path);
             if (auto add_sub = menu.SubMenu("Add to Path", {.icon = guikit::Icon::Plus()})) {
@@ -337,10 +367,26 @@ void FilesystemTreeWidget::render(
                     keel::discard(session.eval(keel::format("load('{}');", esc).as_ref(), false));
                 }
             }
+            if (supports_vfs_transfer) {
+                if (menu.Item("Download", {.icon = guikit::Icon::Download()})) {
+                    pending.kind = DeferredSearchPathAction::Kind::DownloadFile;
+                    pending.path = keel::String::from(full_path);
+                }
+            }
         }
     };
 
-    auto onExtendBgFn = [&session, &pending](guikit::MenuScope& menu, keel::StringRef root_dir) {
+    auto onExtendBgFn = [&session, &pending, supports_vfs_transfer](guikit::MenuScope& menu, keel::StringRef root_dir) {
+        if (supports_vfs_transfer) {
+            if (menu.Item("Import Files...", {
+                .icon = guikit::Icon::Plus(),
+                .disabled = root_dir.empty()
+            })) {
+                pending.kind = DeferredSearchPathAction::Kind::ImportToDir;
+                pending.path = keel::String::from(root_dir);
+            }
+            menu.Separator();
+        }
         const bool root_exact_on_path = !root_dir.empty() && session.isDirOnSearchPath(root_dir);
         const bool root_any_on_path = !root_dir.empty() && session.hasSubtreeOnSearchPath(root_dir);
         if (auto add_root_sub = menu.SubMenu("Add Working Directory to Path", {
@@ -423,6 +469,30 @@ void FilesystemTreeWidget::render(
                 on_open_file(pending.path.as_ref());
             }
             break;
+        case DeferredSearchPathAction::Kind::DownloadFile:
+            keel::discard(guikit::DownloadVirtualFileToHost(ui, pending.path.as_ref()));
+            break;
+        case DeferredSearchPathAction::Kind::ImportToDir: {
+            keel::Arc<bool> alive = m_alive;
+            FilesystemTreeWidget* self = this;
+            guikit::Context* ui_ptr = &ui;
+            guikit::ImportVirtualFilesAsync(
+                ui,
+                pending.path.as_ref(),
+                {},
+                true,
+                [alive, self, ui_ptr](guikit::FileDialogResult res) {
+                    if (!*alive || !res.accepted || res.paths.empty()) {
+                        return;
+                    }
+                    guikit::SyncVirtualFilesystem(*ui_ptr);
+                    self->m_pendingImportedReveal = res.paths[0u].clone();
+                    self->m_pendingFsMutated = true;
+                    ui_ptr->RequestRepaint(2);
+                }
+            );
+            break;
+        }
         case DeferredSearchPathAction::Kind::None:
         default:
             break;

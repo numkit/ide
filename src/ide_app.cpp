@@ -110,7 +110,7 @@ void IdeApp::resetLayout() {
     }
 
     // Dock Figures on the right first, then Filesystem + Workspace on the outer left.
-    keel::discard(m_layout.DockPanelToRoot("figures", guikit::DockSide::Right, 0.20f));
+    keel::discard(m_layout.DockPanelToRoot("figures", guikit::DockSide::Right, 0.22f));
     keel::discard(m_layout.DockPanelToRoot("filesystem", guikit::DockSide::Left, 0.22f));
     keel::discard(m_layout.DockPanel("workspace", guikit::DockSide::Bottom, "filesystem", 0.50f));
     configureBuiltinPanelDefaults();
@@ -142,7 +142,7 @@ void IdeApp::configureBuiltinPanelDefaults() {
     } else {
         m_layout.SetPanelDefaultDock("workspace", guikit::DockSide::Left, {}, 0.22f);
     }
-    m_layout.SetPanelDefaultDock("figures", guikit::DockSide::Right, {}, 0.20f);
+    m_layout.SetPanelDefaultDock("figures", guikit::DockSide::Right, {}, 0.22f);
     m_layout.SetPanelDefaultDock("terminal", guikit::DockSide::Bottom, {}, 0.30f, "scripts");
 }
 
@@ -2123,6 +2123,123 @@ void IdeApp::renderCloseConfirmModal(guikit::Context& ui, guikit::MainWindow* wi
     }
 }
 
+void IdeApp::importFilesIntoDirectory(guikit::Context& ui, keel::StringRef target_dir) {
+    keel::String dest;
+    if (!target_dir.empty()) {
+        dest = keel::path_normalize(target_dir);
+    } else if (!m_session.cwd().empty()) {
+        dest = keel::path_normalize(m_session.cwd());
+    } else if (keel::fs_is_dir("/examples")) {
+        dest = keel::String::from("/examples");
+    } else if (keel::fs_is_dir("/workspace")) {
+        dest = keel::String::from("/workspace");
+    } else {
+        dest = keel::String::from("/");
+    }
+
+    const guikit::FileDialogFilter filters[5] = {
+        {.name = "NumKit Files", .pattern = "*.m;*.nk;*.mat;*.h5;*.hdf5;*.nde;*.csv;*.txt;*.wav;*.json"},
+        {.name = "Scripts", .pattern = "*.m;*.nk"},
+        {.name = "Data Files", .pattern = "*.mat;*.h5;*.hdf5;*.nde;*.csv;*.wav"},
+        {.name = "Text Files", .pattern = "*.txt;*.md;*.json"},
+        {.name = "All Files", .pattern = "*.*"}
+    };
+
+    keel::Arc<bool> alive = m_alive;
+    IdeApp* self = this;
+    guikit::Context* ui_ptr = &ui;
+
+    guikit::ImportVirtualFilesAsync(
+        ui,
+        dest.as_ref(),
+        keel::ArrayRef<guikit::FileDialogFilter>(filters, 5u),
+        true,
+        [alive, self, ui_ptr](guikit::FileDialogResult res) {
+            if (!*alive || !res.accepted || res.paths.empty()) {
+                return;
+            }
+            self->m_session.notifyLocalVfsMutated();
+            guikit::SyncVirtualFilesystem(*ui_ptr);
+            self->m_filesystem.refresh();
+            self->m_filesystemModal.refresh();
+            self->m_filesystem.revealFile(res.paths[0u].as_ref());
+            keel::discard(self->openFile(res.paths[0u].as_ref()));
+            self->syncDocumentTabsToLayout();
+            ui_ptr->RequestRepaint(2);
+        }
+    );
+}
+
+void IdeApp::handleDroppedHostFiles(guikit::Context& ui) {
+    if (!ui.HasDroppedFiles()) {
+        return;
+    }
+    const keel::ArrayRef<keel::String> dropped_view = ui.GetDroppedFiles();
+    keel::Array<keel::String> dropped;
+    dropped.reserve(dropped_view.size());
+    for (keel::usize i = 0u; i < dropped_view.size(); ++i) {
+        dropped.push_back(dropped_view[i].clone());
+    }
+    ui.ConsumeDroppedFiles();
+    if (dropped.empty()) {
+        return;
+    }
+
+    if (guikit::SupportsVirtualFileTransfer(ui)) {
+        const keel::String dest_dir = !m_session.cwd().empty()
+            ? keel::path_normalize(m_session.cwd())
+            : (keel::fs_is_dir("/examples") ? keel::String::from("/examples") : keel::String::from("/"));
+        keel::discard(keel::fs_create_dirs(dest_dir.as_ref()));
+        keel::String first_imported{};
+        for (keel::usize i = 0u; i < dropped.size(); ++i) {
+            const keel::StringRef src = dropped[i].as_ref();
+            const keel::StringRef base = keel::path_basename(src);
+            if (base.empty() || base == "." || base == "..") {
+                continue;
+            }
+            const keel::String dst = keel::path_normalize(keel::path_join(dest_dir.as_ref(), base).as_ref());
+            if (keel::fs_copy_file(src, dst.as_ref()).is_ok()) {
+                if (first_imported.empty()) {
+                    first_imported = dst.clone();
+                }
+            }
+            if (src.starts_with("/tmp/.guikit_drop/")) {
+                keel::discard(keel::fs_remove(src));
+            }
+        }
+        if (!first_imported.empty()) {
+            m_session.notifyLocalVfsMutated();
+            guikit::SyncVirtualFilesystem(ui);
+            m_filesystem.refresh();
+            m_filesystemModal.refresh();
+            m_filesystem.revealFile(first_imported.as_ref());
+            keel::discard(openFile(first_imported.as_ref()));
+            syncDocumentTabsToLayout();
+            ui.RequestRepaint(2);
+        }
+        return;
+    }
+
+    if (dropped.size() == 1u && keel::fs_is_dir(dropped[0u].as_ref())) {
+        if (m_session.isConnected()) {
+            keel::discard(m_session.setCwd(dropped[0u].as_ref()));
+        } else {
+            m_session.setInitialCwd(dropped[0u].as_ref());
+        }
+        syncObservedCwdChanges();
+        ui.RequestRepaint(2);
+        return;
+    }
+
+    for (keel::usize i = 0u; i < dropped.size(); ++i) {
+        if (keel::fs_is_file(dropped[i].as_ref())) {
+            keel::discard(openFile(dropped[i].as_ref()));
+        }
+    }
+    syncDocumentTabsToLayout();
+    ui.RequestRepaint(2);
+}
+
 void IdeApp::applyPendingTabAction() {
     if (m_pendingConfirmedClose) {
         m_pendingConfirmedClose = false;
@@ -2293,6 +2410,14 @@ void IdeApp::render(
         m_lastObservedTelemetryRev = m_session.telemetryRevision();
         ui.RequestRepaint(1);
     }
+    if (m_session.vfsRevision() != m_lastObservedVfsRev) {
+        m_lastObservedVfsRev = m_session.vfsRevision();
+        m_filesystem.refresh();
+        m_filesystemModal.refresh();
+        guikit::SyncVirtualFilesystem(ui);
+        ui.RequestRepaint(2);
+    }
+    handleDroppedHostFiles(ui);
     syncObservedCwdChanges();
     if (m_session.isConnected()) {
         if (!m_pendingHdf5InspectRoot.empty()) {
@@ -2444,19 +2569,42 @@ void IdeApp::render(
                         ui.RequestRepaint(2);
                     }
                 },
-                .on_save_script = [this, window]() {
-                    keel::discard(m_editor.saveActiveDocument(window, [this]() {
-                        m_filesystem.refresh();
-                        m_filesystemModal.refresh();
-                        m_companion.broadcastFsMutated(m_session.cwd());
-                    }));
+                .on_import_files = [this, &ui]() {
+                    importFilesIntoDirectory(ui);
                 },
-                .on_save_script_as = [this, window]() {
-                    keel::discard(m_editor.saveActiveDocumentAs(window, [this]() {
+                .on_download_active_script = [this, &ui]() {
+                    const ScriptDocument* doc = m_editor.activeDocument();
+                    if (doc == nullptr) {
+                        return;
+                    }
+                    if (!doc->file_path.empty() && !doc->isDirty()) {
+                        keel::discard(guikit::DownloadVirtualFileToHost(ui, doc->file_path.as_ref()));
+                        return;
+                    }
+                    const keel::String base = doc->title.empty() ? keel::String::from("script.m") : doc->title.clone();
+                    const keel::String tmp_path = keel::path_normalize(keel::path_join("/tmp", base.as_ref()).as_ref());
+                    const keel::String content = doc->text_doc.ToString();
+                    if (keel::fs_write_text(tmp_path.as_ref(), content.as_ref()).is_ok()) {
+                        keel::discard(guikit::DownloadVirtualFileToHost(ui, tmp_path.as_ref(), base.as_ref()));
+                    }
+                },
+                .on_save_script = [this, &ui]() {
+                    m_editor.saveActiveDocumentAsync(ui, m_session.cwd(), [this, &ui]() {
+                        m_session.notifyLocalVfsMutated();
+                        guikit::SyncVirtualFilesystem(ui);
                         m_filesystem.refresh();
                         m_filesystemModal.refresh();
                         m_companion.broadcastFsMutated(m_session.cwd());
-                    }));
+                    });
+                },
+                .on_save_script_as = [this, &ui]() {
+                    m_editor.saveActiveDocumentAsAsync(ui, m_session.cwd(), [this, &ui]() {
+                        m_session.notifyLocalVfsMutated();
+                        guikit::SyncVirtualFilesystem(ui);
+                        m_filesystem.refresh();
+                        m_filesystemModal.refresh();
+                        m_companion.broadcastFsMutated(m_session.cwd());
+                    });
                 },
                 .on_close_script = [this, &ui]() {
                     if (const ScriptDocument* act_d = m_editor.activeDocument()) {
@@ -2597,8 +2745,10 @@ void IdeApp::render(
                     auto open_filesystem_fn = [this]() {
                         openFilesystem();
                     };
-                    auto docked_fs_mutated_fn = [this]() {
+                    auto docked_fs_mutated_fn = [this, &ui]() {
                         m_fsWatcher.clear_dirty();
+                        m_session.notifyLocalVfsMutated();
+                        guikit::SyncVirtualFilesystem(ui);
                         m_filesystemModal.refresh();
                         m_companion.broadcastFsMutated(m_session.cwd());
                     };
@@ -2659,7 +2809,7 @@ void IdeApp::render(
                     .icon = guikit::Icon::LineChart(),
                     .dragFlags = guikit::DockDragFlags::ToolPane,
                     .defaultSide = guikit::DockSide::Right,
-                    .defaultRatio = 0.20f,
+                    .defaultRatio = 0.22f,
                     .closable = false,
                     .deferExpand = true,
                     .expandTooltip = "Open Figures (double-click tab)"
@@ -2833,7 +2983,9 @@ void IdeApp::render(
                         m_pendingTabActionDockId = doc.dock_id.clone();
                         ui.RequestRepaint(2);
                         if (p_doc) {
-                            m_editor.renderDocument(ui, doc, m_session, window, [this]() {
+                            m_editor.renderDocument(ui, doc, m_session, window, [this, &ui]() {
+                                m_session.notifyLocalVfsMutated();
+                                guikit::SyncVirtualFilesystem(ui);
                                 m_filesystem.refresh();
                                 m_filesystemModal.refresh();
                             });
@@ -2842,7 +2994,9 @@ void IdeApp::render(
                         pending_close_doc = i;
                     }
                 } else if (p_doc) {
-                    m_editor.renderDocument(ui, doc, m_session, window, [this]() {
+                    m_editor.renderDocument(ui, doc, m_session, window, [this, &ui]() {
+                        m_session.notifyLocalVfsMutated();
+                        guikit::SyncVirtualFilesystem(ui);
                         m_filesystem.refresh();
                         m_filesystemModal.refresh();
                     });
@@ -2936,7 +3090,9 @@ void IdeApp::render(
             (!m_layout.HasExpandedPanel() || m_editor.isAnyDocumentExpanded(m_layout)) &&
             !ui.GetOpenPopupId().IsValid();
         if (allow_global_shortcuts) {
-            auto on_saved_cb = [this]() {
+            auto on_saved_cb = [this, &ui]() {
+                m_session.notifyLocalVfsMutated();
+                guikit::SyncVirtualFilesystem(ui);
                 m_filesystem.refresh();
                 m_filesystemModal.refresh();
                 m_companion.broadcastFsMutated(m_session.cwd());
@@ -2946,10 +3102,10 @@ void IdeApp::render(
                 syncDocumentTabsToLayout();
                 ui.RequestRepaint(2);
             } else if (m_editor.activeDocument() != nullptr && ui.ConsumeAction(guikit::KeyAction::SaveAs)) {
-                keel::discard(m_editor.saveActiveDocumentAs(window, on_saved_cb));
+                m_editor.saveActiveDocumentAsAsync(ui, m_session.cwd(), on_saved_cb);
                 ui.RequestRepaint(2);
             } else if (m_editor.activeDocument() != nullptr && ui.ConsumeAction(guikit::KeyAction::Save)) {
-                keel::discard(m_editor.saveActiveDocument(window, on_saved_cb));
+                m_editor.saveActiveDocumentAsync(ui, m_session.cwd(), on_saved_cb);
                 ui.RequestRepaint(2);
             } else if (ui.ConsumeAction(guikit::KeyAction::DebugContinue) ||
                        (m_session.isDebugPaused() && ui.ConsumeShortcut(guikit::KeyChord(guikit::Key::F8)))) {
@@ -3020,8 +3176,10 @@ void IdeApp::render(
             }
         );
 
-        auto modal_fs_mutated_fn = [this]() {
+        auto modal_fs_mutated_fn = [this, &ui]() {
             m_fsWatcher.clear_dirty();
+            m_session.notifyLocalVfsMutated();
+            guikit::SyncVirtualFilesystem(ui);
             m_filesystem.refresh();
             m_companion.broadcastFsMutated(m_session.cwd());
         };
@@ -3103,12 +3261,14 @@ void IdeApp::render(
             keel::FunctionRef<void(bool)>(term_auto_paste_fn)
         );
 
-        m_folderPicker.Render(ui, [this](keel::StringRef selected_dir) {
+        m_folderPicker.Render(ui, [this, &ui](keel::StringRef selected_dir) {
             if (m_session.isConnected()) {
+                m_session.notifyLocalVfsMutated();
                 keel::discard(m_session.setCwd(selected_dir));
             } else if (keel::fs_is_dir(selected_dir)) {
                 m_session.setInitialCwd(selected_dir);
             }
+            guikit::SyncVirtualFilesystem(ui);
             syncObservedCwdChanges();
             m_filesystem.refresh();
             m_filesystemModal.refresh();
@@ -3131,7 +3291,9 @@ void IdeApp::render(
                 m_lastSessionDirtySec = ui.GetCurrentTimeSec();
             }
             if (m_sessionSavePending && (ui.GetCurrentTimeSec() - m_lastSessionDirtySec) >= 0.40) {
-                keel::discard(saveSessionState(window));
+                if (saveSessionState(window)) {
+                    guikit::SyncVirtualFilesystem(ui);
+                }
             }
         } else {
             m_sessionSavePending = false;

@@ -10,6 +10,7 @@ void TitleBar::render(
     guikit::MainWindow* window,
     const TitleBarParams& params
 ) const {
+    keel::unused(params.window_title);
     const auto& host = ui.GetWindowHostService();
     const bool use_header_bar = (window != nullptr)
         ? window->IsCustomTitleBar()
@@ -19,10 +20,6 @@ void TitleBar::render(
         return;
     }
 
-    const keel::StringRef window_title = (window != nullptr)
-        ? window->GetTitle()
-        : params.window_title;
-
     const keel::StringRef center_file = !params.active_document_title.empty()
         ? (params.active_document_dirty
             ? ui.Format("{} *", params.active_document_title)
@@ -30,11 +27,12 @@ void TitleBar::render(
         : keel::StringRef{};
 
     if (auto hb = guikit::HeaderBar(ui, {
-        .title = window_title,
-        .icon = guikit::Icon::File(numkit::ide::appIconAssetPath()),
-        .centerTitle = center_file.empty(),
+        .showWindowTitle = false,
+        .centerTitle = false,
         .size = guikit::UiSize::Sm,
-        .centerText = center_file
+        .centerText = center_file,
+        .logo = guikit::Icon::Mask(numkit::ide::appWordmarkMaskAssetPath()),
+        .logoAspect = numkit::ide::kAppWordmarkAspect
     })) {
         keel::unused(hb);
     }

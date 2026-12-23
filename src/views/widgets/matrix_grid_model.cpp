@@ -918,9 +918,13 @@ bool MatrixGridView::requestExportToFile(
     keel::ArrayRef<InspectStep> path,
     const WorkspaceVarEntry& meta,
     MatrixExportFormat fmt,
-    keel::StringRef file_path
+    keel::StringRef file_path,
+    keel::Function<void(bool ok, keel::StringRef file_path)> on_done
 ) {
     if (!session.isConnected() || file_path.empty()) {
+        if (on_done) {
+            on_done(false, file_path);
+        }
         return false;
     }
     m_state.slice = normalize_slice_spec(m_state.slice, meta.dims.as_ref(), m_state.current_page);
@@ -931,6 +935,9 @@ bool MatrixGridView::requestExportToFile(
     matrix_grid_detail::resolveSliceShape(m_state, meta, total_rows, total_cols, total_slices);
     if (total_rows == 0u || total_cols == 0u || total_rows * total_cols > kMaxExportCells) {
         m_state.mutation_error = keel::String::from("Export disabled for empty or huge matrices");
+        if (on_done) {
+            on_done(false, file_path);
+        }
         return false;
     }
 
@@ -957,20 +964,28 @@ bool MatrixGridView::requestExportToFile(
     const keel::u32 rid = session.requestTile(
         req,
         [alive, st_ptr, fmt, dest_path = keel::move(dest_path), var_copy = keel::move(var_copy),
-         meta_copy = keel::move(meta_copy), export_cols = keel::move(export_cols)](
+         meta_copy = keel::move(meta_copy), export_cols = keel::move(export_cols),
+         on_done = keel::move(on_done)](
             keel::u32, bool ok, VarTileResponse tile, keel::StringRef err
-        ) {
+        ) mutable {
             if (!*alive) return;
             if (!ok) {
                 st_ptr->mutation_error = keel::String::from(err);
+                if (on_done) {
+                    on_done(false, dest_path.as_ref());
+                }
                 return;
             }
             keel::String write_err;
-            if (writeMatrixExportFile(
-                    fmt, dest_path.as_ref(), var_copy.as_ref(), meta_copy, tile, write_err, export_cols.as_ref())) {
+            const bool wrote = writeMatrixExportFile(
+                fmt, dest_path.as_ref(), var_copy.as_ref(), meta_copy, tile, write_err, export_cols.as_ref());
+            if (wrote) {
                 st_ptr->mutation_error.clear();
             } else {
                 st_ptr->mutation_error = keel::move(write_err);
+            }
+            if (on_done) {
+                on_done(wrote, dest_path.as_ref());
             }
         }
     );

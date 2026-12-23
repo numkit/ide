@@ -11,6 +11,7 @@
 #include <keel/string.h>
 #include <keel/sync.h>
 #include <numkit/ide/ide_protocol.hpp>
+#include <numkit/ide/ide_vfs_sync.hpp>
 
 namespace numkit::ide {
 
@@ -213,6 +214,16 @@ public:
     /// @return True if the last figure raise should surface even when auto-open is disabled.
     [[nodiscard]] bool raisedFigureForceShow() const noexcept { return m_raisedForceShow; }
 
+    /// Returns true when the connected engine runs inside an isolated sandbox VFS (e.g. Web Worker).
+    [[nodiscard]] bool usesIsolatedWorkerVfs() const noexcept { return m_isolatedWorkerVfs; }
+    /// Enables or disables incremental VFS delta sync over NKIP (primarily for Web Worker or isolated-directory tests).
+    void setIsolatedWorkerVfs(bool enabled, keel::StringRef sandbox_root = {});
+    /// Captures and pushes any local VFS deltas to the isolated worker immediately.
+    void syncLocalVfsToWorker();
+    /// Notifies the session that the local VFS tree changed (pushes deltas if connected and bumps `vfsRevision()`).
+    void notifyLocalVfsMutated();
+    [[nodiscard]] keel::u64 vfsRevision() const noexcept { return m_vfsRev; }
+
     void clearTranscript() noexcept {
         m_console.Clear();
     }
@@ -302,6 +313,9 @@ private:
     keel::u64 m_userSearchPathRev = 0u;
     keel::u64 m_searchPathRev = 0u;
     keel::u64 m_debugRev = 0u;
+    keel::u64 m_vfsRev = 0u;
+    bool m_isolatedWorkerVfs = false;
+    VfsSyncTracker m_vfsTracker{};
     keel::u64 m_evalErrorRev = 0u;
     keel::u64 m_scriptErrorSeq = 0u;
     keel::u64 m_figureSceneGen = 0u;

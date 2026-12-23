@@ -19,6 +19,14 @@ void IdeToolbar::render(
     const IdeViewToggles& view_toggles,
     const IdeToolbarCallbacks& cb
 ) {
+    if (m_hasPendingOpenPath) {
+        const keel::String path = keel::move(m_pendingOpenPath);
+        m_pendingOpenPath.clear();
+        m_hasPendingOpenPath = false;
+        if (cb.on_open_script && !path.empty()) {
+            cb.on_open_script(path.as_ref());
+        }
+    }
     if (auto tb = guikit::Toolbar(ui, {
         .style = guikit::ToolbarStyle::Header,
         .overflow = guikit::ToolbarOverflow::Clip,
@@ -33,11 +41,7 @@ void IdeToolbar::render(
                 const bool supports_native_dialogs = host.supportsFileDialogs
                     ? host.supportsFileDialogs()
                     : (window != nullptr && !host.showFileDialog);
-                auto showOpenFileDialog = [&](guikit::FileDialogOptions fopts) -> guikit::FileDialogResult {
-                    return host.showFileDialog
-                        ? guikit::ShowOpenFileDialog(ui, fopts)
-                        : (window != nullptr ? window->ShowFileDialog(fopts) : guikit::FileDialogResult{});
-                };
+                const bool supports_vfs_transfer = guikit::SupportsVirtualFileTransfer(ui);
 
                 if (file.Item("New Script", {.action = guikit::KeyAction::New, .icon = guikit::Icon::Plus()})) {
                     if (cb.on_new_script) {
@@ -58,9 +62,34 @@ void IdeToolbar::render(
                         fopts.title = "Open File";
                         fopts.defaultPath = session.cwd();
                         fopts.filters = keel::ArrayRef<guikit::FileDialogFilter>(filters, 5u);
-                        const guikit::FileDialogResult sel = showOpenFileDialog(fopts);
-                        if (sel.accepted && !sel.paths.empty() && cb.on_open_script) {
-                            cb.on_open_script(sel.paths[0u].as_ref());
+                        if (host.showFileDialog) {
+                            const guikit::FileDialogResult sel = guikit::ShowOpenFileDialog(ui, fopts);
+                            if (sel.accepted && !sel.paths.empty() && cb.on_open_script) {
+                                cb.on_open_script(sel.paths[0u].as_ref());
+                            }
+                        } else if (host.showFileDialogAsync) {
+                            keel::Arc<bool> alive = m_alive;
+                            IdeToolbar* self = this;
+                            guikit::Context* ui_ptr = &ui;
+                            guikit::ShowFileDialogAsync(ui, fopts, [alive, self, ui_ptr](guikit::FileDialogResult sel) {
+                                if (!*alive || !sel.accepted || sel.paths.empty()) {
+                                    return;
+                                }
+                                self->m_pendingOpenPath = sel.paths[0u].clone();
+                                self->m_hasPendingOpenPath = true;
+                                ui_ptr->RequestRepaint(2);
+                            });
+                        } else if (window != nullptr) {
+                            const guikit::FileDialogResult sel = window->ShowFileDialog(fopts);
+                            if (sel.accepted && !sel.paths.empty() && cb.on_open_script) {
+                                cb.on_open_script(sel.paths[0u].as_ref());
+                            }
+                        }
+                    }
+                } else if (supports_vfs_transfer) {
+                    if (file.Item("Import...", {.action = guikit::KeyAction::Open, .icon = guikit::Icon::Download()})) {
+                        if (cb.on_import_files) {
+                            cb.on_import_files();
                         }
                     }
                 }
@@ -146,6 +175,16 @@ void IdeToolbar::render(
                         cb.on_save_script_as();
                     }
                 }
+                if (supports_vfs_transfer) {
+                    if (file.Item("Download Script", {
+                        .icon = guikit::Icon::Download(),
+                        .disabled = !has_active_doc
+                    })) {
+                        if (cb.on_download_active_script) {
+                            cb.on_download_active_script();
+                        }
+                    }
+                }
                 file.Separator();
                 if (file.Item("Close Script", {
                     .shortcut = "Ctrl+W",
@@ -169,7 +208,9 @@ void IdeToolbar::render(
                         guikit::FileDialogOptions fopts;
                         fopts.kind = guikit::FileDialogKind::OpenFile;
                         fopts.title = "Select numkit executable";
-                        const guikit::FileDialogResult sel = showOpenFileDialog(fopts);
+                        const guikit::FileDialogResult sel = host.showFileDialog
+                            ? guikit::ShowOpenFileDialog(ui, fopts)
+                            : (window != nullptr ? window->ShowFileDialog(fopts) : guikit::FileDialogResult{});
                         if (sel.accepted && !sel.paths.empty() && cb.on_select_engine_exe) {
                             cb.on_select_engine_exe(sel.paths[0u].as_ref());
                         }

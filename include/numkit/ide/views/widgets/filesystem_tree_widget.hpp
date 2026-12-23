@@ -7,6 +7,7 @@
 #include <keel/core.h>
 #include <keel/function.h>
 #include <keel/function_ref.h>
+#include <keel/smart_ptr.h>
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
 
@@ -25,6 +26,7 @@ public:
     using PathDeletedCallback = keel::Function<void(keel::StringRef deleted_path, bool is_dir)>;
 
     FilesystemTreeWidget();
+    ~FilesystemTreeWidget() noexcept;
 
     void setSharedClipboard(guikit::FileClipboardData* shared_clip, ClipboardChangedCallback on_changed = {});
     void setPathRelocatedCallback(PathRelocatedCallback on_relocated);
@@ -95,6 +97,9 @@ private:
     EngineSession* m_activeSession = nullptr;
     PathRelocatedCallback m_onPathRelocated{};
     PathDeletedCallback m_onPathDeleted{};
+    keel::Arc<bool> m_alive{keel::make_arc<bool>(true)};
+    bool m_pendingFsMutated = false;
+    keel::String m_pendingImportedReveal{};
 };
 
 } // namespace numkit::ide

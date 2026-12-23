@@ -1,5 +1,6 @@
 #include <numkit/ide/views/panels/script_editor_panel.hpp>
 
+#include <guikit/backend/system_dialogs.hpp>
 #include <guikit/display/tag.hpp>
 #include <guikit/layout/column.hpp>
 #include <guikit/layout/row.hpp>
@@ -814,6 +815,111 @@ bool ScriptEditorPanel::saveActiveDocumentAs(guikit::MainWindow* window, SavedCa
         return false;
     }
     return saveDocumentAs(keel::as<keel::usize>(m_activeTab), window, keel::move(on_saved));
+}
+
+void ScriptEditorPanel::saveDocumentAsync(
+    guikit::Context& ui,
+    keel::usize idx,
+    bool force_prompt,
+    keel::StringRef default_dir,
+    SavedCallback on_saved
+) {
+    if (idx >= m_docs.size() || !m_docs[idx]) {
+        return;
+    }
+    ScriptDocument& doc = *m_docs[idx];
+    if (!force_prompt && !doc.file_path.empty()) {
+        const keel::String content = doc.text_doc.ToString();
+        const keel::Error err = keel::fs_write_text_atomic(doc.file_path.as_ref(), content.as_ref());
+        if (!err.is_ok()) {
+            m_ioError = keel::format("Failed to save '{}'", doc.file_path);
+            return;
+        }
+        doc.saved_revision = doc.text_doc.Revision();
+        m_ioError.clear();
+        guikit::SyncVirtualFilesystem(ui);
+        if (on_saved) {
+            on_saved();
+        }
+        return;
+    }
+
+    const guikit::FileDialogFilter filters[2] = {
+        {.name = "NumKit Scripts", .pattern = "*.m;*.nk"},
+        {.name = "All Files", .pattern = "*.*"}
+    };
+    guikit::FileDialogOptions fopts;
+    fopts.kind = guikit::FileDialogKind::SaveFile;
+    fopts.title = force_prompt ? "Save NumKit Script As" : "Save NumKit Script";
+    fopts.defaultName = doc.title.as_ref();
+    if (!doc.file_path.empty()) {
+        fopts.defaultPath = keel::path_dirname(doc.file_path.as_ref());
+    } else if (!default_dir.empty()) {
+        fopts.defaultPath = default_dir;
+    }
+    fopts.filters = keel::ArrayRef<guikit::FileDialogFilter>(filters, 2u);
+    fopts.suggestHostDownload = false;
+
+    keel::Arc<bool> panel_alive = m_panelAlive;
+    keel::Arc<bool> doc_alive = doc.alive;
+    ScriptEditorPanel* self = this;
+    ScriptDocument* doc_ptr = &doc;
+    guikit::Context* ui_ptr = &ui;
+
+    guikit::ShowFileDialogAsync(
+        ui,
+        fopts,
+        [panel_alive, doc_alive, self, doc_ptr, ui_ptr, on_saved = keel::move(on_saved)](guikit::FileDialogResult res) mutable {
+            if (!*panel_alive || !*doc_alive || !res.accepted || res.paths.empty()) {
+                return;
+            }
+            const keel::String old_id = !doc_ptr->file_path.empty() ? doc_ptr->file_path.clone() : doc_ptr->title.clone();
+            doc_ptr->file_path = canonicalScriptPath(res.paths[0u].as_ref());
+            doc_ptr->title = keel::String::from(keel::path_basename(doc_ptr->file_path.as_ref()));
+            self->remapNavHistoryTarget(old_id.as_ref(), doc_ptr->file_path.as_ref());
+            if (!doc_ptr->breakpoints.empty()) {
+                self->recordBreakpointsForFile(doc_ptr->file_path.as_ref(), doc_ptr->breakpoints.as_ref());
+            }
+            const keel::String content = doc_ptr->text_doc.ToString();
+            const keel::Error err = keel::fs_write_text_atomic(doc_ptr->file_path.as_ref(), content.as_ref());
+            if (!err.is_ok()) {
+                self->m_ioError = keel::format("Failed to save '{}'", doc_ptr->file_path);
+                return;
+            }
+            doc_ptr->saved_revision = doc_ptr->text_doc.Revision();
+            self->m_ioError.clear();
+            guikit::SyncVirtualFilesystem(*ui_ptr);
+            if (res.downloadToHost) {
+                keel::discard(guikit::DownloadVirtualFileToHost(*ui_ptr, doc_ptr->file_path.as_ref()));
+            }
+            if (on_saved) {
+                on_saved();
+            }
+            ui_ptr->RequestRepaint(2);
+        }
+    );
+}
+
+void ScriptEditorPanel::saveActiveDocumentAsync(
+    guikit::Context& ui,
+    keel::StringRef default_dir,
+    SavedCallback on_saved
+) {
+    if (m_activeTab < 0 || keel::as<keel::usize>(m_activeTab) >= m_docs.size()) {
+        return;
+    }
+    saveDocumentAsync(ui, keel::as<keel::usize>(m_activeTab), false, default_dir, keel::move(on_saved));
+}
+
+void ScriptEditorPanel::saveActiveDocumentAsAsync(
+    guikit::Context& ui,
+    keel::StringRef default_dir,
+    SavedCallback on_saved
+) {
+    if (m_activeTab < 0 || keel::as<keel::usize>(m_activeTab) >= m_docs.size()) {
+        return;
+    }
+    saveDocumentAsync(ui, keel::as<keel::usize>(m_activeTab), true, default_dir, keel::move(on_saved));
 }
 
 keel::String ScriptEditorPanel::resolvePausedFilePath(const EngineSession& session) {
@@ -1647,21 +1753,18 @@ void ScriptEditorPanel::renderDocument(
         }
 
         if (ed_res.focused) {
+            keel::discard(window);
             if (ui.ConsumeAction(guikit::KeyAction::SaveAs)) {
                 for (keel::usize i = 0u; i < m_docs.size(); ++i) {
                     if (m_docs[i].get() == &doc) {
-                        if (saveDocumentAs(i, window) && on_saved) {
-                            on_saved();
-                        }
+                        saveDocumentAsync(ui, i, true, session.cwd(), keel::move(on_saved));
                         break;
                     }
                 }
             } else if (ui.ConsumeAction(guikit::KeyAction::Save)) {
                 for (keel::usize i = 0u; i < m_docs.size(); ++i) {
                     if (m_docs[i].get() == &doc) {
-                        if (saveDocument(i, window) && on_saved) {
-                            on_saved();
-                        }
+                        saveDocumentAsync(ui, i, false, session.cwd(), keel::move(on_saved));
                         break;
                     }
                 }

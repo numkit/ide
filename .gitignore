@@ -1,5 +1,7 @@
 /build/
 /build_*/
+/dist/
+/.emsdk/
 /.vs/
 /.vscode/
 *.user

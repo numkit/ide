@@ -99,6 +99,25 @@ public:
     bool saveDocumentAs(keel::usize idx, guikit::MainWindow* window = nullptr, SavedCallback on_saved = {});
     bool saveActiveDocumentAs(guikit::MainWindow* window = nullptr, SavedCallback on_saved = {});
 
+    /// Async-friendly save using `guikit::ShowFileDialogAsync` (native dialog on desktop, virtual `FilePickerModal` on Web).
+    void saveDocumentAsync(
+        guikit::Context& ui,
+        keel::usize idx,
+        bool force_prompt,
+        keel::StringRef default_dir,
+        SavedCallback on_saved = {}
+    );
+    void saveActiveDocumentAsync(
+        guikit::Context& ui,
+        keel::StringRef default_dir,
+        SavedCallback on_saved = {}
+    );
+    void saveActiveDocumentAsAsync(
+        guikit::Context& ui,
+        keel::StringRef default_dir,
+        SavedCallback on_saved = {}
+    );
+
     /// Resolves the normalized file path (or untitled tab title) corresponding to the active paused debugger frame.
     [[nodiscard]] static keel::String resolvePausedFilePath(const EngineSession& session);
 

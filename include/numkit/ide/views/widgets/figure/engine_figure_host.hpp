@@ -99,6 +99,16 @@ public:
         guikit::plot::ExportBackgroundMode bgMode = guikit::plot::ExportBackgroundMode::AsShown
     ) override;
 
+    bool ExportFigureToFileAsync(
+        keel::i32 figId,
+        guikit::plot::ExportFormat fmt,
+        keel::StringRef filePath,
+        keel::u32 widthPx,
+        keel::u32 heightPx,
+        guikit::plot::ExportBackgroundMode bgMode,
+        keel::Function<void(bool ok, keel::StringRef path)> onDone
+    ) override;
+
     keel::String ConsumeStatusBanner() override;
 
 private:

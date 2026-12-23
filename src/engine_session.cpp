@@ -298,6 +298,75 @@ keel::Result<void> EngineSession::start(keel::StringRef numkit_exe_path, WakeFn 
     }
 
     const keel::StringRef exe_hint = !numkit_exe_path.empty() ? numkit_exe_path : prev_exe.as_ref();
+    {
+        keel::ipc::ChannelOptions wasm_opts{};
+        wasm_opts.magic = kIdeMagic;
+        const keel::StringRef worker_url = !exe_hint.empty() ? exe_hint : keel::StringRef("numkit_worker.js");
+        auto wasm_res = keel::ipc::IpcChannel::spawn_web_worker(worker_url, wasm_opts);
+        if (wasm_res.is_ok()) {
+            m_exePath = keel::String::from(worker_url);
+            m_ownsEngine = true;
+            m_hasStartedOnce = true;
+            m_workspace.clear();
+            m_figures.clear();
+            m_pushedFigureViews.clear();
+            m_receivedPushSeq = 0u;
+            m_pendingAckPushSeq = 0u;
+            m_currentFigureId = -1;
+            m_figureRaiseSerial = 0u;
+            m_raisedFigureId = -1;
+            m_raisedForceShow = false;
+            m_figureListLoaded = false;
+            m_awaitFigureListReqId = 0u;
+            ++m_workspaceGen;
+            ++m_figureListRev;
+            ++m_debugRev;
+            WakeFn attach_wake{};
+            {
+                keel::LockGuard<keel::Mutex> wg(m_wakeMutex);
+                attach_wake = keel::move(m_wake);
+            }
+            attachChannel(keel::move(wasm_res.value()), keel::move(attach_wake));
+            m_isolatedWorkerVfs = true;
+            m_vfsTracker.setSandboxRoot("/");
+            m_vfsTracker.reset();
+            syncLocalVfsToWorker();
+            if (is_restart) {
+                m_console.AppendInfo("Engine restarted and connected (Web Worker).");
+            }
+            if (m_cwd.empty() && keel::fs_is_dir("/examples")) {
+                m_cwd = keel::String::from("/examples");
+                ++m_cwdRev;
+            }
+            if (!m_cwd.empty() && keel::fs_is_dir(m_cwd.as_ref())) {
+                keel::discard(setCwd(m_cwd.as_ref()));
+            } else {
+                keel::discard(requestCwd());
+            }
+            if (!m_userSearchPaths.empty()) {
+                ModifySearchPathRequest sp_req;
+                sp_req.op = SearchPathOp::ReplaceAll;
+                sp_req.paths.reserve(m_userSearchPaths.size());
+                for (keel::usize i = 0u; i < m_userSearchPaths.size(); ++i) {
+                    sp_req.paths.push_back(m_userSearchPaths[i].clone());
+                }
+                if (auto f = encode_modify_search_path_req(nextReqId(), sp_req); f.is_ok()) {
+                    keel::discard(m_channel.send(f.value()));
+                }
+            } else {
+                keel::discard(requestSearchPaths());
+            }
+            return {};
+        }
+        if (wasm_res.error().code != keel::ErrorCode::NotSupported) {
+            m_lastError = keel::format("Failed to spawn Web Worker '{}': {}", worker_url, keel::error_message(wasm_res.error()));
+            if (is_restart) {
+                m_console.AppendError(m_lastError.as_ref());
+            }
+            return wasm_res.error();
+        }
+    }
+
     keel::String resolved_exe = discoverNumkitExecutable(exe_hint);
     if (resolved_exe.empty()) {
         m_exePath = prev_exe.clone();
@@ -349,6 +418,7 @@ keel::Result<void> EngineSession::start(keel::StringRef numkit_exe_path, WakeFn 
     }
 
     m_child = keel::move(child);
+    m_isolatedWorkerVfs = false;
     m_ownsEngine = true;
     m_hasStartedOnce = true;
     m_workspace.clear();
@@ -473,6 +543,7 @@ void EngineSession::attachChannel(keel::ipc::IpcChannel channel, WakeFn ui_wake)
 void EngineSession::stop() noexcept {
     m_channel.set_wake_callback(nullptr, nullptr);
     if (m_ownsEngine && m_channel.is_open()) {
+        m_channel.signal_interrupt();
         keel::discard(m_channel.send(keel::to_underlying(IdeMsgType::ShutdownReq), nextReqId()));
     }
     m_channel.close();
@@ -643,6 +714,38 @@ void EngineSession::handleDisconnect(keel::StringRef reason) {
     failAllPendingRequests(m_lastError.as_ref());
 }
 
+void EngineSession::setIsolatedWorkerVfs(bool enabled, keel::StringRef sandbox_root) {
+    m_isolatedWorkerVfs = enabled;
+    if (!sandbox_root.empty()) {
+        m_vfsTracker.setSandboxRoot(sandbox_root);
+    }
+    m_vfsTracker.reset();
+    if (enabled && m_connected) {
+        syncLocalVfsToWorker();
+    }
+}
+
+void EngineSession::syncLocalVfsToWorker() {
+    if (!m_isolatedWorkerVfs || !m_connected || !m_channel.is_open()) {
+        return;
+    }
+    keel::Array<keel::ipc::Frame> frames;
+    if (!m_vfsTracker.captureDeltaFrames(IdeMsgType::VfsSyncReq, 0u, frames)) {
+        return;
+    }
+    for (keel::usize i = 0u; i < frames.size(); ++i) {
+        if (!m_channel.send(frames[i]).is_ok()) {
+            handleDisconnect("Lost IPC connection sending VfsSyncReq");
+            return;
+        }
+    }
+}
+
+void EngineSession::notifyLocalVfsMutated() {
+    ++m_vfsRev;
+    syncLocalVfsToWorker();
+}
+
 void EngineSession::appendTranscriptLine(keel::StringRef line) {
     m_console.AppendOutput(line);
 }
@@ -716,6 +819,10 @@ keel::u32 EngineSession::eval(
     if (!m_connected) {
         return 0u;
     }
+    syncLocalVfsToWorker();
+    if (!m_connected) {
+        return 0u;
+    }
     const keel::u32 id = nextReqId();
     EvalRequest req;
     req.code = keel::String::from(code);
@@ -765,6 +872,10 @@ keel::u32 EngineSession::evalSection(
     if (!m_connected) {
         return 0u;
     }
+    syncLocalVfsToWorker();
+    if (!m_connected) {
+        return 0u;
+    }
     const keel::u32 id = nextReqId();
     EvalRequest req;
     req.code = keel::String::from(snippet);
@@ -800,6 +911,7 @@ void EngineSession::cancelEval() {
         m_debugState.paused = false;
         ++m_debugRev;
     }
+    m_channel.signal_interrupt();
     if (!m_channel.send(keel::to_underlying(IdeMsgType::CancelReq), nextReqId()).is_ok()) {
         handleDisconnect("Lost IPC connection");
     }
@@ -902,6 +1014,10 @@ keel::u32 EngineSession::requestStats(const VarStatsRequest& req, StatsCallback 
 
 keel::u32 EngineSession::requestInspect(const InspectPathRequest& req, InspectCallback on_done) {
     if (!m_connected) return 0u;
+    if (isHdf5InspectRoot(req.root_name.as_ref())) {
+        syncLocalVfsToWorker();
+        if (!m_connected) return 0u;
+    }
     const keel::u32 id = nextReqId();
     auto frame = encode_inspect_path_req(id, req);
     if (!frame.is_ok()) return 0u;
@@ -956,6 +1072,8 @@ keel::u32 EngineSession::requestCwd() {
 }
 
 keel::u32 EngineSession::setCwd(keel::StringRef path) {
+    if (!m_connected) return 0u;
+    syncLocalVfsToWorker();
     if (!m_connected) return 0u;
     const keel::u32 id = nextReqId();
     auto frame = encode_set_cwd_req(id, path);
@@ -1259,6 +1377,10 @@ keel::u32 EngineSession::addSearchPath(keel::StringRef dir, bool include_subfold
     if (!m_connected) {
         return 0u;
     }
+    syncLocalVfsToWorker();
+    if (!m_connected) {
+        return 0u;
+    }
 
     ModifySearchPathRequest req;
     req.op = include_subfolders ? SearchPathOp::AddWithSubfolders : SearchPathOp::AddDir;
@@ -1306,6 +1428,10 @@ keel::u32 EngineSession::removeSearchPath(keel::StringRef dir, bool include_subf
     if (!m_connected) {
         return 0u;
     }
+    syncLocalVfsToWorker();
+    if (!m_connected) {
+        return 0u;
+    }
 
     ModifySearchPathRequest req;
     req.op = include_subfolders ? SearchPathOp::RemoveWithSubfolders : SearchPathOp::RemoveDir;
@@ -1336,6 +1462,8 @@ keel::u32 EngineSession::checkSyntax(keel::StringRef code, SyntaxCallback on_don
 }
 
 keel::u32 EngineSession::resolveDefinition(const ResolveDefinitionRequest& req, DefinitionCallback on_done) {
+    if (!m_connected) return 0u;
+    syncLocalVfsToWorker();
     if (!m_connected) return 0u;
     const keel::u32 id = nextReqId();
     auto frame = encode_resolve_definition_req(id, req);
@@ -1377,6 +1505,8 @@ bool EngineSession::syncBreakpoints(keel::ArrayRef<WireBreakpoint> breakpoints, 
 
 keel::u32 EngineSession::debugStart(const DebugStartRequest& req) {
     if (!m_connected || m_busy) return 0u;
+    syncLocalVfsToWorker();
+    if (!m_connected) return 0u;
     const keel::u32 id = nextReqId();
     auto frame = encode_debug_start_req(id, req);
     if (!frame.is_ok()) return 0u;
@@ -1418,6 +1548,8 @@ keel::u32 EngineSession::debugStep(const DebugStepRequest& req) {
         return 0u;
     }
     if (m_busy) return 0u;
+    syncLocalVfsToWorker();
+    if (!m_connected) return 0u;
     const keel::u32 id = nextReqId();
     auto frame = encode_debug_step_req(id, req);
     if (!frame.is_ok()) return 0u;
@@ -1732,6 +1864,15 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
             }
             break;
         }
+        case IdeMsgType::VfsSyncEvt: {
+            if (m_isolatedWorkerVfs) {
+                const auto summary = m_vfsTracker.applySyncFrame(frame.bytes());
+                if (summary.any_changed) {
+                    ++m_vfsRev;
+                }
+            }
+            break;
+        }
         case IdeMsgType::CwdResp: {
             auto cr = decode_cwd_resp(frame.bytes());
             if (cr.is_ok() && cr.value().ok) {
@@ -1911,7 +2052,9 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
                             synth.error_stack.push_back(keel::move(wf));
                         }
                         recordCompletedEvalOutcome(keel::move(synth), keel::move(cur_script_file));
-                    } else if (!m_debugState.cancelled) {
+                    } else if (m_debugState.cancelled) {
+                        m_console.AppendWarning("^C Execution interrupted");
+                    } else {
                         m_lastEvalResp = {};
                         m_lastEvalResp.ok = true;
                         m_lastEvalScriptFile = cur_script_file.clone();

@@ -6,6 +6,7 @@
 #include <guikit/style/palette.hpp>
 #include <keel/core.h>
 #include <keel/function.h>
+#include <keel/smart_ptr.h>
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
 #include <numkit/ide/views/widgets/run_controls_bar.hpp>
@@ -51,6 +52,8 @@ struct IdeEngineToggles {
 struct IdeToolbarCallbacks {
     keel::Function<void()> on_new_script{};
     keel::Function<void(keel::StringRef path)> on_open_script{};
+    keel::Function<void()> on_import_files{};
+    keel::Function<void()> on_download_active_script{};
     keel::Function<void()> on_save_script{};
     keel::Function<void()> on_save_script_as{};
     keel::Function<void()> on_close_script{};
@@ -85,6 +88,13 @@ struct IdeToolbarCallbacks {
 /// Unified top IDE toolbar composing compact `File / Engine / View / Layout` menus, `RunControlsBar`, and `WorkingDirBar`.
 class IdeToolbar {
 public:
+    IdeToolbar() = default;
+    ~IdeToolbar() noexcept {
+        if (m_alive) {
+            *m_alive = false;
+        }
+    }
+
     void render(
         guikit::Context& ui,
         EngineSession& session,
@@ -119,6 +129,9 @@ private:
     guikit::Id m_leftSidebarBtnId{};
     guikit::Id m_bottomPanelBtnId{};
     guikit::Id m_rightSidebarBtnId{};
+    keel::Arc<bool> m_alive{keel::make_arc<bool>(true)};
+    keel::String m_pendingOpenPath{};
+    bool m_hasPendingOpenPath = false;
 };
 
 } // namespace numkit::ide

@@ -448,11 +448,48 @@ void triggerSaveAsDialogAndExport(
     opts.defaultPath = session.cwd();
     opts.defaultName = def_name.as_ref();
     opts.filters = keel::ArrayRef<guikit::FileDialogFilter>(filters, 2u);
+    opts.suggestHostDownload = true;
 
-    const guikit::FileDialogResult sel = guikit::ShowSaveFileDialog(ui, opts);
-    if (sel.accepted && !sel.paths.empty()) {
-        keel::discard(view.requestExportToFile(session, root_name, path, meta, fmt, sel.paths[0u].as_ref()));
+    keel::String root_copy = keel::String::from(root_name);
+    keel::Array<InspectStep> path_copy;
+    path_copy.reserve(path.size());
+    for (keel::usize i = 0u; i < path.size(); ++i) {
+        path_copy.push_back(path[i].clone());
     }
+    WorkspaceVarEntry meta_copy = meta.clone();
+    MatrixGridView* view_ptr = &view;
+    EngineSession* sess_ptr = &session;
+    guikit::Context* ui_ptr = &ui;
+
+    guikit::ShowFileDialogAsync(
+        ui,
+        opts,
+        [view_ptr, sess_ptr, ui_ptr, fmt, root_copy = keel::move(root_copy),
+         path_copy = keel::move(path_copy), meta_copy = keel::move(meta_copy)](guikit::FileDialogResult sel) mutable {
+            if (!sel.accepted || sel.paths.empty()) {
+                return;
+            }
+            const bool want_dl = sel.downloadToHost;
+            keel::discard(view_ptr->requestExportToFile(
+                *sess_ptr,
+                root_copy.as_ref(),
+                path_copy.as_ref(),
+                meta_copy,
+                fmt,
+                sel.paths[0u].as_ref(),
+                [sess_ptr, ui_ptr, want_dl](bool ok, keel::StringRef out_path) {
+                    if (ok) {
+                        sess_ptr->notifyLocalVfsMutated();
+                        guikit::SyncVirtualFilesystem(*ui_ptr);
+                        if (want_dl) {
+                            keel::discard(guikit::DownloadVirtualFileToHost(*ui_ptr, out_path));
+                        }
+                    }
+                    ui_ptr->RequestRepaint(2);
+                }
+            ));
+        }
+    );
 }
 
 } // namespace matrix_grid_detail

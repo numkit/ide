@@ -1546,7 +1546,16 @@ int main() {
         CHECK(rc.runSectionButtonId().IsValid());
         CHECK(rc.stopButtonId().IsValid());
 
-        const guikit::Rect title_rect = drv.GetBounds("NumKit IDE");
+        CHECK(!drv.Exists("NumKit IDE"));
+        guikit::Rect logo_rect{};
+        guikit::Color logo_tint{0u, 0u, 0u, 0u};
+        for (const guikit::FoundImageMask& fm : drv.RenderedImageMasks()) {
+            if (fm.source == numkit::ide::appWordmarkMaskAssetPath()) {
+                logo_rect = fm.bounds;
+                logo_tint = fm.tint;
+                break;
+            }
+        }
         const guikit::Rect file_rect = drv.GetBounds("File");
         const guikit::Rect view_rect = drv.GetBounds("View");
         const guikit::Rect layout_rect = drv.GetBounds("Layout");
@@ -1565,7 +1574,10 @@ int main() {
         const guikit::Rect fwd_rect = drv.GetBounds(wdb.forwardButtonId());
         const guikit::Rect up_rect = drv.GetBounds(wdb.upButtonId());
         const guikit::Rect browse_rect = drv.GetBounds(wdb.browseButtonId());
-        CHECK(title_rect.w > 1.0f && title_rect.y < 34.0f);
+        CHECK(logo_rect.w > 45.0f && logo_rect.h >= 11.0f && logo_rect.x < 32.0f && logo_rect.y < 34.0f);
+        CHECK(keel::abs((logo_rect.w / logo_rect.h) - numkit::ide::kAppWordmarkAspect) < 0.4f);
+        CHECK(logo_tint.a == 255u && logo_tint.r >= 200u && logo_tint.g >= 200u && logo_tint.b >= 200u);
+        CHECK(drv.GetContext().ResolveWindowHitRegion(logo_rect.Center()) == guikit::WindowHitRegion::Caption);
         CHECK(file_rect.w > 1.0f && file_rect.y >= 34.0f && file_rect.y < 74.0f);
         CHECK(view_rect.Right() < 260.0f); // Compact MenuBar must fit tightly, never consume half the toolbar
         CHECK(layout_rect.x > view_rect.Right() && layout_rect.Right() < 320.0f);
@@ -1732,18 +1744,20 @@ int main() {
         CHECK(app.themePreset() == guikit::ThemePreset::Dracula);
         CHECK(drv.GetContext().GetTheme().preset == guikit::ThemePreset::Dracula);
 
-        // Classic 98 theme: navy TitleBar uses white ink ("NumKit IDE"), silver IdeToolbar uses dark ink ("File", "Engine")
+        // Classic 98 theme: navy TitleBar tints monochrome wordmark pure white, silver IdeToolbar uses dark ink ("File", "Engine")
         CHECK(drv.Click("Classic 98"));
         drv.Settle(2u);
         CHECK(app.themePreset() == guikit::ThemePreset::Classic98);
         CHECK(drv.GetContext().GetTheme().preset == guikit::ThemePreset::Classic98);
         {
-            guikit::Color brand_col{128, 128, 128, 0};
-            guikit::Color file_col{128, 128, 128, 0};
-            guikit::Color engine_col{128, 128, 128, 0};
+            guikit::Color brand_col{128u, 128u, 128u, 0u};
+            guikit::Color file_col{128u, 128u, 128u, 0u};
+            guikit::Color engine_col{128u, 128u, 128u, 0u};
+            for (const guikit::FoundImageMask& fm : drv.RenderedImageMasks()) {
+                if (fm.source == numkit::ide::appWordmarkMaskAssetPath()) brand_col = fm.tint;
+            }
             for (const guikit::FoundText& ft : drv.RenderedTexts()) {
-                if (ft.Text() == "NumKit IDE") brand_col = ft.color;
-                else if (ft.Text() == "File") file_col = ft.color;
+                if (ft.Text() == "File") file_col = ft.color;
                 else if (ft.Text() == "Engine") engine_col = ft.color;
             }
             CHECK(brand_col.a > 0u && brand_col.r >= 240u && brand_col.g >= 240u && brand_col.b >= 240u);
@@ -1765,12 +1779,26 @@ int main() {
         drv.Settle(2u);
         CHECK(app.themePreset() == guikit::ThemePreset::PulseLight);
         CHECK(drv.GetContext().GetTheme().preset == guikit::ThemePreset::PulseLight);
+        {
+            guikit::Color light_logo_col{128u, 128u, 128u, 0u};
+            for (const guikit::FoundImageMask& fm : drv.RenderedImageMasks()) {
+                if (fm.source == numkit::ide::appWordmarkMaskAssetPath()) light_logo_col = fm.tint;
+            }
+            CHECK(light_logo_col.a > 0u && light_logo_col.r <= 60u && light_logo_col.g <= 65u && light_logo_col.b <= 75u);
+        }
         CHECK(drv.Exists("Dark"));
 
         CHECK(drv.Click("Dark"));
         drv.Settle(2u);
         CHECK(app.themePreset() == guikit::ThemePreset::Dark);
         CHECK(drv.GetContext().GetTheme().preset == guikit::ThemePreset::Dark);
+        {
+            guikit::Color dark_logo_col{0u, 0u, 0u, 0u};
+            for (const guikit::FoundImageMask& fm : drv.RenderedImageMasks()) {
+                if (fm.source == numkit::ide::appWordmarkMaskAssetPath()) dark_logo_col = fm.tint;
+            }
+            CHECK(dark_logo_col.a > 0u && dark_logo_col.r >= 200u && dark_logo_col.g >= 200u && dark_logo_col.b >= 200u);
+        }
         CHECK(drv.Exists("Classic 98"));
 
         // Editor Theme nested submenu (independent SyntaxPreset for CodeEditor & Command Window Console!)
@@ -1858,7 +1886,7 @@ int main() {
 
         // Entire HeaderBar span (brand left and center filename at x=680, y=17 dp) resolves to Caption
         const guikit::Vec2 caption_pt{680.0f, 17.0f};
-        CHECK(drv.GetContext().ResolveWindowHitRegion(title_rect.Center()) == guikit::WindowHitRegion::Caption);
+        CHECK(drv.GetContext().ResolveWindowHitRegion(logo_rect.Center()) == guikit::WindowHitRegion::Caption);
         CHECK(drv.GetContext().ResolveWindowHitRegion(caption_pt) == guikit::WindowHitRegion::Caption);
 
         // Clicking caption space invokes startSystemMove; double-clicking toggles maximize/restore
@@ -10344,13 +10372,276 @@ int main() {
             CHECK(guikit::DecodeImageFromMemory(asset->Bytes(), icon_w, icon_h, icon_pixels));
             CHECK(icon_w == 512u && icon_h == 512u && icon_pixels.size() == 512u * 512u);
         }
+
+        const keel::StringRef mask_path = numkit::ide::appWordmarkMaskAssetPath();
+        CHECK(!mask_path.empty());
+        const auto mask_asset = guikit::Assets::Find(mask_path);
+        CHECK(mask_asset.has_value() && !mask_asset->Empty());
+        if (mask_asset.has_value() && !mask_asset->Empty()) {
+            keel::u32 mask_w = 0u;
+            keel::u32 mask_h = 0u;
+            keel::Array<keel::u32> mask_pixels;
+            CHECK(guikit::DecodeImageFromMemory(mask_asset->Bytes(), mask_w, mask_h, mask_pixels));
+            CHECK(mask_w == 608u && mask_h == 150u && mask_pixels.size() == 608u * 150u);
+            if (mask_w == 608u && mask_h == 150u && mask_pixels.size() == 608u * 150u) {
+                CHECK((mask_pixels[0u] & 0xFF000000u) == 0u);
+                CHECK((mask_pixels[mask_w - 1u] & 0xFF000000u) == 0u);
+                CHECK((mask_pixels[(mask_h - 1u) * mask_w] & 0xFF000000u) == 0u);
+                CHECK((mask_pixels[mask_h * mask_w - 1u] & 0xFF000000u) == 0u);
+                bool left_solid = false;
+                bool right_solid = false;
+                for (keel::u32 y = 0u; y < mask_h; ++y) {
+                    for (keel::u32 x = 0u; x < mask_w; ++x) {
+                        if (mask_pixels[y * mask_w + x] == 0xFFFFFFFFu) {
+                            if (x < mask_w / 2u) left_solid = true;
+                            else right_solid = true;
+                        }
+                    }
+                }
+                CHECK(left_solid && right_solid);
+            }
+        }
+    }
+
+    // 51. Isolated Bidirectional VFS Delta Sync (UI <-> Worker over NKIP, including multi-chunk binary & delete)
+    {
+        auto ui_root_res = keel::fs_create_temp_dir("nk_vfs_ui_");
+        auto wk_root_res = keel::fs_create_temp_dir("nk_vfs_wk_");
+        CHECK(ui_root_res.is_ok() && wk_root_res.is_ok());
+        if (ui_root_res.is_ok() && wk_root_res.is_ok()) {
+            const keel::String ui_root = keel::path_normalize(ui_root_res.value().as_ref());
+            const keel::String wk_root = keel::path_normalize(wk_root_res.value().as_ref());
+            const keel::String ui_examples = keel::path_join(ui_root.as_ref(), "examples");
+            const keel::String ui_ws_data = keel::path_join(ui_root.as_ref(), "workspace", "data");
+            const keel::String wk_examples = keel::path_join(wk_root.as_ref(), "examples");
+            const keel::String wk_ws_data = keel::path_join(wk_root.as_ref(), "workspace", "data");
+            CHECK(keel::fs_create_dirs(ui_examples.as_ref()).is_ok());
+            CHECK(keel::fs_create_dirs(ui_ws_data.as_ref()).is_ok());
+
+            const keel::String ui_helper = keel::path_join(ui_examples.as_ref(), "vfs_helper.m");
+            const keel::String ui_in_txt = keel::path_join(ui_ws_data.as_ref(), "in.txt");
+            CHECK(keel::fs_write_text(ui_helper.as_ref(), "function y = vfs_helper(x)\ny = x * 3;\nend\n").is_ok());
+            CHECK(keel::fs_write_text(ui_in_txt.as_ref(), "hello-vfs").is_ok());
+
+            keel::ipc::ChannelOptions ch_opts{};
+            ch_opts.magic = kIdeMagic;
+            auto pair_res = keel::ipc::IpcChannel::create_pair(ch_opts);
+            CHECK(pair_res.is_ok());
+            if (pair_res.is_ok()) {
+                EngineSession ui_sess;
+                ui_sess.attachChannel(keel::move(pair_res.value().first));
+                ui_sess.setIsolatedWorkerVfs(true, ui_root.as_ref());
+
+                // Engine-free mock worker hosting a separate isolated VFS root via VfsSyncTracker
+                VfsSyncTracker worker_vfs;
+                worker_vfs.setSandboxRoot(wk_root.as_ref());
+                worker_vfs.reset();
+                const keel::String wk_helper = keel::path_join(wk_examples.as_ref(), "vfs_helper.m");
+                const keel::String wk_in_txt = keel::path_join(wk_ws_data.as_ref(), "in.txt");
+                const keel::String wk_out_bin = keel::path_join(wk_ws_data.as_ref(), "out.bin");
+                const keel::String ui_out_bin = keel::path_join(ui_ws_data.as_ref(), "out.bin");
+
+                keel::ipc::IpcChannel worker_ch = keel::move(pair_res.value().second);
+                auto worker_thr_res = keel::Thread::spawn([&]() {
+                    for (;;) {
+                        auto r = worker_ch.recv();
+                        if (r.is_err()) {
+                            break;
+                        }
+                        const keel::ipc::Frame& frame = r.value();
+                        const IdeMsgType mt = keel::from_underlying<IdeMsgType>(frame.msg_type);
+                        if (mt == IdeMsgType::ShutdownReq) {
+                            keel::discard(worker_ch.send(keel::to_underlying(IdeMsgType::PongResp), frame.request_id));
+                            break;
+                        }
+                        if (mt == IdeMsgType::VfsSyncReq) {
+                            keel::discard(worker_vfs.applySyncFrame(frame.bytes()));
+                            continue;
+                        }
+                        if (mt == IdeMsgType::EvalReq) {
+                            auto dec = decode_eval_req(frame.bytes());
+                            const bool is_gen = dec.is_ok() && dec.value().code.as_ref().find("gen_bin") != keel::kInvalidIndex;
+                            if (is_gen) {
+                                keel::Array<keel::u8> payload;
+                                payload.resize(1300001u, 0u);
+                                for (keel::usize i = 0u; i < payload.size(); ++i) {
+                                    payload[i] = keel::as<keel::u8>(i % 251u);
+                                }
+                                keel::discard(keel::fs_write_file(wk_out_bin.as_ref(), payload.as_ref()));
+                            }
+                            keel::Array<keel::ipc::Frame> deltas;
+                            if (worker_vfs.captureDeltaFrames(IdeMsgType::VfsSyncEvt, 0u, deltas)) {
+                                for (keel::usize di = 0u; di < deltas.size(); ++di) {
+                                    keel::discard(worker_ch.send(deltas[di]));
+                                }
+                            }
+                            EvalResponse er;
+                            er.ok = true;
+                            if (auto ef = encode_eval_resp(frame.request_id, er); ef.is_ok()) {
+                                keel::discard(worker_ch.send(ef.value()));
+                            }
+                        }
+                    }
+                }, "nk_vfs_mock_worker");
+                CHECK(worker_thr_res.is_ok());
+                keel::Thread worker_thr = worker_thr_res.is_ok() ? keel::move(worker_thr_res.value()) : keel::Thread{};
+
+                auto waitSess = [&](auto&& pred, keel::u64 timeout_ms) {
+                    const keel::u64 start = keel::monotonic_ns();
+                    for (;;) {
+                        ui_sess.poll();
+                        if (pred()) return true;
+                        if ((keel::monotonic_ns() - start) >= timeout_ms * 1000000ULL) return false;
+                        keel::sleep_us(2000ULL);
+                    }
+                };
+
+                const keel::u64 prev_vfs_rev = ui_sess.vfsRevision();
+                CHECK(ui_sess.eval("gen_bin", false) != 0u);
+                CHECK(waitSess([&]() {
+                    return !ui_sess.isBusy() && keel::fs_is_file(ui_out_bin.as_ref());
+                }, 10000ULL));
+
+                CHECK(keel::fs_is_file(wk_helper.as_ref()));
+                CHECK(keel::fs_is_file(wk_in_txt.as_ref()));
+                CHECK(ui_sess.vfsRevision() > prev_vfs_rev);
+                CHECK(keel::fs_is_file(ui_out_bin.as_ref()));
+
+                auto ui_bin_res = keel::fs_read_file(ui_out_bin.as_ref());
+                CHECK(ui_bin_res.is_ok());
+                if (ui_bin_res.is_ok()) {
+                    const auto& bytes = ui_bin_res.value();
+                    CHECK(bytes.size() == 1300001u);
+                    bool match = (bytes.size() == 1300001u);
+                    for (keel::usize i = 0u; match && i < bytes.size(); ++i) {
+                        if (bytes[i] != keel::as<keel::u8>(i % 251u)) {
+                            match = false;
+                        }
+                    }
+                    CHECK(match);
+                }
+
+                // Deletion propagates UI -> Worker and produces zero echo frames afterwards
+                CHECK(keel::fs_remove(ui_in_txt.as_ref()).is_ok());
+                ui_sess.notifyLocalVfsMutated();
+                CHECK(ui_sess.eval("chk_del", false) != 0u);
+                CHECK(waitSess([&]() { return !ui_sess.isBusy() && !keel::fs_exists(wk_in_txt.as_ref()); }, 5000ULL));
+
+                keel::Array<keel::ipc::Frame> echo_frames;
+                CHECK(!worker_vfs.captureDeltaFrames(IdeMsgType::VfsSyncEvt, 0u, echo_frames));
+                CHECK(echo_frames.empty());
+
+                ui_sess.stop();
+                worker_thr.join();
+            }
+            keel::discard(keel::fs_remove_all(ui_root.as_ref()));
+            keel::discard(keel::fs_remove_all(wk_root.as_ref()));
+        }
+    }
+
+    // 52. Web Virtual FS UI Mode: File -> Import... + Save Untitled via in-app FilePickerModal
+    {
+        auto tmp_res = keel::fs_create_temp_dir("nk_web_vfs_ui_");
+        CHECK(tmp_res.is_ok());
+        if (tmp_res.is_ok()) {
+            const keel::String tmp_dir = keel::path_normalize(tmp_res.value().as_ref());
+            IdeApp web_app;
+            web_app.session().setInitialCwd(tmp_dir.as_ref());
+            guikit::TestDriver w_drv({1440.0f, 860.0f});
+
+            bool import_called = false;
+            keel::u32 sync_calls = 0u;
+            guikit::FilePickerModal host_picker{};
+            keel::Function<void(guikit::FileDialogResult)> picker_cb{};
+
+            guikit::WindowHostService web_host{};
+            web_host.supportsFileDialogs = []() { return false; };
+            web_host.supportsVirtualFileTransfer = []() { return true; };
+            web_host.syncVirtualFilesystem = [&sync_calls]() { ++sync_calls; };
+            web_host.importVirtualFilesAsync = [&](
+                keel::StringRef dest_dir,
+                keel::ArrayRef<guikit::FileDialogFilter>,
+                bool,
+                keel::Function<void(guikit::FileDialogResult)> on_done
+            ) {
+                import_called = true;
+                keel::String imported = keel::path_normalize(keel::path_join(dest_dir, "imported_web.m").as_ref());
+                CHECK(keel::fs_write_text(imported.as_ref(), "w_val = 99;\n").is_ok());
+                guikit::FileDialogResult res{};
+                res.accepted = true;
+                res.supported = true;
+                res.paths.push_back(keel::move(imported));
+                if (on_done) {
+                    on_done(keel::move(res));
+                }
+            };
+            web_host.showFileDialogAsync = [&](
+                const guikit::FileDialogOptions& opts,
+                keel::Function<void(guikit::FileDialogResult)> on_done
+            ) {
+                picker_cb = keel::move(on_done);
+                host_picker.Open(opts);
+            };
+            w_drv.GetContext().SetWindowHostService(keel::move(web_host));
+
+            auto renderWeb = [&](guikit::Context& ui) {
+                web_app.render(ui, nullptr);
+                if (host_picker.IsOpen()) {
+                    host_picker.Render(ui, [&](guikit::FileDialogResult r) {
+                        auto cb = keel::move(picker_cb);
+                        picker_cb = {};
+                        if (cb) {
+                            cb(keel::move(r));
+                        }
+                    });
+                }
+            };
+            w_drv.Mount(renderWeb, 2);
+
+            // File menu shows Import... instead of Open...
+            CHECK(w_drv.Click("File"));
+            w_drv.StepFrame();
+            CHECK(w_drv.Exists("Import..."));
+            CHECK(!w_drv.Exists("Open..."));
+            CHECK(w_drv.Click("Import..."));
+            w_drv.StepFrame();
+            w_drv.StepFrame();
+            CHECK(import_called);
+            CHECK(sync_calls >= 1u);
+
+            bool found_imported_tab = false;
+            for (keel::usize i = 0u; i < web_app.editorPanel().documentCount(); ++i) {
+                if (web_app.editorPanel().documents()[i]->title == "imported_web.m") {
+                    found_imported_tab = true;
+                    break;
+                }
+            }
+            CHECK(found_imported_tab);
+
+            // Save Script on Untitled1.m opens FilePickerModal and persists into cwd
+            const keel::u32 prev_sync = sync_calls;
+            web_app.editorPanel().newUntitled("saved_web = 123;\n");
+            web_app.editorPanel().saveActiveDocumentAsync(w_drv.GetContext(), tmp_dir.as_ref());
+            w_drv.StepFrame();
+            CHECK(host_picker.IsOpen());
+            CHECK(w_drv.Click("Save"));
+            w_drv.StepFrame();
+            w_drv.StepFrame();
+            CHECK(!host_picker.IsOpen());
+            CHECK(sync_calls > prev_sync);
+            const keel::String saved_target = keel::path_join(tmp_dir.as_ref(), web_app.editorPanel().activeDocument()->title.as_ref());
+            CHECK(keel::fs_is_file(saved_target.as_ref()));
+            CHECK(!web_app.editorPanel().activeDocument()->isDirty());
+
+            keel::discard(keel::fs_remove_all(tmp_dir.as_ref()));
+        }
     }
 
     CHECK(keel::validate_heap());
     CHECK(keel::memory_stats().violation_count == 0u);
 
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 50 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 52 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

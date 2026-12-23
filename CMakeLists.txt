@@ -3,7 +3,15 @@ project(numkit_ide VERSION 0.1.0 LANGUAGES CXX C)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+if(EMSCRIPTEN)
+    set(CMAKE_POSITION_INDEPENDENT_CODE OFF)
+    if(PROJECT_IS_TOP_LEVEL)
+        add_compile_options(-fno-exceptions -msimd128 $<$<CONFIG:Release>:-Oz> $<$<CONFIG:Release>:-flto>)
+        add_link_options(-fno-exceptions -msimd128 $<$<CONFIG:Release>:-Oz> $<$<CONFIG:Release>:-flto>)
+    endif()
+else()
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+endif()
 
 if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
@@ -41,11 +49,11 @@ set(GUIKIT_NATIVE_INSTALL OFF CACHE BOOL "" FORCE)
 
 # ── 1. Keel Foundation & IPC (zero engine dependencies) ─────────────────────
 foreach(_dep_spec IN ITEMS
-    "keel|keel::keel|../../../keelcpp/keel|../../keelcpp/keel|https://github.com/keelcpp/keel.git|ffc0b82b0a55fbe262db18165edffe1beef98b2a"
-    "keel_compress|keel::compress|../../../keelcpp/compress|../../keelcpp/compress|https://github.com/keelcpp/compress.git|93ba6aaec6bdc513846422c5e07a59e2f0675d04"
+    "keel|keel::keel|../../../keelcpp/keel|../../keelcpp/keel|https://github.com/keelcpp/keel.git|9fca13f46feece480aee6e5325fdb56726d644b5"
+    "keel_compress|keel::compress|../../../keelcpp/compress|../../keelcpp/compress|https://github.com/keelcpp/compress.git|619ccd21306d6fb985cdc589a97aceb82b5df918"
     "keel_imagefile|keel::imagefile|../../../keelcpp/imagefile|../../keelcpp/imagefile|https://github.com/keelcpp/imagefile.git|50cc68bb790aba973f76ee252686eafb17b3e8a4"
     "keel_font|keel::font|../../../keelcpp/font|../../keelcpp/font|https://github.com/keelcpp/font.git|d3b246e863739a7c8dcea6bb0ecfa7b18c457582"
-    "keel_ipc|keel::ipc|../../../keelcpp/ipc|../../keelcpp/ipc|https://github.com/keelcpp/ipc.git|a60d870e83b1b213caf1937e3b26f61b34c2041a"
+    "keel_ipc|keel::ipc|../../../keelcpp/ipc|../../keelcpp/ipc|https://github.com/keelcpp/ipc.git|ce9cdc8b7196b876b23e6cdb056ecf454462f252"
 )
     string(REPLACE "|" ";" _parts "${_dep_spec}")
     list(GET _parts 0 _name)
@@ -73,10 +81,10 @@ endforeach()
 
 # ── 2. GuiKit Core, Text & Native Backends (text must precede native!) ──────
 foreach(_gk_spec IN ITEMS
-    "guikit|guikit::core|../../../guikit/bundle/guikit|../../guikit/bundle/guikit|../../guikit/guikit|https://github.com/guikit/guikit.git|be1889194731334c499aeedb6de3f23a168fbbf5"
+    "guikit|guikit::core|../../../guikit/bundle/guikit|../../guikit/bundle/guikit|../../guikit/guikit|https://github.com/guikit/guikit.git|17954ea9b22b552a0eb6b62b2fdee3854e8bd505"
     "guikit_text|guikit::text|../../../guikit/bundle/text|../../guikit/bundle/text|../../guikit/text|https://github.com/guikit/text.git|71d75663344fefc41d72f0576abc63491c8d6676"
-    "guikit_plot|guikit::plot|../../../guikit/bundle/plot|../../guikit/bundle/plot|../../guikit/plot|https://github.com/guikit/plot.git|b15162e5a6aeeafb7606401f22bde470243f91fa"
-    "guikit_native|guikit::native|../../../guikit/bundle/native|../../guikit/bundle/native|../../guikit/native|https://github.com/guikit/native.git|fbadf46700e14074a4e841c2052d3e5d896828cb"
+    "guikit_plot|guikit::plot|../../../guikit/bundle/plot|../../guikit/bundle/plot|../../guikit/plot|https://github.com/guikit/plot.git|8fad285853e98f2709c2d6e5a00ea4fc61981848"
+    "guikit_native|guikit::native|../../../guikit/bundle/native|../../guikit/bundle/native|../../guikit/native|https://github.com/guikit/native.git|82811cd7d010fc16f40c43bdef7923d685cd7c44"
 )
     string(REPLACE "|" ";" _parts "${_gk_spec}")
     list(GET _parts 0 _name)
@@ -158,6 +166,10 @@ set(NUMKIT_IDE_CORE_SOURCES
 add_library(numkit_ide_core STATIC ${NUMKIT_IDE_CORE_SOURCES})
 add_library(numkit::ide_core ALIAS numkit_ide_core)
 
+if(EMSCRIPTEN)
+    target_compile_options(numkit_ide_core PRIVATE -fno-exceptions "$<$<CONFIG:Release>:-Oz>")
+endif()
+
 guikit_embed_assets(numkit_ide_core
     ASSETS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets/embed"
     VIRTUAL_PREFIX "assets"
@@ -233,6 +245,40 @@ if(NUMKIT_IDE_BUILD_APP)
             guikit::native
             guikit::text
     )
+    if(EMSCRIPTEN)
+        file(TO_CMAKE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/web/shell.html" _NUMKIT_IDE_SHELL_HTML)
+        file(TO_CMAKE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/web/ide_vfs_pre.js" _NUMKIT_IDE_VFS_PRE_JS)
+        set_target_properties(numkit_ide PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+            SUFFIX ".html"
+        )
+        target_compile_options(numkit_ide PRIVATE -fno-exceptions "$<$<CONFIG:Release>:-Oz>")
+        target_link_options(numkit_ide PRIVATE
+            "$<$<CONFIG:Release>:-Oz>"
+            "$<$<CONFIG:Release>:-flto>"
+            "$<$<CONFIG:Release>:-Wl,--strip-all>"
+            "-sASSERTIONS=0"
+            # Emscripten 7.0.1 LTO can materialize fputc.o inside libc.a after archive scan.
+            "-Wl,-u,__get_tp"
+            "-Wl,-u,emscripten_futex_wake"
+            "-sSTACK_SIZE=2097152"
+            "-Wl,--stack-first"
+            "-sALLOW_MEMORY_GROWTH=1"
+            "-sINITIAL_MEMORY=67108864"
+            "-sMAX_WEBGL_VERSION=2"
+            "-sMIN_WEBGL_VERSION=2"
+            "-sEXIT_RUNTIME=0"
+            "-sEXPORTED_FUNCTIONS=['_main','_malloc','_free']"
+            "-sEXPORTED_RUNTIME_METHODS=['UTF8ToString','HEAPU8']"
+            "-lidbfs.js"
+            "--pre-js" "${_NUMKIT_IDE_VFS_PRE_JS}"
+            "--shell-file" "${_NUMKIT_IDE_SHELL_HTML}"
+        )
+        set_property(TARGET numkit_ide APPEND PROPERTY LINK_DEPENDS
+            "${_NUMKIT_IDE_VFS_PRE_JS}"
+            "${_NUMKIT_IDE_SHELL_HTML}"
+        )
+    endif()
     guikit_enforce_guidelines(numkit_ide
         SCOPE ALL
         BAN_RAW_INTS ALL
@@ -252,6 +298,7 @@ if(NUMKIT_IDE_BUILD_APP)
             "numkit/value/value.hpp"
     )
 
+    if(NOT EMSCRIPTEN)
     # ── 5b. Standalone Executable: numkit_workspace ─────────────────────────
     add_executable(numkit_workspace apps/numkit_workspace/main.cpp ${_NUMKIT_IDE_WIN32_ICON_RC})
     target_link_libraries(numkit_workspace
@@ -359,10 +406,11 @@ if(NUMKIT_IDE_BUILD_APP)
             "numkit/core/standard_engine.hpp"
             "numkit/value/value.hpp"
     )
+    endif()
 endif()
 
 # ── 6. Headless UI + IPC End-to-End Tests ───────────────────────────────────
-if(NUMKIT_IDE_BUILD_TESTS)
+if(NUMKIT_IDE_BUILD_TESTS AND NOT EMSCRIPTEN)
     add_executable(test_ide tests/test_ide.cpp)
     target_link_libraries(test_ide
         PRIVATE
@@ -392,4 +440,33 @@ if(NUMKIT_IDE_BUILD_TESTS)
         target_link_options(test_ide PRIVATE /STACK:4194304)
     endif()
     add_test(NAME test_ide COMMAND test_ide)
+endif()
+
+if(EMSCRIPTEN AND PROJECT_IS_TOP_LEVEL)
+    function(_numkit_ide_finalize_emscripten_tree _dir)
+        get_property(_dir_opts DIRECTORY "${_dir}" PROPERTY COMPILE_OPTIONS)
+        if(_dir_opts)
+            list(REMOVE_ITEM _dir_opts "-fPIC")
+            set_property(DIRECTORY "${_dir}" PROPERTY COMPILE_OPTIONS "${_dir_opts}")
+        endif()
+        get_property(_tgts DIRECTORY "${_dir}" PROPERTY BUILDSYSTEM_TARGETS)
+        foreach(_tgt IN LISTS _tgts)
+            get_property(_ttype TARGET "${_tgt}" PROPERTY TYPE)
+            get_property(_is_imp TARGET "${_tgt}" PROPERTY IMPORTED)
+            if(_is_imp OR _ttype STREQUAL "INTERFACE_LIBRARY" OR _ttype STREQUAL "UTILITY")
+                continue()
+            endif()
+            set_property(TARGET "${_tgt}" PROPERTY POSITION_INDEPENDENT_CODE OFF)
+            get_property(_t_opts TARGET "${_tgt}" PROPERTY COMPILE_OPTIONS)
+            if(_t_opts)
+                list(REMOVE_ITEM _t_opts "-fPIC")
+                set_property(TARGET "${_tgt}" PROPERTY COMPILE_OPTIONS "${_t_opts}")
+            endif()
+        endforeach()
+        get_property(_subdirs DIRECTORY "${_dir}" PROPERTY SUBDIRECTORIES)
+        foreach(_sub IN LISTS _subdirs)
+            _numkit_ide_finalize_emscripten_tree("${_sub}")
+        endforeach()
+    endfunction()
+    _numkit_ide_finalize_emscripten_tree("${CMAKE_CURRENT_SOURCE_DIR}")
 endif()

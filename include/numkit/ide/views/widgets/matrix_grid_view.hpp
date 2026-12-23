@@ -50,8 +50,8 @@ public:
 
     /// Optional callbacks invoked when drilling into a column or cell of a `table` / `timetable`.
     struct TableDrillCallbacks {
-        keel::Function<void(keel::usize col_idx)> on_drill_column{};
-        keel::Function<void(keel::u64 row_idx, keel::usize col_idx)> on_drill_cell{};
+        keel::Function<void(keel::usize col_idx)> on_drill_column;
+        keel::Function<void(keel::u64 row_idx, keel::usize col_idx)> on_drill_cell;
     };
 
     /// Internal persistent state owned by `MatrixGridView`.
@@ -176,7 +176,8 @@ public:
         keel::ArrayRef<InspectStep> path,
         const WorkspaceVarEntry& meta,
         MatrixExportFormat fmt,
-        keel::StringRef file_path
+        keel::StringRef file_path,
+        keel::Function<void(bool ok, keel::StringRef file_path)> on_done = {}
     );
 
     [[nodiscard]] keel::f64 scrollRow() const noexcept { return m_state.grid.ScrollRow(); }

@@ -235,6 +235,8 @@ private:
     };
 
     void applyPendingTabAction();
+    void importFilesIntoDirectory(guikit::Context& ui, keel::StringRef target_dir = {});
+    void handleDroppedHostFiles(guikit::Context& ui);
     void closeDocumentsByIds(keel::ArrayRef<keel::String> close_ids, keel::StringRef anchor_id);
     void requestCloseDocuments(keel::Array<keel::String>&& candidate_ids, keel::StringRef anchor_id);
     void renderCloseConfirmModal(guikit::Context& ui, guikit::MainWindow* window);
@@ -357,6 +359,7 @@ private:
     keel::u64 m_lastFigureListRev = 0u;
     keel::u64 m_lastObservedFigPushRev = 0u;
     keel::u64 m_lastObservedFigSceneGen = 0u;
+    keel::u64 m_lastObservedVfsRev = 0u;
     keel::usize m_lastKnownFigureCount = 0u;
     keel::u64 m_lastHandledRaiseSerial = 0u;
 

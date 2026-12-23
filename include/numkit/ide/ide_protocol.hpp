@@ -76,6 +76,7 @@ enum class IdeMsgType : keel::u16 {
     SetTelemetryReq = 28u,
     SyncBreakpointsReq = 29u,
     FigureFrameAckReq = 30u,
+    VfsSyncReq = 31u,
 
     // Responses & Push Events (Engine -> Client)
     PongResp = 101u,
@@ -100,6 +101,7 @@ enum class IdeMsgType : keel::u16 {
     ResolveDefinitionResp = 121u,
     SearchPathResp = 122u,
     EngineTelemetryEvt = 123u,
+    VfsSyncEvt = 124u,
     ErrorResp = 199u,
 };
 
@@ -3953,6 +3955,80 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
 ) noexcept {
     keel::ipc::WireReader r(payload);
     return r.read_u64();
+}
+
+// ── VfsSyncReq / VfsSyncEvt (Incremental UI <-> Worker VFS Delta Sync) ───────
+
+enum class VfsOpKind : keel::u8 {
+    Mkdir = 0u,
+    WriteBegin = 1u,
+    WriteChunk = 2u,
+    Remove = 3u,
+};
+
+struct WireVfsOp {
+    VfsOpKind kind = VfsOpKind::Mkdir;
+    keel::String path{};
+    keel::i64 mtime_ns = 0;
+    bool is_eof = true;
+    keel::Array<keel::u8> data{};
+};
+
+struct WireVfsSyncBatch {
+    keel::Array<WireVfsOp> ops{};
+};
+
+[[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_vfs_sync_batch(
+    IdeMsgType msg_type,
+    keel::u32 req_id,
+    const WireVfsSyncBatch& batch,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireWriter w(alloc);
+    w.write_u32(keel::as<keel::u32>(batch.ops.size()));
+    for (keel::usize i = 0u; i < batch.ops.size(); ++i) {
+        const WireVfsOp& op = batch.ops[i];
+        w.write_u8(keel::to_underlying(op.kind));
+        w.write_str(op.path.as_ref());
+        w.write_i64(op.mtime_ns);
+        w.write_bool(op.is_eof);
+        w.write_blob(op.data.as_ref());
+    }
+    return w.finish_frame(keel::to_underlying(msg_type), req_id);
+}
+
+[[nodiscard]] inline keel::Result<WireVfsSyncBatch> decode_vfs_sync_batch(
+    keel::ByteRef payload,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireReader r(payload);
+    WireVfsSyncBatch batch;
+    KEEL_TRY_ASSIGN(const keel::u32 count, r.read_u32());
+    if (count > 65536u) {
+        return keel::Error{keel::ErrorCode::InvalidData, 0};
+    }
+    batch.ops = keel::Array<WireVfsOp>(alloc);
+    batch.ops.reserve(count);
+    for (keel::u32 i = 0u; i < count; ++i) {
+        WireVfsOp op;
+        KEEL_TRY_ASSIGN(const keel::u8 kind_raw, r.read_u8());
+        if (kind_raw > keel::to_underlying(VfsOpKind::Remove)) {
+            return keel::Error{keel::ErrorCode::InvalidData, 0};
+        }
+        op.kind = keel::from_underlying<VfsOpKind>(kind_raw);
+        KEEL_TRY_ASSIGN(const keel::StringRef p, r.read_str());
+        op.path = keel::String::from(p, alloc);
+        KEEL_TRY_ASSIGN(op.mtime_ns, r.read_i64());
+        KEEL_TRY_ASSIGN(op.is_eof, r.read_bool());
+        KEEL_TRY_ASSIGN(const keel::ByteRef bytes, r.read_blob());
+        op.data = keel::Array<keel::u8>(alloc);
+        if (!bytes.empty()) {
+            op.data.resize(bytes.size(), 0u);
+            keel::mem_copy(op.data.data(), bytes.data(), bytes.size());
+        }
+        batch.ops.push_back(keel::move(op));
+    }
+    return batch;
 }
 
 } // namespace numkit::ide

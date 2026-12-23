@@ -824,6 +824,18 @@ bool EngineFigureHost::ExportFigureToFile(
     keel::u32 heightPx,
     guikit::plot::ExportBackgroundMode bgMode
 ) {
+    return ExportFigureToFileAsync(figId, fmt, filePath, widthPx, heightPx, bgMode, {});
+}
+
+bool EngineFigureHost::ExportFigureToFileAsync(
+    keel::i32 figId,
+    guikit::plot::ExportFormat fmt,
+    keel::StringRef filePath,
+    keel::u32 widthPx,
+    keel::u32 heightPx,
+    guikit::plot::ExportBackgroundMode bgMode,
+    keel::Function<void(bool ok, keel::StringRef path)> onDone
+) {
     if (m_session == nullptr || !m_session->isConnected() || filePath.empty()) return false;
     FigureExportRequest req;
     req.fig_node_id = figId;
@@ -835,12 +847,15 @@ bool EngineFigureHost::ExportFigureToFile(
 
     keel::Arc<bool> alive = m_alive;
     EngineFigureHost* self = this;
-    keel::discard(m_session->figureExport(req, [alive, self](keel::u32, FigureExportResponse er) {
+    keel::discard(m_session->figureExport(req, [alive, self, onDone = keel::move(onDone)](keel::u32, FigureExportResponse er) mutable {
         if (!*alive) return;
         if (er.ok) {
             self->m_statusBanner = keel::format("Exported '{}' ({}x{})", er.file_path, er.width_px, er.height_px);
         } else {
             self->m_statusBanner = keel::format("Export failed: {}", er.error_msg);
+        }
+        if (onDone) {
+            onDone(er.ok, er.file_path.as_ref());
         }
     }));
     return true;
