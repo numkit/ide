@@ -49,7 +49,7 @@ set(GUIKIT_NATIVE_INSTALL OFF CACHE BOOL "" FORCE)
 
 # ── 1. Keel Foundation & IPC (zero engine dependencies) ─────────────────────
 foreach(_dep_spec IN ITEMS
-    "keel|keel::keel|../../../keelcpp/keel|../../keelcpp/keel|https://github.com/keelcpp/keel.git|9fca13f46feece480aee6e5325fdb56726d644b5"
+    "keel|keel::keel|../../../keelcpp/keel|../../keelcpp/keel|https://github.com/keelcpp/keel.git|0ae4afce048f90ad3ece5cad3fadca48a14f16c6"
     "keel_compress|keel::compress|../../../keelcpp/compress|../../keelcpp/compress|https://github.com/keelcpp/compress.git|619ccd21306d6fb985cdc589a97aceb82b5df918"
     "keel_imagefile|keel::imagefile|../../../keelcpp/imagefile|../../keelcpp/imagefile|https://github.com/keelcpp/imagefile.git|50cc68bb790aba973f76ee252686eafb17b3e8a4"
     "keel_font|keel::font|../../../keelcpp/font|../../keelcpp/font|https://github.com/keelcpp/font.git|d3b246e863739a7c8dcea6bb0ecfa7b18c457582"
@@ -238,7 +238,17 @@ if(NUMKIT_IDE_BUILD_APP)
         endif()
     endif()
 
+    function(_numkit_ide_configure_gui_target _tgt)
+        if(WIN32 AND NOT EMSCRIPTEN)
+            set_target_properties(${_tgt} PROPERTIES WIN32_EXECUTABLE ON)
+            if(MSVC)
+                target_link_options(${_tgt} PRIVATE /ENTRY:mainCRTStartup)
+            endif()
+        endif()
+    endfunction()
+
     add_executable(numkit_ide apps/numkit_ide/main.cpp ${_NUMKIT_IDE_WIN32_ICON_RC})
+    _numkit_ide_configure_gui_target(numkit_ide)
     target_link_libraries(numkit_ide
         PRIVATE
             numkit_ide_core
@@ -301,6 +311,7 @@ if(NUMKIT_IDE_BUILD_APP)
     if(NOT EMSCRIPTEN)
     # ── 5b. Standalone Executable: numkit_workspace ─────────────────────────
     add_executable(numkit_workspace apps/numkit_workspace/main.cpp ${_NUMKIT_IDE_WIN32_ICON_RC})
+    _numkit_ide_configure_gui_target(numkit_workspace)
     target_link_libraries(numkit_workspace
         PRIVATE
             numkit_ide_core
@@ -328,6 +339,7 @@ if(NUMKIT_IDE_BUILD_APP)
 
     # ── 5c. Standalone Executable: numkit_figures ───────────────────────────
     add_executable(numkit_figures apps/numkit_figures/main.cpp ${_NUMKIT_IDE_WIN32_ICON_RC})
+    _numkit_ide_configure_gui_target(numkit_figures)
     target_link_libraries(numkit_figures
         PRIVATE
             numkit_ide_core
@@ -355,6 +367,7 @@ if(NUMKIT_IDE_BUILD_APP)
 
     # ── 5d. Standalone Executable: numkit_filesystem ────────────────────────
     add_executable(numkit_filesystem apps/numkit_filesystem/main.cpp ${_NUMKIT_IDE_WIN32_ICON_RC})
+    _numkit_ide_configure_gui_target(numkit_filesystem)
     target_link_libraries(numkit_filesystem
         PRIVATE
             numkit_ide_core
@@ -382,6 +395,7 @@ if(NUMKIT_IDE_BUILD_APP)
 
     # ── 5e. Standalone Executable: numkit_terminal ──────────────────────────
     add_executable(numkit_terminal apps/numkit_terminal/main.cpp ${_NUMKIT_IDE_WIN32_ICON_RC})
+    _numkit_ide_configure_gui_target(numkit_terminal)
     target_link_libraries(numkit_terminal
         PRIVATE
             numkit_ide_core

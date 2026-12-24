@@ -397,7 +397,9 @@ keel::Result<void> EngineSession::start(keel::StringRef numkit_exe_path, WakeFn 
         "--ide-connect",
         ep.as_ref(),
     };
-    auto child_res = keel::ChildProcess::spawn(keel::ArrayRef<keel::StringRef>(argv, 3u));
+    keel::ProcessOptions spawn_opts{};
+    spawn_opts.no_window = true;
+    auto child_res = keel::ChildProcess::spawn(keel::ArrayRef<keel::StringRef>(argv, 3u), spawn_opts);
     if (!child_res.is_ok()) {
         m_lastError = keel::format("Failed to spawn '{}': {}", m_exePath, keel::error_message(child_res.error()));
         if (is_restart) {

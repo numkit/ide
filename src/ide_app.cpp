@@ -1077,7 +1077,9 @@ void IdeApp::spawnWorkspaceWithEndpoint(
     }
 
     allowWindowForegroundTransfer();
-    auto child_res = keel::ChildProcess::spawn(argv.as_ref());
+    keel::ProcessOptions spawn_opts{};
+    spawn_opts.no_window = true;
+    auto child_res = keel::ChildProcess::spawn(argv.as_ref(), spawn_opts);
     if (child_res.is_ok()) {
         m_companion.notifyExpectingClient();
         m_workspaceChildren.push_back(keel::move(child_res.value()));
@@ -1220,7 +1222,9 @@ void IdeApp::spawnFiguresWithEndpoint(
     }
 
     allowWindowForegroundTransfer();
-    auto child_res = keel::ChildProcess::spawn(argv.as_ref());
+    keel::ProcessOptions spawn_opts{};
+    spawn_opts.no_window = true;
+    auto child_res = keel::ChildProcess::spawn(argv.as_ref(), spawn_opts);
     if (child_res.is_ok()) {
         m_companion.notifyExpectingClient();
         m_figuresChildren.push_back(keel::move(child_res.value()));
@@ -1386,7 +1390,9 @@ void IdeApp::spawnFilesystemWithEndpoint(
     }
 
     allowWindowForegroundTransfer();
-    auto child_res = keel::ChildProcess::spawn(argv.as_ref());
+    keel::ProcessOptions spawn_opts{};
+    spawn_opts.no_window = true;
+    auto child_res = keel::ChildProcess::spawn(argv.as_ref(), spawn_opts);
     if (child_res.is_ok()) {
         m_companion.notifyExpectingClient();
         m_filesystemChildren.push_back(keel::move(child_res.value()));
@@ -1602,7 +1608,9 @@ void IdeApp::spawnTerminalWithEndpoint(
     }
 
     allowWindowForegroundTransfer();
-    auto child_res = keel::ChildProcess::spawn(argv.as_ref());
+    keel::ProcessOptions spawn_opts{};
+    spawn_opts.no_window = true;
+    auto child_res = keel::ChildProcess::spawn(argv.as_ref(), spawn_opts);
     if (child_res.is_ok()) {
         m_companion.notifyExpectingClient();
         m_terminalChildren.push_back(keel::move(child_res.value()));
