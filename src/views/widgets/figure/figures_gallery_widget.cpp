@@ -18,18 +18,18 @@ void FiguresGalleryWidget::render(
     opts.activeBadgeText = "gcf";
     opts.emptyTitle = "No open figures";
     opts.windowMetricsText = window_metrics_text;
-    opts.onOpenFigure = [&](keel::i32 fid) {
-        if (cb.on_open_figure) cb.on_open_figure(fid);
-    };
-    opts.onOpenSubplot = [&](keel::i32 fid, keel::i32 aid) {
-        if (cb.on_open_subplot) cb.on_open_subplot(fid, aid);
-    };
-    opts.onOpenWindow = [&](keel::i32 fid) {
-        if (cb.on_open_window) cb.on_open_window(fid);
-    };
-    opts.onFigureReset = [&](keel::i32 fid) {
-        if (cb.on_figure_reset) cb.on_figure_reset(fid);
-    };
+    if (cb.on_open_figure) {
+        opts.onOpenFigure = [&](keel::i32 fid) { cb.on_open_figure(fid); };
+    }
+    if (cb.on_open_subplot) {
+        opts.onOpenSubplot = [&](keel::i32 fid, keel::i32 aid) { cb.on_open_subplot(fid, aid); };
+    }
+    if (cb.on_open_window) {
+        opts.onOpenWindow = [&](keel::i32 fid) { cb.on_open_window(fid); };
+    }
+    if (cb.on_figure_reset) {
+        opts.onFigureReset = [&](keel::i32 fid) { cb.on_figure_reset(fid); };
+    }
 
     m_gallery.Render(ui, m_host, opts);
 }

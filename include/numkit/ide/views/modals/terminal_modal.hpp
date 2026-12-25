@@ -39,7 +39,8 @@ public:
         bool external_modal_busy = false,
         PopOutCallback on_popout = {},
         keel::FunctionRef<void()> on_restart_engine = {},
-        keel::FunctionRef<void(bool)> on_auto_execute_changed = {}
+        keel::FunctionRef<void(bool)> on_auto_execute_changed = {},
+        bool allow_open_folder_shortcut = true
     );
 
     [[nodiscard]] bool isOpen() const noexcept { return m_open; }

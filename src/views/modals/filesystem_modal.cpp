@@ -30,7 +30,9 @@ void FilesystemModal::render(
     keel::FunctionRef<void()> on_fs_mutated,
     bool external_modal_busy,
     PopOutCallback on_popout,
-    keel::FunctionRef<void()> on_restart_engine
+    keel::FunctionRef<void()> on_restart_engine,
+    bool allow_open_folder_shortcut,
+    bool allow_virtual_file_transfer
 ) {
     const bool modal_busy = m_open && (m_view.isModalBusy() || external_modal_busy);
     const bool has_active_cut = m_open && m_view.tree().hasActiveCut();
@@ -56,6 +58,8 @@ void FilesystemModal::render(
         vopts.show_close_button = true;
         vopts.is_fullscreen = m_fullscreen;
         vopts.external_modal_busy = external_modal_busy;
+        vopts.allow_open_folder_shortcut = allow_open_folder_shortcut;
+        vopts.allow_virtual_file_transfer = allow_virtual_file_transfer;
         vopts.width = frame.width;
         vopts.height = frame.height;
         vopts.border = frame.border;

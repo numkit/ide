@@ -9,7 +9,8 @@ void FilesystemPanel::render(
     RunScriptCallback on_run_script,
     keel::FunctionRef<void()> on_open_filesystem,
     keel::FunctionRef<void()> on_fs_mutated,
-    keel::FunctionRef<void(keel::StringRef)> on_cwd_changed
+    keel::FunctionRef<void(keel::StringRef)> on_cwd_changed,
+    bool allow_virtual_file_transfer
 ) {
     m_tree.render(
         ui,
@@ -19,7 +20,9 @@ void FilesystemPanel::render(
         /*modal_layout=*/false,
         on_open_filesystem,
         on_fs_mutated,
-        on_cwd_changed
+        on_cwd_changed,
+        {},
+        allow_virtual_file_transfer
     );
 }
 

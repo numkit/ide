@@ -723,6 +723,12 @@ void IdeApp::ensureCompanionServerStarted() {
         triggerUiWake();
     };
     m_fsWatcher.set_wake_callback(wake_fn);
+    if (!m_caps.companion_windows) {
+        if (m_companion.isRunning()) {
+            m_companion.stop();
+        }
+        return;
+    }
     if (!m_companion.isRunning()) {
         keel::discard(m_companion.start(keel::move(wake_fn)));
     } else {
@@ -1095,6 +1101,14 @@ bool IdeApp::openWorkspaceWindow(
     keel::ArrayRef<InspectStep> path,
     bool allow_reuse
 ) {
+    if (!m_caps.companion_windows) {
+        if (var_name.empty()) {
+            m_workspaceModal.openWorkspace();
+        } else {
+            m_workspaceModal.openVariable(var_name, path);
+        }
+        return false;
+    }
     if (!m_session.isConnected()) {
         return false;
     }
@@ -1167,7 +1181,7 @@ bool IdeApp::openWorkspaceWindow(
 }
 
 void IdeApp::openWorkspace(keel::StringRef var_name, keel::ArrayRef<InspectStep> path) {
-    switch (m_workspaceMode) {
+    switch (effectiveWorkspaceMode()) {
         case IdeSurfaceMode::SeparateWindow:
             keel::discard(openWorkspaceWindow(var_name, path));
             break;
@@ -1236,6 +1250,18 @@ void IdeApp::spawnFiguresWithEndpoint(
 }
 
 bool IdeApp::openFiguresWindow(keel::i32 fig_id, keel::i32 axes_id, bool overview, bool allow_reuse) {
+    if (!m_caps.companion_windows) {
+        const bool effective_overview = overview || (fig_id <= 0 && m_session.figures().empty());
+        const keel::i32 resolved_id = effective_overview
+            ? -1
+            : ((fig_id > 0) ? fig_id : m_session.currentFigureId());
+        if (effective_overview) {
+            m_figuresModal.openOverview();
+        } else {
+            m_figuresModal.openFigure(resolved_id, axes_id);
+        }
+        return false;
+    }
     if (!m_session.isConnected()) {
         return false;
     }
@@ -1330,7 +1356,7 @@ void IdeApp::openFigures(keel::i32 fig_id, keel::i32 axes_id) {
         return;
     }
     const keel::i32 resolved_id = (fig_id > 0) ? fig_id : m_session.currentFigureId();
-    switch (m_figuresMode) {
+    switch (effectiveFiguresMode()) {
         case IdeSurfaceMode::SeparateWindow:
             keel::discard(openFiguresWindow(resolved_id, axes_id, false));
             break;
@@ -1342,7 +1368,7 @@ void IdeApp::openFigures(keel::i32 fig_id, keel::i32 axes_id) {
 }
 
 void IdeApp::openFiguresOverview() {
-    switch (m_figuresMode) {
+    switch (effectiveFiguresMode()) {
         case IdeSurfaceMode::SeparateWindow:
             keel::discard(openFiguresWindow(-1, -1, true));
             break;
@@ -1408,6 +1434,14 @@ bool IdeApp::openFilesystemWindow(
     keel::StringRef reveal_path,
     bool allow_reuse
 ) {
+    if (!m_caps.companion_windows) {
+        if (!reveal_path.empty()) {
+            m_filesystemModal.revealFile(reveal_path, initial_dir);
+        } else {
+            m_filesystemModal.open();
+        }
+        return false;
+    }
     ensureCompanionServerStarted();
     reapFinishedCompanions();
 
@@ -1461,7 +1495,7 @@ bool IdeApp::openFilesystemWindow(
 }
 
 void IdeApp::openFilesystem(keel::StringRef reveal_path, keel::StringRef await_root_dir) {
-    switch (m_filesystemMode) {
+    switch (effectiveFilesystemMode()) {
         case IdeSurfaceMode::SeparateWindow:
             keel::discard(openFilesystemWindow(await_root_dir, reveal_path));
             break;
@@ -1620,6 +1654,10 @@ void IdeApp::spawnTerminalWithEndpoint(
 }
 
 bool IdeApp::openTerminalWindow(bool allow_reuse) {
+    if (!m_caps.companion_windows) {
+        m_terminalModal.open();
+        return false;
+    }
     ensureCompanionServerStarted();
     reapFinishedCompanions();
 
@@ -1658,7 +1696,7 @@ bool IdeApp::openTerminalWindow(bool allow_reuse) {
 }
 
 void IdeApp::openTerminal() {
-    switch (m_terminalMode) {
+    switch (effectiveTerminalMode()) {
         case IdeSurfaceMode::SeparateWindow:
             keel::discard(openTerminalWindow());
             break;
@@ -1716,7 +1754,7 @@ void IdeApp::autoOpenNewFigures() {
         return;
     }
 
-    switch (m_figuresMode) {
+    switch (effectiveFiguresMode()) {
         case IdeSurfaceMode::SeparateWindow: {
             const bool window_open = m_companion.hasConnectedRole(IdeCompanionRole::Figures) ||
                                      !m_figuresChildren.empty() ||
@@ -1797,7 +1835,7 @@ void IdeApp::syncActiveScriptWithFocusAndLayout(guikit::Context& ui) {
 
 void IdeApp::openHdf5File(keel::StringRef file_path) {
     const keel::String root = makeHdf5InspectRoot(file_path);
-    if (m_workspaceMode == IdeSurfaceMode::SeparateWindow && !m_session.isConnected()) {
+    if (effectiveWorkspaceMode() == IdeSurfaceMode::SeparateWindow && !m_session.isConnected()) {
         m_pendingHdf5InspectRoot = root.clone();
         return;
     }
@@ -2193,7 +2231,7 @@ void IdeApp::handleDroppedHostFiles(guikit::Context& ui) {
         return;
     }
 
-    if (guikit::SupportsVirtualFileTransfer(ui)) {
+    if (m_caps.virtual_file_transfer) {
         const keel::String dest_dir = !m_session.cwd().empty()
             ? keel::path_normalize(m_session.cwd())
             : (keel::fs_is_dir("/examples") ? keel::String::from("/examples") : keel::String::from("/"));
@@ -2389,6 +2427,11 @@ void IdeApp::render(
 ) {
     keel::discard(backend_summary);
     m_activeWindow = window;
+    m_caps = IdeHostCapabilities::detect(ui, window);
+    if (!m_caps.companion_windows && m_companion.isRunning()) {
+        m_companion.stop();
+    }
+    const bool supports_separate_windows = m_caps.companion_windows;
     applyPendingTheme(ui, window);
     if (window != nullptr) {
         {
@@ -2461,9 +2504,11 @@ void IdeApp::render(
             .closable = false
         }));
     }
-    pollCompanionServer(ui, window);
-    syncCompanionTerminals();
-    reapFinishedCompanions();
+    if (m_caps.companion_windows) {
+        pollCompanionServer(ui, window);
+        syncCompanionTerminals();
+        reapFinishedCompanions();
+    }
     autoOpenPausedDebugFile();
     autoOpenNewFigures();
     applyPendingTabAction();
@@ -2712,7 +2757,8 @@ void IdeApp::render(
                 .on_toggle_right_sidebar = [this]() {
                     toggleRightSidebar();
                 }
-            }
+            },
+            m_caps
         );
         if (m_terminal.autoExecuteOnPaste() != prev_auto_paste) {
             setTerminalAutoExecuteOnPaste(m_terminal.autoExecuteOnPaste());
@@ -2773,7 +2819,9 @@ void IdeApp::render(
                             }
                         },
                         keel::FunctionRef<void()>(open_filesystem_fn),
-                        keel::FunctionRef<void()>(docked_fs_mutated_fn)
+                        keel::FunctionRef<void()>(docked_fs_mutated_fn),
+                        {},
+                        m_caps.virtual_file_transfer
                     );
                 }
             }
@@ -2804,9 +2852,11 @@ void IdeApp::render(
                         [this](keel::StringRef deleted_name) {
                             m_workspaceModal.closeVariable(deleted_name);
                         },
-                        [this](keel::StringRef var_name) {
-                            keel::discard(openWorkspaceWindow(var_name, {}, /*allow_reuse=*/false));
-                        }
+                        supports_separate_windows
+                            ? WorkspacePanel::InspectCallback([this](keel::StringRef var_name) {
+                                keel::discard(openWorkspaceWindow(var_name, {}, /*allow_reuse=*/false));
+                            })
+                            : WorkspacePanel::InspectCallback{}
                     );
                 }
             }
@@ -2826,20 +2876,23 @@ void IdeApp::render(
                     openFiguresOverview();
                 }
                 if (p_figs) {
-                    m_figures.render(ui, m_session, FiguresPanelCallbacks{
+                    FiguresPanelCallbacks fig_cb{
                         .on_open_figure = [this](keel::i32 fid) {
                             openFigures(fid);
                         },
                         .on_open_subplot = [this](keel::i32 fid, keel::i32 aid) {
                             openFigures(fid, aid);
                         },
-                        .on_open_window = [this](keel::i32 fid) {
-                            keel::discard(openFiguresWindow(fid, -1, false, /*allow_reuse=*/false));
-                        },
                         .on_figure_reset = [this](keel::i32 fid) {
                             m_figuresModal.view().notifyFigureReset(fid);
                         }
-                    });
+                    };
+                    if (supports_separate_windows) {
+                        fig_cb.on_open_window = [this](keel::i32 fid) {
+                            keel::discard(openFiguresWindow(fid, -1, false, /*allow_reuse=*/false));
+                        };
+                    }
+                    m_figures.render(ui, m_session, fig_cb);
                 }
             }
 
@@ -2964,7 +3017,7 @@ void IdeApp::render(
 
                     if (tab_menu.Item(ui.Format("Reveal in {}", guikit::FileManagerDisplayName()), {
                         .icon = guikit::Icon::ExternalLink(),
-                        .disabled = !on_disk || !guikit::SupportsFileManagerReveal(ui)
+                        .disabled = !on_disk || !m_caps.file_manager_reveal
                     })) {
                         keel::discard(guikit::RevealInFileManager(ui, norm_file.as_ref(), true));
                     }
@@ -3165,9 +3218,11 @@ void IdeApp::render(
         m_workspaceModal.render(
             ui,
             m_session,
-            [this](keel::StringRef root_name, keel::ArrayRef<InspectStep> path) {
-                keel::discard(openWorkspaceWindow(root_name, path, /*allow_reuse=*/false));
-            },
+            supports_separate_windows
+                ? WorkspaceModal::PopOutCallback([this](keel::StringRef root_name, keel::ArrayRef<InspectStep> path) {
+                    keel::discard(openWorkspaceWindow(root_name, path, /*allow_reuse=*/false));
+                })
+                : WorkspaceModal::PopOutCallback{},
             [this]() {
                 keel::discard(startEngine());
             }
@@ -3176,9 +3231,11 @@ void IdeApp::render(
         m_figuresModal.render(
             ui,
             m_session,
-            [this](keel::i32 fig_id, keel::i32 axes_id, bool overview) {
-                keel::discard(openFiguresWindow(fig_id, axes_id, overview, /*allow_reuse=*/false));
-            },
+            supports_separate_windows
+                ? FiguresModal::PopOutCallback([this](keel::i32 fig_id, keel::i32 axes_id, bool overview) {
+                    keel::discard(openFiguresWindow(fig_id, axes_id, overview, /*allow_reuse=*/false));
+                })
+                : FiguresModal::PopOutCallback{},
             [this]() {
                 keel::discard(startEngine());
             }
@@ -3220,10 +3277,14 @@ void IdeApp::render(
             },
             keel::FunctionRef<void()>(modal_fs_mutated_fn),
             m_folderPicker.IsOpen(),
-            [this](keel::StringRef cur_dir, keel::StringRef sel_path) {
-                keel::discard(openFilesystemWindow(cur_dir, sel_path));
-            },
-            keel::FunctionRef<void()>(fs_restart_fn)
+            supports_separate_windows
+                ? FilesystemModal::PopOutCallback([this](keel::StringRef cur_dir, keel::StringRef sel_path) {
+                    keel::discard(openFilesystemWindow(cur_dir, sel_path));
+                })
+                : FilesystemModal::PopOutCallback{},
+            keel::FunctionRef<void()>(fs_restart_fn),
+            m_caps.host_folder_navigation,
+            m_caps.virtual_file_transfer
         );
 
         auto term_restart_fn = [this]() {
@@ -3262,11 +3323,14 @@ void IdeApp::render(
                 m_filesystemModal.refresh();
             },
             m_folderPicker.IsOpen(),
-            [this]() {
-                keel::discard(openTerminalWindow(/*allow_reuse=*/false));
-            },
+            supports_separate_windows
+                ? TerminalModal::PopOutCallback([this]() {
+                    keel::discard(openTerminalWindow(/*allow_reuse=*/false));
+                })
+                : TerminalModal::PopOutCallback{},
             keel::FunctionRef<void()>(term_restart_fn),
-            keel::FunctionRef<void(bool)>(term_auto_paste_fn)
+            keel::FunctionRef<void(bool)>(term_auto_paste_fn),
+            m_caps.host_folder_navigation
         );
 
         m_folderPicker.Render(ui, [this, &ui](keel::StringRef selected_dir) {
@@ -3285,7 +3349,9 @@ void IdeApp::render(
         renderCloseConfirmModal(ui, window);
     }
 
-    syncCompanionTerminals();
+    if (m_caps.companion_windows) {
+        syncCompanionTerminals();
+    }
 
     if (!m_sessionFilePath.empty()) {
         const keel::u64 cur_hash = computeSessionDirtyHash();

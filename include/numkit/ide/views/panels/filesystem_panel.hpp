@@ -29,7 +29,8 @@ public:
         RunScriptCallback on_run_script = {},
         keel::FunctionRef<void()> on_open_filesystem = {},
         keel::FunctionRef<void()> on_fs_mutated = {},
-        keel::FunctionRef<void(keel::StringRef)> on_cwd_changed = {}
+        keel::FunctionRef<void(keel::StringRef)> on_cwd_changed = {},
+        bool allow_virtual_file_transfer = false
     );
 
     [[nodiscard]] FilesystemTreeWidget& tree() noexcept { return m_tree; }

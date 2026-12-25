@@ -52,7 +52,9 @@ public:
         keel::FunctionRef<void()> on_fs_mutated = {},
         bool external_modal_busy = false,
         PopOutCallback on_popout = {},
-        keel::FunctionRef<void()> on_restart_engine = {}
+        keel::FunctionRef<void()> on_restart_engine = {},
+        bool allow_open_folder_shortcut = true,
+        bool allow_virtual_file_transfer = false
     );
 
     [[nodiscard]] bool isOpen() const noexcept { return m_open; }

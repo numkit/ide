@@ -33,6 +33,7 @@ struct TerminalViewOptions {
     bool is_fullscreen = false;
     bool show_disconnected_banner = true;
     bool external_modal_busy = false;
+    bool allow_open_folder_shortcut = true;
     keel::StringRef window_metrics_text{};
     guikit::AxisSize width{guikit::SizeMode::Stretch};
     guikit::AxisSize height{guikit::SizeMode::Stretch};

@@ -17,7 +17,8 @@ void IdeToolbar::render(
     bool can_save_doc,
     const IdeEngineToggles& engine_toggles,
     const IdeViewToggles& view_toggles,
-    const IdeToolbarCallbacks& cb
+    const IdeToolbarCallbacks& cb,
+    const IdeHostCapabilities& host_caps
 ) {
     if (m_hasPendingOpenPath) {
         const keel::String path = keel::move(m_pendingOpenPath);
@@ -38,17 +39,13 @@ void IdeToolbar::render(
         })) {
             if (auto file = mb.Menu("File")) {
                 const auto& host = ui.GetWindowHostService();
-                const bool supports_native_dialogs = host.supportsFileDialogs
-                    ? host.supportsFileDialogs()
-                    : (window != nullptr && !host.showFileDialog);
-                const bool supports_vfs_transfer = guikit::SupportsVirtualFileTransfer(ui);
 
                 if (file.Item("New Script", {.action = guikit::KeyAction::New, .icon = guikit::Icon::Plus()})) {
                     if (cb.on_new_script) {
                         cb.on_new_script();
                     }
                 }
-                if (supports_native_dialogs) {
+                if (host_caps.native_file_dialogs) {
                     if (file.Item("Open...", {.action = guikit::KeyAction::Open, .icon = guikit::Icon::Edit()})) {
                         const guikit::FileDialogFilter filters[5] = {
                             {.name = "NumKit Files", .pattern = "*.m;*.nk;*.mat;*.h5;*.hdf5;*.nde"},
@@ -86,14 +83,14 @@ void IdeToolbar::render(
                             }
                         }
                     }
-                } else if (supports_vfs_transfer) {
+                } else if (host_caps.virtual_file_transfer) {
                     if (file.Item("Import...", {.action = guikit::KeyAction::Open, .icon = guikit::Icon::Download()})) {
                         if (cb.on_import_files) {
                             cb.on_import_files();
                         }
                     }
                 }
-                if (!supports_vfs_transfer) {
+                if (host_caps.host_folder_navigation) {
                     if (file.Item("Open Folder...", {
                         .chord = guikit::KeyChord::Primary(guikit::Key::O, true),
                         .icon = guikit::Icon::Folder()
@@ -177,7 +174,7 @@ void IdeToolbar::render(
                         cb.on_save_script_as();
                     }
                 }
-                if (supports_vfs_transfer) {
+                if (host_caps.virtual_file_transfer) {
                     if (file.Item("Download Script", {
                         .icon = guikit::Icon::Download(),
                         .disabled = !has_active_doc
@@ -204,7 +201,7 @@ void IdeToolbar::render(
                         cb.on_close_all_scripts();
                     }
                 }
-                if (supports_native_dialogs) {
+                if (host_caps.native_file_dialogs) {
                     file.Separator();
                     if (file.Item("Select numkit Executable...", {.icon = guikit::Icon::Folder()})) {
                         guikit::FileDialogOptions fopts;
@@ -218,10 +215,12 @@ void IdeToolbar::render(
                         }
                     }
                 }
-                file.Separator();
-                if (file.Item("Exit", {.shortcut = "Alt+F4", .variant = guikit::UiVariant::Danger})) {
-                    if (cb.on_exit) {
-                        cb.on_exit();
+                if (host_caps.window_close) {
+                    file.Separator();
+                    if (file.Item("Exit", {.shortcut = "Alt+F4", .variant = guikit::UiVariant::Danger})) {
+                        if (cb.on_exit) {
+                            cb.on_exit();
+                        }
                     }
                 }
             }
@@ -484,20 +483,30 @@ void IdeToolbar::render(
                         cb.on_open_terminal();
                     }
                 }
-                if (view_toggles.figures_mode != nullptr ||
+                const bool show_figures_mode = host_caps.companion_windows && (view_toggles.figures_mode != nullptr);
+                const bool show_workspace_mode = host_caps.companion_windows && (view_toggles.workspace_mode != nullptr);
+                const bool show_filesystem_mode = host_caps.companion_windows && (view_toggles.filesystem_mode != nullptr);
+                const bool show_terminal_mode = host_caps.companion_windows && (view_toggles.terminal_mode != nullptr);
+                if (show_figures_mode ||
                     view_toggles.auto_open_figures != nullptr ||
-                    view_toggles.workspace_mode != nullptr ||
-                    view_toggles.filesystem_mode != nullptr ||
-                    view_toggles.terminal_mode != nullptr) {
+                    show_workspace_mode ||
+                    show_filesystem_mode ||
+                    show_terminal_mode) {
                     layout.Separator();
                 }
-                if (view_toggles.figures_mode != nullptr || view_toggles.auto_open_figures != nullptr) {
+                if (show_figures_mode || view_toggles.auto_open_figures != nullptr) {
                     if (auto fm = layout.SubMenu("Figures Mode")) {
                         if (view_toggles.auto_open_figures != nullptr) {
                             bool auto_open = *view_toggles.auto_open_figures;
                             bool open_changed = false;
-                            open_changed = fm.Radio("Don't Open Window", auto_open, false, {.keepOpen = true}).changed || open_changed;
-                            open_changed = fm.Radio("Open Window", auto_open, true, {.keepOpen = true}).changed || open_changed;
+                            const keel::StringRef no_auto_label = host_caps.companion_windows
+                                ? keel::StringRef("Don't Open Window")
+                                : keel::StringRef("Don't Auto-Open");
+                            const keel::StringRef auto_label = host_caps.companion_windows
+                                ? keel::StringRef("Open Window")
+                                : keel::StringRef("Auto-Open");
+                            open_changed = fm.Radio(no_auto_label, auto_open, false, {.keepOpen = true}).changed || open_changed;
+                            open_changed = fm.Radio(auto_label, auto_open, true, {.keepOpen = true}).changed || open_changed;
                             if (open_changed) {
                                 *view_toggles.auto_open_figures = auto_open;
                                 if (cb.on_select_auto_open_figures) {
@@ -505,10 +514,10 @@ void IdeToolbar::render(
                                 }
                             }
                         }
-                        if (view_toggles.auto_open_figures != nullptr && view_toggles.figures_mode != nullptr) {
+                        if (view_toggles.auto_open_figures != nullptr && show_figures_mode) {
                             fm.Separator();
                         }
-                        if (view_toggles.figures_mode != nullptr) {
+                        if (show_figures_mode) {
                             IdeSurfaceMode cur = *view_toggles.figures_mode;
                             bool mode_changed = false;
                             mode_changed = fm.Radio("Modal Dialog", cur, IdeSurfaceMode::ModalDialog, {.keepOpen = true}).changed || mode_changed;
@@ -522,7 +531,7 @@ void IdeToolbar::render(
                         }
                     }
                 }
-                if (view_toggles.workspace_mode != nullptr) {
+                if (show_workspace_mode) {
                     if (auto wm = layout.SubMenu("Workspace Mode")) {
                         IdeSurfaceMode cur = *view_toggles.workspace_mode;
                         bool changed = false;
@@ -536,7 +545,7 @@ void IdeToolbar::render(
                         }
                     }
                 }
-                if (view_toggles.filesystem_mode != nullptr) {
+                if (show_filesystem_mode) {
                     if (auto fsm = layout.SubMenu("Filesystem Mode")) {
                         IdeSurfaceMode cur = *view_toggles.filesystem_mode;
                         bool changed = false;
@@ -550,7 +559,7 @@ void IdeToolbar::render(
                         }
                     }
                 }
-                if (view_toggles.terminal_mode != nullptr) {
+                if (show_terminal_mode) {
                     if (auto trm = layout.SubMenu("Terminal Mode")) {
                         IdeSurfaceMode cur = *view_toggles.terminal_mode;
                         bool changed = false;

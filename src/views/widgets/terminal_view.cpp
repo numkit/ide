@@ -136,7 +136,7 @@ void TerminalView::render(
                 );
                 ui.PopId();
 
-                if (!guikit::SupportsVirtualFileTransfer(ui) &&
+                if (opts.allow_open_folder_shortcut &&
                     !isModalBusy() &&
                     !opts.external_modal_busy &&
                     !ui.GetOpenPopupId().IsValid() &&

@@ -182,7 +182,8 @@ void FilesystemTreeWidget::render(
     keel::FunctionRef<void()> on_open_filesystem,
     keel::FunctionRef<void()> on_fs_mutated,
     keel::FunctionRef<void(keel::StringRef)> on_cwd_changed,
-    keel::StringRef window_metrics_text
+    keel::StringRef window_metrics_text,
+    bool allow_virtual_file_transfer
 ) {
     m_activeSession = &session;
     if (m_pendingFsMutated) {
@@ -291,7 +292,7 @@ void FilesystemTreeWidget::render(
         }
     };
 
-    const bool supports_vfs_transfer = guikit::SupportsVirtualFileTransfer(ui);
+    const bool supports_vfs_transfer = allow_virtual_file_transfer;
 
     auto onExtendItemFn = [&session, &on_run_script, &pending, supports_vfs_transfer](
         guikit::MenuScope& menu,

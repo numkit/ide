@@ -60,7 +60,8 @@ public:
         keel::FunctionRef<void()> on_open_filesystem = {},
         keel::FunctionRef<void()> on_fs_mutated = {},
         keel::FunctionRef<void(keel::StringRef)> on_cwd_changed = {},
-        keel::StringRef window_metrics_text = {}
+        keel::StringRef window_metrics_text = {},
+        bool allow_virtual_file_transfer = false
     );
 
     [[nodiscard]] bool isSubModalOpen() const noexcept { return m_explorer.IsSubModalOpen(); }

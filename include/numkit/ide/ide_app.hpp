@@ -13,6 +13,7 @@
 #include <keel/sync.h>
 #include <numkit/ide/engine_session.hpp>
 #include <numkit/ide/ide_companion.hpp>
+#include <numkit/ide/ide_host_capabilities.hpp>
 #include <numkit/ide/ide_session_state.hpp>
 #include <numkit/ide/views/chrome/ide_status_bar.hpp>
 #include <numkit/ide/views/chrome/ide_toolbar.hpp>
@@ -132,6 +133,7 @@ public:
 
     [[nodiscard]] IdeCompanionServer& companionServer() noexcept { return m_companion; }
     [[nodiscard]] const IdeCompanionServer& companionServer() const noexcept { return m_companion; }
+    [[nodiscard]] const IdeHostCapabilities& hostCapabilities() const noexcept { return m_caps; }
     [[nodiscard]] guikit::FileClipboardData& filesystemClipboard() noexcept { return m_fsClipboard; }
     [[nodiscard]] const guikit::FileClipboardData& filesystemClipboard() const noexcept { return m_fsClipboard; }
 
@@ -285,6 +287,18 @@ private:
     void syncWorkspaceStatsScope() noexcept;
     void autoOpenPausedDebugFile();
     void triggerUiWake() noexcept;
+    [[nodiscard]] IdeSurfaceMode effectiveWorkspaceMode() const noexcept {
+        return m_caps.companion_windows ? m_workspaceMode : IdeSurfaceMode::ModalDialog;
+    }
+    [[nodiscard]] IdeSurfaceMode effectiveFiguresMode() const noexcept {
+        return m_caps.companion_windows ? m_figuresMode : IdeSurfaceMode::ModalDialog;
+    }
+    [[nodiscard]] IdeSurfaceMode effectiveFilesystemMode() const noexcept {
+        return m_caps.companion_windows ? m_filesystemMode : IdeSurfaceMode::ModalDialog;
+    }
+    [[nodiscard]] IdeSurfaceMode effectiveTerminalMode() const noexcept {
+        return m_caps.companion_windows ? m_terminalMode : IdeSurfaceMode::ModalDialog;
+    }
     [[nodiscard]] keel::u64 computeSessionDirtyHash() const noexcept;
 
     keel::Arc<bool> m_alive{keel::make_arc<bool>(true)};
@@ -340,6 +354,7 @@ private:
     bool m_showWorkspace = true;
     bool m_showFigures = true;
     bool m_showTerminal = true;
+    IdeHostCapabilities m_caps = IdeHostCapabilities::defaults();
     bool m_autoOpenFigures = false;
     IdeSurfaceMode m_workspaceMode = IdeSurfaceMode::ModalDialog;
     IdeSurfaceMode m_figuresMode = IdeSurfaceMode::ModalDialog;

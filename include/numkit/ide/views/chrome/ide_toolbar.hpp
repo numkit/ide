@@ -9,6 +9,7 @@
 #include <keel/smart_ptr.h>
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
+#include <numkit/ide/ide_host_capabilities.hpp>
 #include <numkit/ide/views/widgets/run_controls_bar.hpp>
 #include <numkit/ide/views/widgets/working_dir_bar.hpp>
 
@@ -103,7 +104,8 @@ public:
         bool can_save_doc,
         const IdeEngineToggles& engine_toggles,
         const IdeViewToggles& view_toggles,
-        const IdeToolbarCallbacks& cb
+        const IdeToolbarCallbacks& cb,
+        const IdeHostCapabilities& host_caps = IdeHostCapabilities::defaults()
     );
 
     [[nodiscard]] RunControlsBar& runControls() noexcept { return m_runControls; }

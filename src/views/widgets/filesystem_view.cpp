@@ -135,7 +135,7 @@ void FilesystemView::render(
             );
             ui.PopId();
 
-            if (!guikit::SupportsVirtualFileTransfer(ui) &&
+            if (opts.allow_open_folder_shortcut &&
                 !isModalBusy() &&
                 !opts.external_modal_busy &&
                 !ui.GetOpenPopupId().IsValid() &&
@@ -230,7 +230,8 @@ void FilesystemView::render(
             {},
             keel::FunctionRef<void()>(tree_fs_mutated_fn),
             keel::FunctionRef<void(keel::StringRef)>(tree_cwd_changed_fn),
-            opts.window_metrics_text
+            opts.window_metrics_text,
+            opts.allow_virtual_file_transfer
         );
         ui.PopId();
     }

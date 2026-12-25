@@ -10573,6 +10573,8 @@ int main() {
             guikit::WindowHostService web_host{};
             web_host.supportsFileDialogs = []() { return false; };
             web_host.supportsVirtualFileTransfer = []() { return true; };
+            web_host.supportsMultiWindow = []() { return false; };
+            web_host.supportsWindowClose = []() { return false; };
             web_host.syncVirtualFilesystem = [&sync_calls]() { ++sync_calls; };
             web_host.importVirtualFilesAsync = [&](
                 keel::StringRef dest_dir,
@@ -10613,14 +10615,20 @@ int main() {
                 }
             };
             w_drv.Mount(renderWeb, 2);
+            CHECK(!web_app.companionServer().isRunning());
+            CHECK(!web_app.hostCapabilities().companion_windows);
+            CHECK(!web_app.hostCapabilities().window_close);
+            CHECK(web_app.hostCapabilities().virtual_file_transfer);
+            CHECK(!web_app.hostCapabilities().host_folder_navigation);
 
-            // File menu shows Import... instead of Open..., and hides Open Folder / Open Recent Folder
+            // File menu shows Import... instead of Open..., and hides Open Folder / Open Recent Folder / Exit
             CHECK(w_drv.Click("File"));
             w_drv.StepFrame();
             CHECK(w_drv.Exists("Import..."));
             CHECK(!w_drv.Exists("Open..."));
             CHECK(!w_drv.Exists("Open Folder..."));
             CHECK(!w_drv.Exists("Open Recent Folder"));
+            CHECK(!w_drv.Exists("Exit"));
             CHECK(w_drv.Click("Import..."));
             w_drv.StepFrame();
             w_drv.StepFrame();
@@ -10651,8 +10659,164 @@ int main() {
             CHECK(keel::fs_is_file(saved_target.as_ref()));
             CHECK(!web_app.editorPanel().activeDocument()->isDirty());
 
+            // Layout menu hides surface mode submenus and uses non-window auto-open labels
+            CHECK(w_drv.Click("Layout"));
+            w_drv.StepFrame();
+            CHECK(w_drv.Exists("Figures Mode"));
+            CHECK(!w_drv.Exists("Workspace Mode"));
+            CHECK(!w_drv.Exists("Filesystem Mode"));
+            CHECK(!w_drv.Exists("Terminal Mode"));
+            CHECK(w_drv.MoveTo("Figures Mode"));
+            w_drv.GetContext().AdvanceTime(0.30);
+            w_drv.Settle(2u);
+            CHECK(w_drv.Exists("Don't Auto-Open"));
+            CHECK(w_drv.Exists("Auto-Open"));
+            CHECK(!w_drv.Exists("Modal Dialog"));
+            CHECK(!w_drv.Exists("Separate Window"));
+            CHECK(!w_drv.Exists("Open Window"));
+            CHECK(!web_app.autoOpenFigures());
+            CHECK(w_drv.Click("Auto-Open"));
+            CHECK(web_app.autoOpenFigures());
+            CHECK(w_drv.Click("Don't Auto-Open"));
+            CHECK(!web_app.autoOpenFigures());
+            w_drv.PressKey(guikit::Key::Escape);
+            w_drv.Settle(2u);
+
+            // Forced SeparateWindow modes still route to built-in modals with no pop-out controls
+            web_app.setWorkspaceMode(IdeSurfaceMode::SeparateWindow);
+            web_app.setFiguresMode(IdeSurfaceMode::SeparateWindow);
+            web_app.setFilesystemMode(IdeSurfaceMode::SeparateWindow);
+            web_app.setTerminalMode(IdeSurfaceMode::SeparateWindow);
+
+            web_app.openWorkspace();
+            w_drv.Settle(2u);
+            CHECK(web_app.workspaceModal().isOpen());
+            CHECK(!w_drv.Exists("Open Workspace in separate window"));
+            web_app.workspaceModal().close();
+            w_drv.Settle(2u);
+
+            web_app.openFiguresOverview();
+            w_drv.Settle(2u);
+            CHECK(web_app.figuresModal().isOpen());
+            CHECK(!w_drv.Exists("Open Figures in separate window"));
+            web_app.figuresModal().close();
+            w_drv.Settle(2u);
+
+            web_app.openFilesystem();
+            w_drv.Settle(2u);
+            CHECK(web_app.filesystemModal().isOpen());
+            CHECK(!w_drv.Exists("Open Filesystem in separate window"));
+            web_app.filesystemModal().close();
+            w_drv.Settle(2u);
+
+            web_app.openTerminal();
+            w_drv.Settle(2u);
+            CHECK(web_app.terminalModal().isOpen());
+            CHECK(!w_drv.Exists("Open Terminal in separate window"));
+            web_app.terminalModal().close();
+            w_drv.Settle(2u);
+
+            // Live engine: auto-open routes to FiguresModal and docked context menus hide Separate Window items
+            CHECK(web_app.startEngine(numkit_exe.as_ref()));
+            CHECK(pumpUntil(w_drv, web_app, [&]() { return web_app.session().isConnected(); }));
+            web_app.setAutoOpenFigures(true);
+            keel::discard(web_app.session().eval("web_v = 42; figure(1); plot(1:4);", true));
+            CHECK(pumpUntil(w_drv, web_app, [&]() {
+                if (web_app.session().isBusy() || web_app.session().figures().empty()) {
+                    return false;
+                }
+                const auto ws = web_app.session().workspace();
+                for (keel::usize i = 0u; i < ws.size(); ++i) {
+                    if (ws[i].name == "web_v") {
+                        return true;
+                    }
+                }
+                return false;
+            }));
+            CHECK(web_app.figuresModal().isOpen());
+            CHECK(!w_drv.Exists("Open Figures in separate window"));
+            CHECK(!w_drv.Exists("Open Figure in separate window"));
+            web_app.figuresModal().close();
+            w_drv.Settle(2u);
+
+            w_drv.RightClick("web_v");
+            w_drv.Settle(2u);
+            CHECK(w_drv.Exists("Inspect"));
+            CHECK(!w_drv.Exists("Inspect in Separate Window"));
+            w_drv.PressKey(guikit::Key::Escape);
+            w_drv.Settle(2u);
+
+            CHECK(w_drv.Exists("Figure 1"));
+            w_drv.RightClick("Figure 1");
+            w_drv.Settle(2u);
+            CHECK(!w_drv.Exists("Open in Separate Window"));
+            w_drv.PressKey(guikit::Key::Escape);
+            w_drv.Settle(2u);
+
+            const guikit::Rect fs_tree_r = web_app.filesystemPanel().tree().treeBounds();
+            CHECK(fs_tree_r.w > 1.0f && fs_tree_r.h > 1.0f);
+            w_drv.RightClick({fs_tree_r.Center().x, fs_tree_r.Bottom() - 12.0f});
+            w_drv.Settle(2u);
+            CHECK(w_drv.Exists("Import Files..."));
+            w_drv.PressKey(guikit::Key::Escape);
+            w_drv.Settle(2u);
+
+            web_app.session().stop();
             keel::discard(keel::fs_remove_all(tmp_dir.as_ref()));
         }
+    }
+
+    // 52b. Orthogonal Single-Window Host on Real Filesystem (host folders enabled, no VFS, no multi-window, no Exit)
+    {
+        IdeApp single_app;
+        guikit::TestDriver s_drv({1440.0f, 860.0f});
+        guikit::WindowHostService single_host{};
+        single_host.supportsFileDialogs = []() { return true; };
+        single_host.supportsVirtualFileTransfer = []() { return false; };
+        single_host.supportsMultiWindow = []() { return false; };
+        single_host.supportsWindowClose = []() { return false; };
+        s_drv.GetContext().SetWindowHostService(keel::move(single_host));
+        s_drv.Mount([&](guikit::Context& ui) { single_app.render(ui, nullptr); }, 2);
+
+        CHECK(!single_app.companionServer().isRunning());
+        CHECK(single_app.hostCapabilities().native_file_dialogs);
+        CHECK(!single_app.hostCapabilities().virtual_file_transfer);
+        CHECK(single_app.hostCapabilities().host_folder_navigation);
+        CHECK(!single_app.hostCapabilities().companion_windows);
+        CHECK(!single_app.hostCapabilities().window_close);
+
+        CHECK(s_drv.Click("File"));
+        s_drv.StepFrame();
+        CHECK(s_drv.Exists("Open..."));
+        CHECK(s_drv.Exists("Open Folder..."));
+        CHECK(s_drv.Exists("Open Recent Folder"));
+        CHECK(!s_drv.Exists("Import..."));
+        CHECK(!s_drv.Exists("Download Script"));
+        CHECK(!s_drv.Exists("Exit"));
+        s_drv.PressKey(guikit::Key::Escape);
+        s_drv.Settle(2u);
+
+        CHECK(s_drv.Click("Layout"));
+        s_drv.StepFrame();
+        CHECK(s_drv.Exists("Figures Mode"));
+        CHECK(!s_drv.Exists("Workspace Mode"));
+        CHECK(!s_drv.Exists("Filesystem Mode"));
+        CHECK(!s_drv.Exists("Terminal Mode"));
+        CHECK(s_drv.MoveTo("Figures Mode"));
+        s_drv.GetContext().AdvanceTime(0.30);
+        s_drv.Settle(2u);
+        CHECK(s_drv.Exists("Don't Auto-Open"));
+        CHECK(s_drv.Exists("Auto-Open"));
+        CHECK(!s_drv.Exists("Separate Window"));
+        s_drv.PressKey(guikit::Key::Escape);
+        s_drv.Settle(2u);
+
+        single_app.setWorkspaceMode(IdeSurfaceMode::SeparateWindow);
+        single_app.openWorkspace();
+        s_drv.Settle(2u);
+        CHECK(single_app.workspaceModal().isOpen());
+        CHECK(!s_drv.Exists("Open Workspace in separate window"));
+        single_app.workspaceModal().close();
     }
 
     CHECK(keel::validate_heap());

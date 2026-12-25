@@ -26,7 +26,8 @@ void TerminalModal::render(
     bool external_modal_busy,
     PopOutCallback on_popout,
     keel::FunctionRef<void()> on_restart_engine,
-    keel::FunctionRef<void(bool)> on_auto_execute_changed
+    keel::FunctionRef<void(bool)> on_auto_execute_changed,
+    bool allow_open_folder_shortcut
 ) {
     const guikit::Id term_id = m_view.console().terminalId();
     const bool console_focused = term_id.IsValid() && ui.IsFocused(term_id);
@@ -70,6 +71,7 @@ void TerminalModal::render(
         vopts.show_close_button = true;
         vopts.is_fullscreen = m_fullscreen;
         vopts.external_modal_busy = external_modal_busy;
+        vopts.allow_open_folder_shortcut = allow_open_folder_shortcut;
         vopts.width = frame.width;
         vopts.height = frame.height;
         vopts.border = frame.border;
