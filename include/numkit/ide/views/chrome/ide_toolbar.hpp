@@ -33,7 +33,7 @@ struct IdeViewToggles {
     IdeSurfaceMode* terminal_mode = nullptr;
     guikit::ThemePreset theme_preset = guikit::ThemePreset::Dark;
     guikit::SyntaxPreset syntax_preset = guikit::SyntaxPreset::Auto;
-    guikit::EditorScrollbarMode editor_scrollbar_mode = guikit::EditorScrollbarMode::Standard;
+    guikit::EditorScrollbarMode editor_scrollbar_mode = guikit::EditorScrollbarMode::Minimap;
     keel::f32 ui_scale = 1.0f;
     bool left_sidebar_open = true;
     bool bottom_panel_open = true;

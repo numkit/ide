@@ -142,7 +142,7 @@ namespace {
         case guikit::EditorScrollbarMode::Standard: return "Standard";
         case guikit::EditorScrollbarMode::Minimap:  return "Minimap";
     }
-    return "Standard";
+    return "Minimap";
 }
 
 [[nodiscard]] guikit::EditorScrollbarMode parseEditorScrollbarModeKey(

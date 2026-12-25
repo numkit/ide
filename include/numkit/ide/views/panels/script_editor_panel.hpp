@@ -238,7 +238,7 @@ private:
     bool m_stopOnError = false;
     bool m_changeFolderOnRun = true;
     keel::f32 m_editorZoom = 1.0f;
-    guikit::EditorScrollbarMode m_scrollbarMode = guikit::EditorScrollbarMode::Standard;
+    guikit::EditorScrollbarMode m_scrollbarMode = guikit::EditorScrollbarMode::Minimap;
     keel::String m_ioError{};
 
     keel::Array<keel::String> m_diagCodeOwners{};

@@ -1849,16 +1849,16 @@ int main() {
         CHECK(drv.GetContext().GetTheme().syntax == guikit::UiTheme::Nord().syntax);
 
         // Editor Theme submenu also exposes "Standard Scrollbar" / "Code Minimap" radio items below a separator
-        CHECK(app.editorScrollbarMode() == guikit::EditorScrollbarMode::Standard);
+        CHECK(app.editorScrollbarMode() == guikit::EditorScrollbarMode::Minimap);
         CHECK(drv.Exists("Standard Scrollbar"));
         CHECK(drv.Exists("Code Minimap"));
-        CHECK(drv.Click("Code Minimap"));
-        drv.Settle(2u);
-        CHECK(app.editorScrollbarMode() == guikit::EditorScrollbarMode::Minimap);
-        CHECK(drv.Exists("Standard Scrollbar")); // menu stays open via keepOpen = true
         CHECK(drv.Click("Standard Scrollbar"));
         drv.Settle(2u);
         CHECK(app.editorScrollbarMode() == guikit::EditorScrollbarMode::Standard);
+        CHECK(drv.Exists("Code Minimap")); // menu stays open via keepOpen = true
+        CHECK(drv.Click("Code Minimap"));
+        drv.Settle(2u);
+        CHECK(app.editorScrollbarMode() == guikit::EditorScrollbarMode::Minimap);
 
         CHECK(drv.MoveTo("Theme"));
         drv.GetContext().AdvanceTime(0.30);
@@ -3189,14 +3189,18 @@ int main() {
                     CHECK(drv2.GetContext().GetTheme().syntaxPreset == guikit::SyntaxPreset::MatlabClassic);
 
                     // Toggling scrollbar mode & terminal auto-execute paste triggers debounced auto-save
-                    app2.setEditorScrollbarMode(guikit::EditorScrollbarMode::Minimap);
+                    app2.setEditorScrollbarMode(guikit::EditorScrollbarMode::Standard);
                     drv2.StepFrame();
                     drv2.GetContext().AdvanceTime(0.50);
                     drv2.StepFrame();
                     {
                         IdeSessionState debounced1{};
                         CHECK(loadIdeSessionFromFile(session_json.as_ref(), debounced1));
-                        CHECK(debounced1.editor_scrollbar_mode == guikit::EditorScrollbarMode::Minimap);
+                        CHECK(debounced1.editor_scrollbar_mode == guikit::EditorScrollbarMode::Standard);
+                        IdeApp app3;
+                        CHECK(app3.editorScrollbarMode() == guikit::EditorScrollbarMode::Minimap);
+                        app3.applySessionState(debounced1);
+                        CHECK(app3.editorScrollbarMode() == guikit::EditorScrollbarMode::Standard);
                     }
                     app2.terminalPanel().setAutoExecuteOnPaste(true);
                     drv2.StepFrame();
@@ -6707,13 +6711,25 @@ int main() {
         const guikit::Color light_stripe = light_base.Darken(0.024f);
         CHECK(light_stripe != light_base && light_base.r - light_stripe.r >= 4);
 
-        // 28e. IdeSessionState JSON round-trip preserves EditorScrollbarMode::Minimap
-        IdeSessionState sb_saved{};
-        sb_saved.editor_scrollbar_mode = guikit::EditorScrollbarMode::Minimap;
-        const keel::String sb_json = serializeIdeSessionJson(sb_saved);
-        IdeSessionState sb_loaded{};
-        CHECK(parseIdeSessionJson(sb_json.as_ref(), sb_loaded));
-        CHECK(sb_loaded.editor_scrollbar_mode == guikit::EditorScrollbarMode::Minimap);
+        // 28e. IdeSessionState defaults to Minimap and JSON round-trip preserves both modes
+        {
+            IdeSessionState sb_default{};
+            CHECK(sb_default.editor_scrollbar_mode == guikit::EditorScrollbarMode::Minimap);
+
+            IdeSessionState sb_std{};
+            sb_std.editor_scrollbar_mode = guikit::EditorScrollbarMode::Standard;
+            const keel::String sb_std_json = serializeIdeSessionJson(sb_std);
+            IdeSessionState sb_std_loaded{};
+            CHECK(parseIdeSessionJson(sb_std_json.as_ref(), sb_std_loaded));
+            CHECK(sb_std_loaded.editor_scrollbar_mode == guikit::EditorScrollbarMode::Standard);
+
+            IdeSessionState sb_saved{};
+            sb_saved.editor_scrollbar_mode = guikit::EditorScrollbarMode::Minimap;
+            const keel::String sb_json = serializeIdeSessionJson(sb_saved);
+            IdeSessionState sb_loaded{};
+            CHECK(parseIdeSessionJson(sb_json.as_ref(), sb_loaded));
+            CHECK(sb_loaded.editor_scrollbar_mode == guikit::EditorScrollbarMode::Minimap);
+        }
 
         // 28c. UTF-8 boundary-safe preview truncation never splits a multi-byte Cyrillic codepoint
         const keel::StringRef long_utf8 = "Матрица_значений_длинной_строки_для_статус_бара_инспектора";

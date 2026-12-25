@@ -3302,6 +3302,8 @@ void IdeApp::render(
                 if (saveSessionState(window)) {
                     guikit::SyncVirtualFilesystem(ui);
                 }
+            } else if (m_sessionSavePending) {
+                ui.RequestRepaint(1);
             }
         } else {
             m_sessionSavePending = false;

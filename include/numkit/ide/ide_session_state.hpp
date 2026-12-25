@@ -73,7 +73,7 @@ struct IdeSessionState {
 
     guikit::ThemePreset theme_preset = guikit::ThemePreset::Dark;
     guikit::SyntaxPreset syntax_preset = guikit::SyntaxPreset::Auto;
-    guikit::EditorScrollbarMode editor_scrollbar_mode = guikit::EditorScrollbarMode::Standard;
+    guikit::EditorScrollbarMode editor_scrollbar_mode = guikit::EditorScrollbarMode::Minimap;
 
     keel::f32 ui_scale = 1.0f;
     keel::f32 editor_zoom = 1.0f;
