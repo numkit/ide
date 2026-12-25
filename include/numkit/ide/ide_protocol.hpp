@@ -77,6 +77,7 @@ enum class IdeMsgType : keel::u16 {
     SyncBreakpointsReq = 29u,
     FigureFrameAckReq = 30u,
     VfsSyncReq = 31u,
+    NkUiEventReq = 32u,
 
     // Responses & Push Events (Engine -> Client)
     PongResp = 101u,
@@ -102,6 +103,7 @@ enum class IdeMsgType : keel::u16 {
     SearchPathResp = 122u,
     EngineTelemetryEvt = 123u,
     VfsSyncEvt = 124u,
+    NkUiTreeEvt = 125u,
     ErrorResp = 199u,
 };
 
@@ -604,6 +606,7 @@ struct WireDiagnostic {
 
 struct CheckSyntaxRequest {
     keel::String code{};
+    keel::String script_file{};
 };
 
 struct CheckSyntaxResponse {
@@ -1676,10 +1679,14 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
 [[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_check_syntax_req(
     keel::u32 req_id,
     keel::StringRef code,
+    keel::StringRef script_file = {},
     keel::Allocator* alloc = nullptr
 ) {
     keel::ipc::WireWriter w(alloc);
     w.write_str(code);
+    if (!script_file.empty()) {
+        w.write_str(script_file);
+    }
     return w.finish_frame(keel::to_underlying(IdeMsgType::CheckSyntaxReq), req_id);
 }
 
@@ -1689,7 +1696,12 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
 ) {
     keel::ipc::WireReader r(payload);
     KEEL_TRY_ASSIGN(const keel::StringRef c, r.read_str());
-    return CheckSyntaxRequest{keel::String::from(c, alloc)};
+    CheckSyntaxRequest req;
+    req.code = keel::String::from(c, alloc);
+    if (auto sf = r.read_str(); sf.is_ok()) {
+        req.script_file = keel::String::from(sf.value(), alloc);
+    }
+    return req;
 }
 
 [[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_check_syntax_resp(
@@ -4029,6 +4041,318 @@ struct WireVfsSyncBatch {
         batch.ops.push_back(keel::move(op));
     }
     return batch;
+}
+
+// ── NkUiTreeEvt / NkUiEventReq (.nk `use("ui")` Remote Tree & Event Stream) ─
+
+enum class NkUiCmdKind : keel::u8 {
+    CardBegin = 0u,
+    RowBegin = 1u,
+    ColumnBegin = 2u,
+    SplitViewBegin = 3u,
+    TabBarBegin = 4u,
+    TabBegin = 5u,
+    ModalBegin = 6u,
+    ScrollAreaBegin = 7u,
+    ScopeEnd = 8u,
+    Heading = 9u,
+    Label = 10u,
+    Button = 11u,
+    Slider = 12u,
+    StepSlider = 13u,
+    ToggleSwitch = 14u,
+    Checkbox = 15u,
+    InputField = 16u,
+    Select = 17u,
+    CanvasWidget = 18u,
+    CanvasFillRect = 19u,
+    CanvasFillRoundedRect = 20u,
+    CanvasStrokePolyline = 21u,
+    CanvasDrawText = 22u,
+    Toast = 23u,
+};
+
+struct WireNkUiCmd {
+    NkUiCmdKind kind = NkUiCmdKind::Label;
+    keel::u64 site_id = 0u;
+    keel::f64 f0 = 0.0;
+    keel::f64 f1 = 0.0;
+    keel::f64 f2 = 0.0;
+    keel::f64 f3 = 0.0;
+    keel::f64 f4 = 0.0;
+    keel::f64 f5 = 0.0;
+    keel::i64 i0 = 0;
+    keel::i64 i1 = 0;
+    keel::u32 rgba = 0u;
+    bool b0 = false;
+    keel::String s0{};
+    keel::String s1{};
+    keel::String s2{};
+    keel::Array<keel::String> items{};
+    keel::Array<keel::f64> samples{};
+
+    [[nodiscard]] WireNkUiCmd clone(keel::Allocator* alloc = nullptr) const {
+        WireNkUiCmd out;
+        out.kind = kind;
+        out.site_id = site_id;
+        out.f0 = f0;
+        out.f1 = f1;
+        out.f2 = f2;
+        out.f3 = f3;
+        out.f4 = f4;
+        out.f5 = f5;
+        out.i0 = i0;
+        out.i1 = i1;
+        out.rgba = rgba;
+        out.b0 = b0;
+        out.s0 = s0.clone(alloc);
+        out.s1 = s1.clone(alloc);
+        out.s2 = s2.clone(alloc);
+        out.items = keel::Array<keel::String>(alloc);
+        out.items.reserve(items.size());
+        for (keel::usize i = 0u; i < items.size(); ++i) {
+            out.items.push_back(items[i].clone(alloc));
+        }
+        out.samples = keel::Array<keel::f64>(alloc);
+        if (!samples.empty()) {
+            out.samples.resize(samples.size(), 0.0);
+            keel::mem_copy(out.samples.data(), samples.data(), samples.size() * sizeof(keel::f64));
+        }
+        return out;
+    }
+};
+
+struct WireNkUiTree {
+    bool active = false;
+    keel::String title{};
+    keel::i32 width = 960;
+    keel::i32 height = 640;
+    keel::u64 revision = 0u;
+    keel::Array<WireNkUiCmd> cmds{};
+
+    [[nodiscard]] WireNkUiTree clone(keel::Allocator* alloc = nullptr) const {
+        WireNkUiTree out;
+        out.active = active;
+        out.title = title.clone(alloc);
+        out.width = width;
+        out.height = height;
+        out.revision = revision;
+        out.cmds = keel::Array<WireNkUiCmd>(alloc);
+        out.cmds.reserve(cmds.size());
+        for (keel::usize i = 0u; i < cmds.size(); ++i) {
+            out.cmds.push_back(cmds[i].clone(alloc));
+        }
+        return out;
+    }
+};
+
+enum class NkUiEventKind : keel::u8 {
+    None = 0u,
+    Click = 1u,
+    SetF64 = 2u,
+    SetBool = 3u,
+    SetString = 4u,
+    SetIndex = 5u,
+    ModalClose = 6u,
+    CanvasResize = 7u,
+    StopApp = 8u,
+};
+
+struct WireNkUiEvent {
+    NkUiEventKind kind = NkUiEventKind::None;
+    keel::u64 site_id = 0u;
+    keel::f64 f_val = 0.0;
+    keel::i64 i_val = 0;
+    bool b_val = false;
+    keel::String s_val{};
+    keel::f64 w = 0.0;
+    keel::f64 h = 0.0;
+};
+
+[[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_nk_ui_tree_evt(
+    const WireNkUiTree& tree,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireWriter w(alloc);
+    w.write_bool(tree.active);
+    w.write_str(tree.title.as_ref());
+    w.write_i32(tree.width);
+    w.write_i32(tree.height);
+    w.write_u64(tree.revision);
+    w.write_u32(keel::as<keel::u32>(tree.cmds.size()));
+    for (keel::usize i = 0u; i < tree.cmds.size(); ++i) {
+        const WireNkUiCmd& c = tree.cmds[i];
+        keel::u16 flags = 0u;
+        if (c.f0 != 0.0 || c.f1 != 0.0 || c.f2 != 0.0 || c.f3 != 0.0 || c.f4 != 0.0 || c.f5 != 0.0) {
+            flags |= (1u << 0u);
+        }
+        if (c.i0 != 0 || c.i1 != 0) flags |= (1u << 1u);
+        if (c.rgba != 0u) flags |= (1u << 2u);
+        if (c.b0) flags |= (1u << 3u);
+        if (!c.s0.empty()) flags |= (1u << 4u);
+        if (!c.s1.empty()) flags |= (1u << 5u);
+        if (!c.s2.empty()) flags |= (1u << 6u);
+        if (!c.items.empty()) flags |= (1u << 7u);
+        if (!c.samples.empty()) flags |= (1u << 8u);
+        w.write_u8(keel::to_underlying(c.kind));
+        w.write_u16(flags);
+        w.write_u64(c.site_id);
+        if (flags & (1u << 0u)) {
+            w.write_f64(c.f0);
+            w.write_f64(c.f1);
+            w.write_f64(c.f2);
+            w.write_f64(c.f3);
+            w.write_f64(c.f4);
+            w.write_f64(c.f5);
+        }
+        if (flags & (1u << 1u)) {
+            w.write_i64(c.i0);
+            w.write_i64(c.i1);
+        }
+        if (flags & (1u << 2u)) {
+            w.write_u32(c.rgba);
+        }
+        if (flags & (1u << 4u)) w.write_str(c.s0.as_ref());
+        if (flags & (1u << 5u)) w.write_str(c.s1.as_ref());
+        if (flags & (1u << 6u)) w.write_str(c.s2.as_ref());
+        if (flags & (1u << 7u)) {
+            w.write_u32(keel::as<keel::u32>(c.items.size()));
+            for (keel::usize k = 0u; k < c.items.size(); ++k) {
+                w.write_str(c.items[k].as_ref());
+            }
+        }
+        if (flags & (1u << 8u)) {
+            w.write_u32(keel::as<keel::u32>(c.samples.size()));
+            w.write_blob(keel::ByteRef(
+                reinterpret_cast<const keel::u8*>(c.samples.data()),
+                c.samples.size() * sizeof(keel::f64)
+            ));
+        }
+    }
+    return w.finish_frame(keel::to_underlying(IdeMsgType::NkUiTreeEvt), 0u);
+}
+
+[[nodiscard]] inline keel::Result<WireNkUiTree> decode_nk_ui_tree_evt(
+    keel::ByteRef payload,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireReader r(payload);
+    WireNkUiTree tree;
+    KEEL_TRY_ASSIGN(tree.active, r.read_bool());
+    KEEL_TRY_ASSIGN(const keel::StringRef title_ref, r.read_str());
+    tree.title = keel::String::from(title_ref, alloc);
+    KEEL_TRY_ASSIGN(tree.width, r.read_i32());
+    KEEL_TRY_ASSIGN(tree.height, r.read_i32());
+    KEEL_TRY_ASSIGN(tree.revision, r.read_u64());
+    KEEL_TRY_ASSIGN(const keel::u32 count, r.read_u32());
+    if (count > 65536u) {
+        return keel::Error{keel::ErrorCode::InvalidData, 0};
+    }
+    tree.cmds = keel::Array<WireNkUiCmd>(alloc);
+    tree.cmds.reserve(count);
+    for (keel::u32 i = 0u; i < count; ++i) {
+        WireNkUiCmd c;
+        KEEL_TRY_ASSIGN(const keel::u8 kind_raw, r.read_u8());
+        if (kind_raw > keel::to_underlying(NkUiCmdKind::Toast)) {
+            return keel::Error{keel::ErrorCode::InvalidData, 0};
+        }
+        c.kind = keel::from_underlying<NkUiCmdKind>(kind_raw);
+        KEEL_TRY_ASSIGN(const keel::u16 flags, r.read_u16());
+        KEEL_TRY_ASSIGN(c.site_id, r.read_u64());
+        c.b0 = (flags & (1u << 3u)) != 0u;
+        if (flags & (1u << 0u)) {
+            KEEL_TRY_ASSIGN(c.f0, r.read_f64());
+            KEEL_TRY_ASSIGN(c.f1, r.read_f64());
+            KEEL_TRY_ASSIGN(c.f2, r.read_f64());
+            KEEL_TRY_ASSIGN(c.f3, r.read_f64());
+            KEEL_TRY_ASSIGN(c.f4, r.read_f64());
+            KEEL_TRY_ASSIGN(c.f5, r.read_f64());
+        }
+        if (flags & (1u << 1u)) {
+            KEEL_TRY_ASSIGN(c.i0, r.read_i64());
+            KEEL_TRY_ASSIGN(c.i1, r.read_i64());
+        }
+        if (flags & (1u << 2u)) {
+            KEEL_TRY_ASSIGN(c.rgba, r.read_u32());
+        }
+        if (flags & (1u << 4u)) {
+            KEEL_TRY_ASSIGN(const keel::StringRef s, r.read_str());
+            c.s0 = keel::String::from(s, alloc);
+        }
+        if (flags & (1u << 5u)) {
+            KEEL_TRY_ASSIGN(const keel::StringRef s, r.read_str());
+            c.s1 = keel::String::from(s, alloc);
+        }
+        if (flags & (1u << 6u)) {
+            KEEL_TRY_ASSIGN(const keel::StringRef s, r.read_str());
+            c.s2 = keel::String::from(s, alloc);
+        }
+        if (flags & (1u << 7u)) {
+            KEEL_TRY_ASSIGN(const keel::u32 ic, r.read_u32());
+            if (ic > 16384u) {
+                return keel::Error{keel::ErrorCode::InvalidData, 0};
+            }
+            c.items = keel::Array<keel::String>(alloc);
+            c.items.reserve(ic);
+            for (keel::u32 k = 0u; k < ic; ++k) {
+                KEEL_TRY_ASSIGN(const keel::StringRef it, r.read_str());
+                c.items.push_back(keel::String::from(it, alloc));
+            }
+        }
+        if (flags & (1u << 8u)) {
+            KEEL_TRY_ASSIGN(const keel::u32 sc, r.read_u32());
+            KEEL_TRY_ASSIGN(const keel::ByteRef blob, r.read_blob());
+            if (sc > 1048576u || blob.size() != keel::as<keel::usize>(sc) * sizeof(keel::f64)) {
+                return keel::Error{keel::ErrorCode::InvalidData, 0};
+            }
+            c.samples = keel::Array<keel::f64>(alloc);
+            c.samples.resize(sc, 0.0);
+            if (!blob.empty()) {
+                keel::mem_copy(c.samples.data(), blob.data(), blob.size());
+            }
+        }
+        tree.cmds.push_back(keel::move(c));
+    }
+    return tree;
+}
+
+[[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_nk_ui_event_req(
+    keel::u32 req_id,
+    const WireNkUiEvent& ev,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireWriter w(alloc);
+    w.write_u8(keel::to_underlying(ev.kind));
+    w.write_u64(ev.site_id);
+    w.write_f64(ev.f_val);
+    w.write_i64(ev.i_val);
+    w.write_bool(ev.b_val);
+    w.write_str(ev.s_val.as_ref());
+    w.write_f64(ev.w);
+    w.write_f64(ev.h);
+    return w.finish_frame(keel::to_underlying(IdeMsgType::NkUiEventReq), req_id);
+}
+
+[[nodiscard]] inline keel::Result<WireNkUiEvent> decode_nk_ui_event_req(
+    keel::ByteRef payload,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireReader r(payload);
+    WireNkUiEvent ev;
+    KEEL_TRY_ASSIGN(const keel::u8 kind_raw, r.read_u8());
+    if (kind_raw > keel::to_underlying(NkUiEventKind::StopApp)) {
+        return keel::Error{keel::ErrorCode::InvalidData, 0};
+    }
+    ev.kind = keel::from_underlying<NkUiEventKind>(kind_raw);
+    KEEL_TRY_ASSIGN(ev.site_id, r.read_u64());
+    KEEL_TRY_ASSIGN(ev.f_val, r.read_f64());
+    KEEL_TRY_ASSIGN(ev.i_val, r.read_i64());
+    KEEL_TRY_ASSIGN(ev.b_val, r.read_bool());
+    KEEL_TRY_ASSIGN(const keel::StringRef s, r.read_str());
+    ev.s_val = keel::String::from(s, alloc);
+    KEEL_TRY_ASSIGN(ev.w, r.read_f64());
+    KEEL_TRY_ASSIGN(ev.h, r.read_f64());
+    return ev;
 }
 
 } // namespace numkit::ide

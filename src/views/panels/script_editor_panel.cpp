@@ -49,6 +49,48 @@ namespace {
     return trimmed.starts_with("%%");
 }
 
+[[nodiscard]] bool isNkScriptName(keel::StringRef path_or_title) noexcept {
+    return keel::ascii_equals_ignore_case(keel::path_extension(path_or_title), ".nk");
+}
+
+[[nodiscard]] guikit::SyntaxConfig makeNkSyntaxConfig() noexcept {
+    static constexpr keel::StringRef kNkKeywords[] = {
+        "pub", "struct", "enum", "fn", "ref", "return",
+        "if", "else", "match", "for", "in", "while",
+        "break", "continue", "try", "catch", "defer",
+        "true", "false", "none", "end"
+    };
+    static constexpr keel::StringRef kNkTypes[] = {
+        "bool", "i8", "i16", "i32", "i64",
+        "u8", "u16", "u32", "u64",
+        "f32", "f64", "c32", "c64",
+        "str", "mat", "opt", "list", "dict", "any", "range", "Error"
+    };
+    static constexpr keel::StringRef kNkBuiltins[] = {
+        "use", "print", "disp", "numel", "size", "zeros", "ones",
+        "linspace", "fft", "abs", "log10", "max", "min", "sum",
+        "mean", "sin", "cos", "sqrt", "exp", "pi", "inf", "nan"
+    };
+    guikit::SyntaxConfig cfg{};
+    cfg.enabled = true;
+    cfg.languageName = "NK";
+    cfg.keywords = keel::ArrayRef<keel::StringRef>(kNkKeywords, sizeof(kNkKeywords) / sizeof(kNkKeywords[0]));
+    cfg.types = keel::ArrayRef<keel::StringRef>(kNkTypes, sizeof(kNkTypes) / sizeof(kNkTypes[0]));
+    cfg.builtins = keel::ArrayRef<keel::StringRef>(kNkBuiltins, sizeof(kNkBuiltins) / sizeof(kNkBuiltins[0]));
+    cfg.lineComment = "//";
+    cfg.blockCommentStart = "/*";
+    cfg.blockCommentEnd = "*/";
+    cfg.preprocessorPrefix = '\0';
+    cfg.highlightStrings = true;
+    cfg.singleQuoteStrings = false;
+    cfg.backtickStrings = true;
+    cfg.transposeApostrophe = true;
+    cfg.highlightNumbers = true;
+    cfg.highlightFunctions = true;
+    cfg.highlightPunctuation = true;
+    return cfg;
+}
+
 } // namespace
 
 ScriptEditorPanel::ScriptEditorPanel() {
@@ -1438,6 +1480,9 @@ void ScriptEditorPanel::renderDocument(
     })) {
         const bool paused = session.isDebugPaused();
 
+        const keel::StringRef doc_id = doc.file_path.empty() ? doc.title.as_ref() : doc.file_path.as_ref();
+        const bool is_nk_doc = isNkScriptName(doc_id);
+
         // ── 1. Debounced Syntax Check Scheduling ────────────────────────────
         const keel::u64 cur_rev = doc.text_doc.Revision();
         const keel::f64 now_sec = ui.GetCurrentTimeSec();
@@ -1461,7 +1506,8 @@ void ScriptEditorPanel::renderDocument(
                     doc_ptr->syntax_check_pending = false;
                     doc_ptr->syntax_checked_revision = checked_rev;
                     doc_ptr->diagnostics = keel::move(cr.diagnostics);
-                }
+                },
+                doc_id
             );
             if (req_id == 0u) {
                 doc.syntax_check_pending = false;
@@ -1472,7 +1518,6 @@ void ScriptEditorPanel::renderDocument(
         m_diagCodeOwners.clear();
         m_diagMsgOwners.clear();
         keel::Array<guikit::CodeDiagnostic> gui_diags;
-        const keel::StringRef doc_id = doc.file_path.empty() ? doc.title.as_ref() : doc.file_path.as_ref();
 
         for (keel::usize i = 0u; i < doc.diagnostics.size(); ++i) {
             const WireDiagnostic& wd = doc.diagnostics[i];
@@ -1662,10 +1707,12 @@ void ScriptEditorPanel::renderDocument(
 
         // ── 5. GuiKit CodeEditor ────────────────────────────────────────────
         guikit::CodeEditorOptions ed_opts;
-        ed_opts.placeholder = "% Write NumKit (.m) code here...";
+        ed_opts.placeholder = is_nk_doc
+            ? "// Write NumKit (.nk) code here..."
+            : "% Write NumKit (.m) code here...";
         ed_opts.showLineNumbers = true;
         ed_opts.wordWrap = false;
-        ed_opts.syntax = guikit::SyntaxConfig::Matlab();
+        ed_opts.syntax = is_nk_doc ? makeNkSyntaxConfig() : guikit::SyntaxConfig::Matlab();
         ed_opts.showMinimap = (m_scrollbarMode == guikit::EditorScrollbarMode::Minimap);
         ed_opts.scrollbarMode = m_scrollbarMode;
         ed_opts.showStatusBar = true;

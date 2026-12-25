@@ -24,6 +24,7 @@
 #include <numkit/ide/views/modals/workspace_modal.hpp>
 #include <numkit/ide/views/panels/figures_panel.hpp>
 #include <numkit/ide/views/panels/filesystem_panel.hpp>
+#include <numkit/ide/views/panels/nk_ui_preview_panel.hpp>
 #include <numkit/ide/views/panels/script_editor_panel.hpp>
 #include <numkit/ide/views/panels/terminal_panel.hpp>
 #include <numkit/ide/views/panels/workspace_panel.hpp>
@@ -354,6 +355,8 @@ private:
     bool m_showWorkspace = true;
     bool m_showFigures = true;
     bool m_showTerminal = true;
+    bool m_showNkUiPreview = false;
+    keel::u64 m_lastNkUiRev = 0u;
     IdeHostCapabilities m_caps = IdeHostCapabilities::defaults();
     bool m_autoOpenFigures = false;
     IdeSurfaceMode m_workspaceMode = IdeSurfaceMode::ModalDialog;
@@ -396,6 +399,7 @@ private:
     FilesystemPanel m_filesystem{};
     WorkspacePanel m_workspace{};
     FiguresPanel m_figures{};
+    NkUiPreviewPanel m_nkUiPreview{};
     TerminalPanel m_terminal{};
     ScriptEditorPanel m_editor{};
     FilesystemModal m_filesystemModal{};

@@ -524,7 +524,8 @@ void IdeApp::applySessionState(const IdeSessionState& state) {
         m_showTerminal = state.show_terminal;
 
         auto isKnownBuiltinPanel = [](keel::StringRef pid) noexcept -> bool {
-            return pid == "filesystem" || pid == "workspace" || pid == "figures" || pid == "terminal";
+            return pid == "filesystem" || pid == "workspace" || pid == "figures" ||
+                   pid == "terminal" || pid == "nk_app";
         };
 
         // Collect all `doc_*` IDs present in the loaded layout and re-bind them to `"scripts"`
@@ -2456,6 +2457,21 @@ void IdeApp::render(
         m_lastObservedFigSceneGen = m_session.figureSceneGeneration();
         ui.RequestRepaint(1);
     }
+    if (m_session.nkUiTreeRevision() != m_lastNkUiRev) {
+        m_lastNkUiRev = m_session.nkUiTreeRevision();
+        if (m_session.isNkUiActive()) {
+            if (!m_showNkUiPreview) {
+                m_showNkUiPreview = true;
+                if (!m_layout.HasPanel("nk_app")) {
+                    keel::discard(m_layout.DockPanelToRoot("nk_app", guikit::DockSide::Right, 0.36f));
+                }
+            }
+            keel::discard(m_layout.SetActivePanel("nk_app"));
+        } else {
+            m_showNkUiPreview = false;
+        }
+        ui.RequestRepaint(2);
+    }
     m_editor.syncBreakpointsIfNeeded(m_session);
     if (m_session.telemetryRevision() != m_lastObservedTelemetryRev) {
         m_lastObservedTelemetryRev = m_session.telemetryRevision();
@@ -3068,6 +3084,31 @@ void IdeApp::render(
                 if (const ScriptDocument* active = m_editor.activeDocument()) {
                     keel::discard(m_layout.SetActivePanel(active->dock_id.as_ref()));
                     ui.RequestRepaint(2);
+                }
+            }
+
+            if (m_showNkUiPreview) {
+                const keel::StringRef nk_title = !m_session.nkUiTree().title.empty()
+                    ? m_session.nkUiTree().title.as_ref()
+                    : keel::StringRef("App Preview");
+                auto p_nk = dock.Panel("nk_app", m_showNkUiPreview, {
+                    .title = nk_title,
+                    .icon = guikit::Icon::Flash(),
+                    .dragFlags = guikit::DockDragFlags::ToolPane,
+                    .defaultSide = guikit::DockSide::Right,
+                    .defaultRatio = 0.36f,
+                    .closable = true,
+                    .collapsible = true
+                });
+                if (p_nk.Closed() || closed_dock_id == "nk_app") {
+                    m_showNkUiPreview = false;
+                    if (m_session.isNkUiActive()) {
+                        WireNkUiEvent stop_ev;
+                        stop_ev.kind = NkUiEventKind::StopApp;
+                        m_session.sendNkUiEvent(stop_ev);
+                    }
+                } else if (p_nk) {
+                    m_nkUiPreview.render(ui, m_session);
                 }
             }
 

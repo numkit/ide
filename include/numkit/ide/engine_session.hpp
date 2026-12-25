@@ -148,7 +148,7 @@ public:
     keel::u32 requestSearchPaths();
     keel::u32 addSearchPath(keel::StringRef dir, bool include_subfolders = false);
     keel::u32 removeSearchPath(keel::StringRef dir, bool include_subfolders = false);
-    keel::u32 checkSyntax(keel::StringRef code, SyntaxCallback on_done);
+    keel::u32 checkSyntax(keel::StringRef code, SyntaxCallback on_done, keel::StringRef script_file = {});
     keel::u32 resolveDefinition(const ResolveDefinitionRequest& req, DefinitionCallback on_done);
     keel::u32 debugStart(const DebugStartRequest& req);
     keel::u32 debugStep(const DebugStepRequest& req);
@@ -161,6 +161,7 @@ public:
     keel::u32 figureHitTest(const FigureHitTestRequest& req, FigureHitTestCallback on_done);
     keel::u32 figureInteract(const FigureInteractRequest& req, FigureInteractCallback on_done = {});
     keel::u32 figureExport(const FigureExportRequest& req, FigureExportCallback on_done);
+    void sendNkUiEvent(const WireNkUiEvent& ev);
 
     // ── Session State Queries (UI thread) ───────────────────────────────────
     [[nodiscard]] bool isConnected() const noexcept { return m_connected; }
@@ -222,6 +223,9 @@ public:
     void syncLocalVfsToWorker();
     /// Notifies the session that the local VFS tree changed (pushes deltas if connected and bumps `vfsRevision()`).
     void notifyLocalVfsMutated();
+    [[nodiscard]] const WireNkUiTree& nkUiTree() const noexcept { return m_nkUiTree; }
+    [[nodiscard]] keel::u64 nkUiTreeRevision() const noexcept { return m_nkUiTreeRev; }
+    [[nodiscard]] bool isNkUiActive() const noexcept { return m_connected && m_nkUiTree.active; }
     [[nodiscard]] keel::u64 vfsRevision() const noexcept { return m_vfsRev; }
 
     void clearTranscript() noexcept {
@@ -350,6 +354,8 @@ private:
     keel::Array<WorkspaceVarEntry> m_workspace{};
     keel::Array<WireFigureSummary> m_figures{};
     keel::Array<PushedFigureViewEntry> m_pushedFigureViews{};
+    WireNkUiTree m_nkUiTree{};
+    keel::u64 m_nkUiTreeRev = 0u;
 
     keel::Array<PendingTile> m_pendingTiles{};
     keel::Array<PendingStats> m_pendingStats{};

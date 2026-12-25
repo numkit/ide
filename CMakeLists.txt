@@ -160,6 +160,7 @@ set(NUMKIT_IDE_CORE_SOURCES
     src/views/panels/filesystem_panel.cpp
     src/views/panels/workspace_panel.cpp
     src/views/panels/figures_panel.cpp
+    src/views/panels/nk_ui_preview_panel.cpp
     src/views/panels/script_editor_panel.cpp
     src/views/panels/terminal_panel.cpp
     src/ide_app.cpp

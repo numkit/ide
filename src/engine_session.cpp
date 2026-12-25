@@ -596,6 +596,10 @@ void EngineSession::stop() noexcept {
     m_raisedForceShow = false;
     m_figureListLoaded = false;
     m_awaitFigureListReqId = 0u;
+    if (m_nkUiTree.active) {
+        m_nkUiTree.active = false;
+        ++m_nkUiTreeRev;
+    }
 }
 
 void EngineSession::failAllPendingRequests(keel::StringRef reason) {
@@ -685,6 +689,10 @@ void EngineSession::handleDisconnect(keel::StringRef reason) {
     m_figureRaiseSerial = 0u;
     m_raisedFigureId = -1;
     m_raisedForceShow = false;
+    if (m_nkUiTree.active) {
+        m_nkUiTree.active = false;
+        ++m_nkUiTreeRev;
+    }
     if (m_debugState.paused) {
         m_debugState = {};
         ++m_debugRev;
@@ -1448,10 +1456,10 @@ keel::u32 EngineSession::removeSearchPath(keel::StringRef dir, bool include_subf
     return id;
 }
 
-keel::u32 EngineSession::checkSyntax(keel::StringRef code, SyntaxCallback on_done) {
+keel::u32 EngineSession::checkSyntax(keel::StringRef code, SyntaxCallback on_done, keel::StringRef script_file) {
     if (!m_connected) return 0u;
     const keel::u32 id = nextReqId();
-    auto frame = encode_check_syntax_req(id, code);
+    auto frame = encode_check_syntax_req(id, code, script_file);
     if (!frame.is_ok()) return 0u;
     if (!m_channel.send(frame.value()).is_ok()) {
         handleDisconnect("Lost IPC connection");
@@ -1668,6 +1676,19 @@ keel::u32 EngineSession::figureExport(const FigureExportRequest& req, FigureExpo
         m_pendingFigureExports.push_back(PendingFigureExport{id, keel::move(on_done)});
     }
     return id;
+}
+
+void EngineSession::sendNkUiEvent(const WireNkUiEvent& ev) {
+    if (!m_connected || !m_channel.is_open()) {
+        return;
+    }
+    auto frame = encode_nk_ui_event_req(nextReqId(), ev);
+    if (!frame.is_ok()) {
+        return;
+    }
+    if (!m_channel.send(frame.value()).is_ok()) {
+        handleDisconnect("Lost IPC connection");
+    }
 }
 
 void EngineSession::poll() {
@@ -2241,6 +2262,14 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
             if (tel.is_ok()) {
                 m_telemetry = tel.value();
                 ++m_telemetryRev;
+            }
+            break;
+        }
+        case IdeMsgType::NkUiTreeEvt: {
+            auto tree = decode_nk_ui_tree_evt(frame.bytes());
+            if (tree.is_ok()) {
+                m_nkUiTree = keel::move(tree.value());
+                ++m_nkUiTreeRev;
             }
             break;
         }

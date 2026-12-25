@@ -59,7 +59,8 @@ namespace {
 }
 
 [[nodiscard]] keel::StringRef extensionBadge(keel::StringRef ext) noexcept {
-    if (keel::ascii_equals_ignore_case(ext, ".m") || keel::ascii_equals_ignore_case(ext, ".nk")) return "M";
+    if (keel::ascii_equals_ignore_case(ext, ".m")) return "M";
+    if (keel::ascii_equals_ignore_case(ext, ".nk")) return "NK";
     if (keel::ascii_equals_ignore_case(ext, ".mat")) return "MAT";
     if (keel::ascii_equals_ignore_case(ext, ".nde")) return "NDE";
     if (keel::ascii_equals_ignore_case(ext, ".h5") || keel::ascii_equals_ignore_case(ext, ".hdf5")) return "H5";

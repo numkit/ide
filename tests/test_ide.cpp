@@ -10820,11 +10820,121 @@ int main() {
         single_app.workspaceModal().close();
     }
 
+    // 53. End-to-end .nk live syntax check, UI preview panel replay, interaction, StopApp & Workspace class name
+    {
+        auto tmp_res = keel::fs_create_temp_dir("nk_ui_e2e_");
+        CHECK(tmp_res.is_ok());
+        if (tmp_res.is_ok()) {
+            const keel::String tmp_dir = keel::path_normalize(tmp_res.value().as_ref());
+            const keel::String nk_path = keel::path_join(tmp_dir.as_ref(), "mini_app.nk");
+            const keel::StringRef nk_src =
+                "// Mini spectrum UI app\n"
+                "pub APP_TITLE = \"Mini Spectrum\";\n"
+                "ui = use(\"ui\");\n"
+                "MiniApp = struct {\n"
+                "    thresholdDb: f64 = -40.0;\n"
+                "    paused: bool = false;\n"
+                "    spectrumDb: mat<f64, 1, 8>;\n"
+                "\n"
+                "    view = fn(self: ref) {\n"
+                "        ui.Card(.gap = 12.0, .padding = 16.0) {\n"
+                "            ui.Heading(APP_TITLE);\n"
+                "            ui.Slider(&self.thresholdDb, -100.0, 0.0, .format = \"{:.1f} dB\");\n"
+                "            ui.CanvasWidget(.height = 180.0, .draw = fn(canvas, rect) {\n"
+                "                canvas.strokePolyline(rect, self.spectrumDb, .gridDivs = 4, .minY = -120.0, .maxY = 0.0, .color = 0x38BDF8FF);\n"
+                "            });\n"
+                "            ui.Row(.gap = 8.0) {\n"
+                "                if ui.Button(if self.paused { \"Resume\" } else { \"Pause\" }) {\n"
+                "                    self.paused = !self.paused;\n"
+                "                }\n"
+                "            }\n"
+                "        }\n"
+                "    }\n"
+                "}\n"
+                "app = MiniApp(.spectrumDb = zeros(1, 8));\n"
+                "ui.run(&app, .title = APP_TITLE, .width = 800, .height = 600);\n";
+            CHECK(keel::fs_write_text(nk_path.as_ref(), nk_src).is_ok());
+
+            IdeApp nk_app;
+            CHECK(nk_app.startEngine(numkit_exe.as_ref()));
+            guikit::TestDriver nk_drv({1440.0f, 860.0f});
+            nk_drv.Mount([&nk_app](guikit::Context& ui) {
+                nk_app.render(ui, nullptr, "TestDriver");
+            }, 2u);
+            CHECK(pumpUntil(nk_drv, nk_app, [&]() { return nk_app.session().isConnected(); }));
+
+            CHECK(nk_app.openFile(nk_path.as_ref()));
+            nk_drv.Settle(2u);
+            ScriptDocument* nk_doc = nk_app.editorPanel().activeDocument();
+            CHECK(nk_doc != nullptr);
+            if (nk_doc != nullptr) {
+                const keel::u64 target_rev = nk_doc->text_doc.Revision();
+                nk_drv.GetContext().AdvanceTime(0.35);
+                nk_drv.StepFrame();
+                CHECK(pumpUntil(nk_drv, nk_app, [&]() {
+                    return nk_doc->syntax_checked_revision == target_rev && !nk_doc->syntax_check_pending;
+                }));
+                CHECK(nk_doc->syntax_checked_revision == target_rev);
+                CHECK(nk_doc->diagnostics.empty());
+            }
+
+            nk_app.editorPanel().runActiveScript(nk_app.session(), false);
+            CHECK(pumpUntil(nk_drv, nk_app, [&]() {
+                return nk_app.session().isNkUiActive() && nk_drv.ContainsText("Mini Spectrum") && nk_drv.ContainsText("Pause");
+            }));
+            CHECK(nk_app.session().isNkUiActive());
+            CHECK(nk_drv.ContainsText("Mini Spectrum"));
+            CHECK(nk_drv.ContainsText("Pause"));
+
+            CHECK(nk_drv.Click("Pause"));
+            CHECK(pumpUntil(nk_drv, nk_app, [&]() {
+                return nk_drv.ContainsText("Resume");
+            }));
+
+            WireNkUiEvent stop_ev;
+            stop_ev.kind = NkUiEventKind::StopApp;
+            nk_app.session().sendNkUiEvent(stop_ev);
+            CHECK(pumpUntil(nk_drv, nk_app, [&]() {
+                return !nk_app.session().isNkUiActive() && !nk_app.session().isBusy();
+            }));
+            CHECK(nk_app.session().lastEvalResponse().ok);
+
+            keel::discard(nk_app.session().refreshWorkspace());
+            CHECK(pumpUntil(nk_drv, nk_app, [&]() {
+                const auto ws = nk_app.session().workspace();
+                for (keel::usize i = 0u; i < ws.size(); ++i) {
+                    if (ws[i].name == "app") {
+                        return true;
+                    }
+                }
+                return false;
+            }));
+            bool found_mini_app_class = false;
+            const auto ws = nk_app.session().workspace();
+            for (keel::usize i = 0u; i < ws.size(); ++i) {
+                if (ws[i].name == "app") {
+                    found_mini_app_class = (ws[i].class_name == "MiniApp");
+                    if (!found_mini_app_class) {
+                        keel::eprintln("[INFO] Scenario 53 app.class_name={}", ws[i].class_name.as_ref());
+                    }
+                    break;
+                }
+            }
+            CHECK(found_mini_app_class);
+
+            if (nk_app.editorPanel().activeIndex() >= 0) {
+                nk_app.editorPanel().closeDocument(keel::as<keel::usize>(nk_app.editorPanel().activeIndex()));
+            }
+            nk_app.session().stop();
+            keel::discard(keel::fs_remove_all(tmp_dir.as_ref()));
+        }
+    }
+
     CHECK(keel::validate_heap());
     CHECK(keel::memory_stats().violation_count == 0u);
 
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 52 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 53 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);
