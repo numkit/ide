@@ -93,67 +93,69 @@ void IdeToolbar::render(
                         }
                     }
                 }
-                if (file.Item("Open Folder...", {
-                    .chord = guikit::KeyChord::Primary(guikit::Key::O, true),
-                    .icon = guikit::Icon::Folder()
-                })) {
-                    m_workingDirBar.promptAndSelectDirectory(
-                        ui,
-                        session,
-                        window,
-                        [&cb](keel::StringRef dir) {
-                            if (cb.on_open_virtual_folder_picker) {
-                                cb.on_open_virtual_folder_picker(dir);
-                            }
-                        },
-                        [&cb](keel::StringRef new_dir) {
-                            if (cb.on_cwd_changed) {
-                                cb.on_cwd_changed(new_dir);
-                            }
-                        },
-                        "Open Folder"
-                    );
-                }
-                const keel::ArrayRef<keel::String> recent_dirs = m_workingDirBar.recentDirectories();
-                if (auto rec_menu = file.SubMenu("Open Recent Folder", {
-                    .icon = guikit::Icon::Folder(),
-                    .disabled = recent_dirs.empty()
-                })) {
-                    const keel::String cur_cwd_norm = !session.cwd().empty()
-                        ? keel::path_normalize(session.cwd())
-                        : keel::String::from(m_workingDirBar.currentPath());
-                    keel::String chosen_recent{};
-                    for (keel::usize i = 0u; i < recent_dirs.size(); ++i) {
-                        const keel::String disp = WorkingDirBar::formatDisplayPath(recent_dirs[i].as_ref());
-                        const bool is_cur = !cur_cwd_norm.empty() &&
-                            keel::ascii_equals_ignore_case(recent_dirs[i].as_ref(), cur_cwd_norm.as_ref());
-                        ui.PushId(keel::as<keel::i32>(i));
-                        if (rec_menu.Item(disp.as_ref(), {
-                            .checked = is_cur,
-                            .hasCheck = true
-                        })) {
-                            chosen_recent = recent_dirs[i].clone();
-                        }
-                        ui.PopId();
-                    }
-                    if (!chosen_recent.empty()) {
-                        m_workingDirBar.selectDirectory(
+                if (!supports_vfs_transfer) {
+                    if (file.Item("Open Folder...", {
+                        .chord = guikit::KeyChord::Primary(guikit::Key::O, true),
+                        .icon = guikit::Icon::Folder()
+                    })) {
+                        m_workingDirBar.promptAndSelectDirectory(
                             ui,
                             session,
-                            chosen_recent.as_ref(),
+                            window,
+                            [&cb](keel::StringRef dir) {
+                                if (cb.on_open_virtual_folder_picker) {
+                                    cb.on_open_virtual_folder_picker(dir);
+                                }
+                            },
                             [&cb](keel::StringRef new_dir) {
                                 if (cb.on_cwd_changed) {
                                     cb.on_cwd_changed(new_dir);
                                 }
-                            }
+                            },
+                            "Open Folder"
                         );
                     }
-                    rec_menu.Separator();
-                    if (rec_menu.Item("Clear Recent Folders", {
-                        .icon = guikit::Icon::Trash(),
-                        .disabled = (recent_dirs.size() <= 1u)
+                    const keel::ArrayRef<keel::String> recent_dirs = m_workingDirBar.recentDirectories();
+                    if (auto rec_menu = file.SubMenu("Open Recent Folder", {
+                        .icon = guikit::Icon::Folder(),
+                        .disabled = recent_dirs.empty()
                     })) {
-                        m_workingDirBar.clearRecentDirectories();
+                        const keel::String cur_cwd_norm = !session.cwd().empty()
+                            ? keel::path_normalize(session.cwd())
+                            : keel::String::from(m_workingDirBar.currentPath());
+                        keel::String chosen_recent{};
+                        for (keel::usize i = 0u; i < recent_dirs.size(); ++i) {
+                            const keel::String disp = WorkingDirBar::formatDisplayPath(recent_dirs[i].as_ref());
+                            const bool is_cur = !cur_cwd_norm.empty() &&
+                                keel::ascii_equals_ignore_case(recent_dirs[i].as_ref(), cur_cwd_norm.as_ref());
+                            ui.PushId(keel::as<keel::i32>(i));
+                            if (rec_menu.Item(disp.as_ref(), {
+                                .checked = is_cur,
+                                .hasCheck = true
+                            })) {
+                                chosen_recent = recent_dirs[i].clone();
+                            }
+                            ui.PopId();
+                        }
+                        if (!chosen_recent.empty()) {
+                            m_workingDirBar.selectDirectory(
+                                ui,
+                                session,
+                                chosen_recent.as_ref(),
+                                [&cb](keel::StringRef new_dir) {
+                                    if (cb.on_cwd_changed) {
+                                        cb.on_cwd_changed(new_dir);
+                                    }
+                                }
+                            );
+                        }
+                        rec_menu.Separator();
+                        if (rec_menu.Item("Clear Recent Folders", {
+                            .icon = guikit::Icon::Trash(),
+                            .disabled = (recent_dirs.size() <= 1u)
+                        })) {
+                            m_workingDirBar.clearRecentDirectories();
+                        }
                     }
                 }
                 file.Separator();

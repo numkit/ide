@@ -10614,11 +10614,13 @@ int main() {
             };
             w_drv.Mount(renderWeb, 2);
 
-            // File menu shows Import... instead of Open...
+            // File menu shows Import... instead of Open..., and hides Open Folder / Open Recent Folder
             CHECK(w_drv.Click("File"));
             w_drv.StepFrame();
             CHECK(w_drv.Exists("Import..."));
             CHECK(!w_drv.Exists("Open..."));
+            CHECK(!w_drv.Exists("Open Folder..."));
+            CHECK(!w_drv.Exists("Open Recent Folder"));
             CHECK(w_drv.Click("Import..."));
             w_drv.StepFrame();
             w_drv.StepFrame();

@@ -1,6 +1,7 @@
 #include <numkit/ide/views/widgets/filesystem_view.hpp>
 
 #include <guikit/actions/button.hpp>
+#include <guikit/backend/system_dialogs.hpp>
 #include <guikit/display/separator.hpp>
 #include <guikit/display/tag.hpp>
 #include <guikit/surfaces/box.hpp>
@@ -134,7 +135,8 @@ void FilesystemView::render(
             );
             ui.PopId();
 
-            if (!isModalBusy() &&
+            if (!guikit::SupportsVirtualFileTransfer(ui) &&
+                !isModalBusy() &&
                 !opts.external_modal_busy &&
                 !ui.GetOpenPopupId().IsValid() &&
                 ui.ConsumeShortcut(guikit::KeyChord::Primary(guikit::Key::O, true))) {
