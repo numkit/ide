@@ -10309,6 +10309,7 @@ int main() {
                             const WireSeriesData& s = specAx->series[si];
                             if (s.kind == WireChartKind::Surface) {
                                 foundSurf = true;
+                                CHECK(s.z.empty() && s.cdata.size() == keel::as<keel::usize>(s.grid_rows) * keel::as<keel::usize>(s.grid_cols));
                                 if (s.y.size() >= 6u) {
                                     // Native bin spacing for 48 kHz / 4096 FFT is 11.71875 Hz
                                     const keel::f64 df = 48000.0 / 4096.0;

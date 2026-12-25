@@ -83,7 +83,8 @@ endforeach()
 foreach(_gk_spec IN ITEMS
     "guikit|guikit::core|../../../guikit/bundle/guikit|../../guikit/bundle/guikit|../../guikit/guikit|https://github.com/guikit/guikit.git|76fc44afce9a80d73f095ba2a6e975288012e411"
     "guikit_text|guikit::text|../../../guikit/bundle/text|../../guikit/bundle/text|../../guikit/text|https://github.com/guikit/text.git|71d75663344fefc41d72f0576abc63491c8d6676"
-    "guikit_plot|guikit::plot|../../../guikit/bundle/plot|../../guikit/bundle/plot|../../guikit/plot|https://github.com/guikit/plot.git|e8df3311953088e363400ff41773f1f6a5efdddc"
+    "guikit_plot|guikit::plot|../../../guikit/bundle/plot|../../guikit/bundle/plot|../../guikit/plot|https://github.com/guikit/plot.git|46ebc61da138861afef186d24392a3bda93a5725"
+    "guikit_gl|guikit::gl|../../../guikit/bundle/gl|../../guikit/bundle/gl|../../guikit/gl|https://github.com/guikit/gl.git|6da677efbffe65e5cb7a48298a957d5fa022fe8b"
     "guikit_native|guikit::native|../../../guikit/bundle/native|../../guikit/bundle/native|../../guikit/native|https://github.com/guikit/native.git|3a611fa2fbae3e341a10884e410511a729c02b0f"
 )
     string(REPLACE "|" ";" _parts "${_gk_spec}")
@@ -168,7 +169,7 @@ add_library(numkit_ide_core STATIC ${NUMKIT_IDE_CORE_SOURCES})
 add_library(numkit::ide_core ALIAS numkit_ide_core)
 
 if(EMSCRIPTEN)
-    target_compile_options(numkit_ide_core PRIVATE -fno-exceptions "$<$<CONFIG:Release>:-Oz>")
+    target_compile_options(numkit_ide_core PRIVATE -fno-exceptions "$<$<CONFIG:Release>:-O2>")
 endif()
 
 guikit_embed_assets(numkit_ide_core
@@ -263,9 +264,9 @@ if(NUMKIT_IDE_BUILD_APP)
             RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
             SUFFIX ".html"
         )
-        target_compile_options(numkit_ide PRIVATE -fno-exceptions "$<$<CONFIG:Release>:-Oz>")
+        target_compile_options(numkit_ide PRIVATE -fno-exceptions "$<$<CONFIG:Release>:-O2>")
         target_link_options(numkit_ide PRIVATE
-            "$<$<CONFIG:Release>:-Oz>"
+            "$<$<CONFIG:Release>:-O2>"
             "$<$<CONFIG:Release>:-flto>"
             "$<$<CONFIG:Release>:-Wl,--strip-all>"
             "-sASSERTIONS=0"

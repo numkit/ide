@@ -67,6 +67,12 @@ void EngineFigureHost::clearTransientState() noexcept {
     m_hasCompletedHit = false;
     m_completedHit = {};
     m_statusBanner.clear();
+    for (keel::usize i = 0u; i < m_entries.size(); ++i) {
+        CachedFigureEntry& e = *m_entries[i];
+        e.actively_moving = false;
+        e.has_staged_wire = false;
+        e.staged_wire_data = FigureViewResponse{};
+    }
     pruneClosedEntries();
 }
 
@@ -434,19 +440,31 @@ void EngineFigureHost::requestRefresh(CachedFigureEntry& entry, bool include_ove
             CachedFigureEntry* e = self->findOrCreateEntry(fid);
             e->query_pending = false;
             if (ok && resp.ok && (e->in_flight_interacts == 0u || !e->has_data)) {
-                e->synced_scene_gen = (resp.scene_generation > 0u) ? resp.scene_generation : target_scene_gen;
+                const keel::u64 resolved_scene_gen = (resp.scene_generation > 0u) ? resp.scene_generation : target_scene_gen;
+                keel::u64 resolved_fig_gen = e->synced_fig_gen;
                 if (self->m_session != nullptr) {
                     const auto figs = self->m_session->figures();
                     for (keel::usize i = 0u; i < figs.size(); ++i) {
                         if (figs[i].node_id == fid) {
-                            e->synced_fig_gen = figs[i].generation;
+                            resolved_fig_gen = figs[i].generation;
                             break;
                         }
                     }
                 }
-                e->shared_wire_data.reset();
-                e->wire_data = keel::move(resp);
-                e->has_data = true;
+                if (e->actively_moving && e->has_data) {
+                    e->staged_wire_data = keel::move(resp);
+                    e->staged_scene_gen = resolved_scene_gen;
+                    e->staged_fig_gen = resolved_fig_gen;
+                    e->has_staged_wire = true;
+                } else {
+                    e->has_staged_wire = false;
+                    e->staged_wire_data = FigureViewResponse{};
+                    e->shared_wire_data.reset();
+                    e->wire_data = keel::move(resp);
+                    e->synced_scene_gen = resolved_scene_gen;
+                    e->synced_fig_gen = resolved_fig_gen;
+                    e->has_data = true;
+                }
             }
             if (e->queued_refresh && e->in_flight_interacts == 0u) {
                 const bool inc = e->queued_include_overrides;
@@ -546,7 +564,10 @@ bool EngineFigureHost::TryGetFigureScene(
     CachedFigureEntry* e = findOrCreateEntry(figId);
     if (const EngineSession::PushedFigureViewEntry* pushed = m_session->findPushedFigureView(figId);
         pushed != nullptr && pushed->view && e->in_flight_interacts == 0u) {
-        if (pushed->push_seq != e->adopted_push_seq && pushed->view->scene_generation >= e->synced_scene_gen) {
+        if (pushed->push_seq != e->adopted_push_seq && pushed->view->scene_generation >= e->synced_scene_gen &&
+            !(e->actively_moving && e->has_data)) {
+            e->has_staged_wire = false;
+            e->staged_wire_data = FigureViewResponse{};
             e->shared_wire_data = pushed->view;
             e->wire_data = FigureViewResponse{};
             e->adopted_push_seq = pushed->push_seq;
@@ -557,7 +578,7 @@ bool EngineFigureHost::TryGetFigureScene(
     }
     const keel::u64 curSceneGen = m_session->figureSceneGeneration();
     if (!e->has_data ||
-        (e->in_flight_interacts == 0u &&
+        (!m_autoRefreshSuspended && e->in_flight_interacts == 0u &&
          (e->synced_fig_gen != expectedGen || e->synced_scene_gen != curSceneGen))) {
         requestRefresh(*e, !e->overrides.empty());
     }
@@ -613,6 +634,20 @@ void EngineFigureHost::NotifyViewportOverrides(
     }
 }
 
+void EngineFigureHost::SetInteractiveViewportMotion(keel::i32 figId, bool activelyMoving) {
+    if (figId <= 0) return;
+    CachedFigureEntry* e = findOrCreateEntry(figId);
+    e->actively_moving = activelyMoving;
+    if (!activelyMoving && e->has_staged_wire) {
+        e->shared_wire_data.reset();
+        e->wire_data = keel::move(e->staged_wire_data);
+        e->synced_fig_gen = e->staged_fig_gen;
+        e->synced_scene_gen = e->staged_scene_gen;
+        e->has_data = true;
+        e->has_staged_wire = false;
+    }
+}
+
 void EngineFigureHost::CommitAxesLimits(keel::i32 figId, keel::i32 axesId, const guikit::plot::AxesLimitsCommit& commit) {
     FigureInteractRequest req;
     req.kind = FigureInteractKind::SetLimits;
@@ -629,6 +664,8 @@ void EngineFigureHost::ResetAxesView(keel::i32 figId, keel::i32 axesId) {
     if (figId > 0) {
         if (CachedFigureEntry* e = findOrCreateEntry(figId)) {
             e->overrides.clear();
+            e->has_staged_wire = false;
+            e->staged_wire_data = FigureViewResponse{};
         }
     }
     FigureInteractRequest req;

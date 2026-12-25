@@ -2892,6 +2892,7 @@ void IdeApp::render(
                             keel::discard(openFiguresWindow(fid, -1, false, /*allow_reuse=*/false));
                         };
                     }
+                    m_figures.setAutoRefreshSuspended(m_figuresModal.isOpen());
                     m_figures.render(ui, m_session, fig_cb);
                 }
             }

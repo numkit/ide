@@ -37,6 +37,7 @@ public:
 
     [[nodiscard]] FigurePreviewAspect aspectRatio() const noexcept { return m_gallery.aspectRatio(); }
     void setAspectRatio(FigurePreviewAspect aspect) noexcept { m_gallery.setAspectRatio(aspect); }
+    void setAutoRefreshSuspended(bool suspended) noexcept { m_gallery.setAutoRefreshSuspended(suspended); }
 
     [[nodiscard]] keel::i32 selectedFigureId() const noexcept { return m_gallery.selectedFigureId(); }
     void setSelectedFigureId(keel::i32 fig_node_id) noexcept { m_gallery.setSelectedFigureId(fig_node_id); }

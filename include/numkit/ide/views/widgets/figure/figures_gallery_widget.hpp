@@ -46,6 +46,7 @@ public:
     void setAspectRatio(FigurePreviewAspect aspect) noexcept { m_gallery.SetAspectRatio(aspect); }
 
     void resetLayout() noexcept { m_gallery.ResetLayout(); }
+    void setAutoRefreshSuspended(bool suspended) noexcept { m_host.setAutoRefreshSuspended(suspended); }
     [[nodiscard]] guikit::plot::FiguresGallery& gallery() noexcept { return m_gallery; }
 
     [[nodiscard]] keel::i32 selectedFigureId() const noexcept { return m_gallery.SelectedFigureId(); }

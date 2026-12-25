@@ -26,6 +26,7 @@ public:
     EngineFigureHost& operator=(const EngineFigureHost&) = delete;
 
     void bindSession(EngineSession* session) noexcept;
+    void setAutoRefreshSuspended(bool suspended) noexcept { m_autoRefreshSuspended = suspended; }
     void clearCache() noexcept;
     void clearTransientState() noexcept;
     void clearViewportOverrides(keel::i32 fig_id = -1) noexcept;
@@ -72,6 +73,8 @@ public:
         keel::u32 viewportH,
         keel::ArrayRef<guikit::plot::AxesViewportOverride> overrides
     ) override;
+
+    void SetInteractiveViewportMotion(keel::i32 figId, bool activelyMoving) override;
 
     void CommitAxesLimits(keel::i32 figId, keel::i32 axesId, const guikit::plot::AxesLimitsCommit& commit) override;
     void ResetAxesView(keel::i32 figId, keel::i32 axesId) override;
@@ -121,11 +124,16 @@ private:
         bool queued_refresh = false;
         bool queued_include_overrides = false;
         bool has_data = false;
+        bool actively_moving = false;
+        bool has_staged_wire = false;
+        keel::u64 staged_fig_gen = 0u;
+        keel::u64 staged_scene_gen = 0u;
         keel::u32 in_flight_interacts = 0u;
         keel::u32 viewport_w = 960u;
         keel::u32 viewport_h = 640u;
         keel::Array<WireAxesViewOverride> overrides{};
         FigureViewResponse wire_data{};
+        FigureViewResponse staged_wire_data{};
         keel::Arc<FigureViewResponse> shared_wire_data{};
 
         [[nodiscard]] const FigureViewResponse* activeWire() const noexcept {
@@ -146,6 +154,7 @@ private:
     EngineSession* m_session = nullptr;
     keel::Array<keel::UniquePtr<CachedFigureEntry>> m_entries{};
 
+    bool m_autoRefreshSuspended = false;
     bool m_hoverHitPending = false;
     bool m_hasCompletedHit = false;
     guikit::plot::HitTestResult m_completedHit{};
