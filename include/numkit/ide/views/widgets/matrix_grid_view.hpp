@@ -15,6 +15,10 @@
 #include <numkit/ide/tile_cache.hpp>
 #include <numkit/ide/value_formatter.hpp>
 
+namespace guikit {
+class ToolbarScope;
+} // namespace guikit
+
 namespace numkit::ide {
 
 /// Measures the advance width of a single 12dp monospace digit (returns `fallback` when canvas is unavailable).
@@ -28,9 +32,8 @@ struct InspectorColWidthToolbarResult {
 
 /// Renders the shared inspector toolbar `WIDTH [slider] <chars> [Fit]` controls.
 [[nodiscard]] InspectorColWidthToolbarResult renderInspectorColWidthControls(
-    guikit::Context& ui,
+    guikit::ToolbarScope& tb,
     keel::i32& width_chars,
-    bool compact_labels,
     bool fit_disabled,
     keel::StringRef slider_tooltip = "Default column width in characters (6..48)",
     keel::StringRef fit_tooltip = "Auto-fit columns to content",
@@ -134,12 +137,11 @@ public:
     /// Emits notation, precision, stats chooser, heatmap, inline plot, copy, and export controls
     /// inline inside a host toolbar row.
     void renderToolbarControls(
-        guikit::Context& ui,
+        guikit::ToolbarScope& tb,
         EngineSession& session,
         const InspectRoot& root,
         keel::ArrayRef<InspectStep> path,
-        const WorkspaceVarEntry& meta,
-        bool compact_labels = false
+        const WorkspaceVarEntry& meta
     );
 
     /// Emits N-D `Slice: [spinbox]` controls inline inside a host sunken info strip.

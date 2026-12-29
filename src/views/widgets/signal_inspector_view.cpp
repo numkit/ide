@@ -1,5 +1,7 @@
 #include <numkit/ide/views/widgets/signal_inspector_view.hpp>
 
+#include <guikit/surfaces/toolbar.hpp>
+
 #include <guikit/actions/button.hpp>
 #include <guikit/actions/segmented.hpp>
 #include <guikit/display/empty_state.hpp>
@@ -417,29 +419,29 @@ void SignalInspectorView::triggerImportToWorkspace(
 }
 
 void SignalInspectorView::renderToolbarControls(
-    guikit::Context& ui,
+    guikit::ToolbarScope& tb,
     EngineSession& session,
     const InspectRoot& root,
     keel::ArrayRef<InspectStep> path,
     const InspectPathResponse& inspect,
-    const DrillStepCallback& on_drill,
-    bool compact_labels
+    const DrillStepCallback& on_drill
 ) {
+    guikit::Context& ui = tb.Ctx();
     const WireSignalMeta& meta = inspect.signal_meta;
     const keel::u32 channels = keel::max<keel::u32>(1u, meta.channels);
 
     // 1. Display Mode Segmented Control (`Split`, `Spectrogram`, `Waveform`, `Samples`)
     {
-        const keel::StringRef mode_labels[4] = {
-            "Split",
-            compact_labels ? "Spec" : "Spectrogram",
-            compact_labels ? "Wave" : "Waveform",
-            "Samples"
+        const guikit::SegmentedItem mode_items[4] = {
+            {.text = "Split"},
+            {.text = "Spectrogram", .compactText = "Spec"},
+            {.text = "Waveform", .compactText = "Wave"},
+            {.text = "Samples"}
         };
         keel::discard(guikit::Segmented(
             ui,
             m_settings.display_mode,
-            keel::ArrayRef<keel::StringRef>(mode_labels, 4u),
+            keel::ArrayRef<guikit::SegmentedItem>(mode_items, 4u),
             {.equalWidth = false, .size = guikit::UiSize::Sm, .width = guikit::SizeMode::Fit}
         ));
     }
@@ -448,16 +450,18 @@ void SignalInspectorView::renderToolbarControls(
         const WorkspaceVarEntry samples_meta = buildSamplesMatrixMeta(inspect);
         const keel::Array<InspectStep> samples_path = buildSamplesChildPath(path);
         m_samplesGrid.renderToolbarControls(
-            ui, session, root, samples_path.as_ref(), samples_meta, compact_labels
+            tb, session, root, samples_path.as_ref(), samples_meta
         );
     } else {
         // 2. Channel Selector (`All Stacked` vs `Ch 1..N`)
         if (channels > 1u) {
-            keel::SmallArray<keel::StringRef, 10> ch_opts;
+            keel::SmallArray<guikit::SelectItem, 10> ch_opts;
             ch_opts.reserve(keel::as<keel::usize>(channels) + 1u);
-            ch_opts.push_back(compact_labels ? "All Ch" : "All Stacked");
+            ch_opts.push_back(guikit::SelectItem{.text = "All Stacked", .compactText = "All Ch"});
             for (keel::u32 ch = 0u; ch < channels; ++ch) {
-                ch_opts.push_back(formatChannelPillLabel(ch, channels, ui.GetArena()));
+                ch_opts.push_back(guikit::SelectItem{
+                    .text = formatChannelPillLabel(ch, channels, ui.GetArena())
+                });
             }
             keel::usize sel_idx = (m_selectedChannel < 0)
                 ? 0u
@@ -478,12 +482,7 @@ void SignalInspectorView::renderToolbarControls(
         const bool has_wave = (m_settings.display_mode != SignalInspectorMode::Spectrogram);
 
         if (has_spec) {
-            if (!compact_labels) {
-                guikit::Text(ui, "FFT", {
-                    .role = guikit::TextRole::LabelSmall,
-                    .variant = guikit::UiVariant::Muted
-                });
-            }
+            keel::discard(tb.Label("FFT"));
             keel::usize fft_idx = findFftChoiceIndex(m_settings.fft_size);
             {
                 auto fft_scope = ui.IdScope("sig_fft_sz");
@@ -545,29 +544,31 @@ void SignalInspectorView::renderToolbarControls(
 
     if (on_drill) {
         if (guikit::Button(ui, {
-            .text = compact_labels ? "Meta" : "Metadata",
+            .text = "Metadata",
             .icon = guikit::Icon::Info(),
             .tooltip = "Inspect audio header and metadata fields",
             .size = guikit::UiSize::Sm,
-            .style = guikit::ButtonStyle::Ghost
+            .style = guikit::ButtonStyle::Ghost,
+            .compactText = "Meta"
         })) {
             on_drill(InspectStep{StepKind::ChildNode, 0u, keel::String::from("Metadata")});
         }
     }
 
-    guikit::Spacer(ui);
+    tb.Spacer();
 
     if (m_settings.display_mode != SignalInspectorMode::SamplesGrid &&
         m_selection.active &&
         m_selection.DurationSec() > 0.0) {
         if (guikit::Button(ui, {
-            .text = compact_labels ? "Load Sel" : "Load Selection",
+            .text = "Load Selection",
             .icon = guikit::Icon::Download(),
             .tooltip = "Import selected time range (and active channel filter) into Workspace",
             .disabled = !session.isConnected(),
             .size = guikit::UiSize::Sm,
             .style = guikit::ButtonStyle::Soft,
-            .variant = guikit::UiVariant::Secondary
+            .variant = guikit::UiVariant::Secondary,
+            .compactText = "Load Sel"
         })) {
             triggerImportToWorkspace(ui, session, root, path, meta, /*selection_only=*/true);
         }
@@ -575,7 +576,7 @@ void SignalInspectorView::renderToolbarControls(
 
     if (inspect.can_import_to_workspace) {
         if (guikit::Button(ui, {
-            .text = compact_labels ? "Load" : "Load to Workspace",
+            .text = "Load to Workspace",
             .icon = guikit::Icon::Download(),
             .tooltip = (m_selectedChannel >= 0 && channels > 1u)
                 ? "Import active audio channel and sample rate into Workspace"
@@ -583,7 +584,8 @@ void SignalInspectorView::renderToolbarControls(
             .disabled = !session.isConnected(),
             .size = guikit::UiSize::Sm,
             .style = guikit::ButtonStyle::Soft,
-            .variant = guikit::UiVariant::Primary
+            .variant = guikit::UiVariant::Primary,
+            .compactText = "Load"
         })) {
             triggerImportToWorkspace(ui, session, root, path, meta, /*selection_only=*/false);
         }

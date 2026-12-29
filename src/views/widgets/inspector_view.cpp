@@ -1460,7 +1460,7 @@ void InspectorView::render(
             const guikit::Border tb_border = guikit::Border{.width = 1.0f, .radius = 0.0f};
             if (auto tb = guikit::Toolbar(ui, {
                 .style = guikit::ToolbarStyle::Header,
-                .overflow = guikit::ToolbarOverflow::Clip,
+                .overflow = guikit::ToolbarOverflow::AutoCompact,
                 .gap = 8.0f,
                 .padding = guikit::Padding::Symmetric(10.0f, 0.0f),
                 .border = tb_border,
@@ -1547,15 +1547,11 @@ void InspectorView::render(
                   m_tableViewMode == InspectorTableViewMode::Data));
 
             if (has_toolbar) {
-                const keel::f32 avail_w = opts.width.IsFixed() ? opts.width.Dp() : ui.GetLogicalViewport().x;
-                const bool compact_labels = (is_matrix_doc || is_signal_doc)
-                    ? (avail_w < 860.0f)
-                    : (avail_w < 580.0f);
                 const guikit::Border tb_border = guikit::Border{.width = 1.0f, .radius = 0.0f};
 
                 if (auto tb = guikit::Toolbar(ui, {
                     .style = guikit::ToolbarStyle::Header,
-                    .overflow = guikit::ToolbarOverflow::Clip,
+                    .overflow = guikit::ToolbarOverflow::AutoCompact,
                     .gap = 8.0f,
                     .padding = guikit::Padding::Symmetric(10.0f, 0.0f),
                     .border = tb_border,
@@ -1563,13 +1559,12 @@ void InspectorView::render(
                 })) {
                     if (is_signal_doc) {
                         doc.signal_view.renderToolbarControls(
-                            ui,
+                            tb,
                             session,
                             doc.root,
                             doc.path.as_ref(),
                             doc.inspect_data,
-                            pushDrillStep,
-                            compact_labels
+                            pushDrillStep
                         );
                         m_signalSettings = doc.signal_view.settings();
                         m_copySettings = doc.signal_view.samplesGrid().copySettings();
@@ -1577,19 +1572,18 @@ void InspectorView::render(
                         m_colWidthSettings = doc.signal_view.samplesGrid().columnWidthSettings();
                     } else if (doc.inspect_data.node_kind == InspectNodeKind::MatrixOrScalar) {
                         doc.matrix_view.renderToolbarControls(
-                            ui,
+                            tb,
                             session,
                             doc.root,
                             doc.path.as_ref(),
-                            doc.inspect_data.self_meta,
-                            compact_labels
+                            doc.inspect_data.self_meta
                         );
                         m_copySettings = doc.matrix_view.copySettings();
                         m_statsSettings = doc.matrix_view.statsSettings();
                         m_colWidthSettings = doc.matrix_view.columnWidthSettings();
                     } else if (is_dual_mode_kind) {
                         doc.struct_view.renderToolbarControls(
-                            ui,
+                            tb,
                             doc.root,
                             doc.inspect_data,
                             m_colWidthSettings,
@@ -1597,8 +1591,7 @@ void InspectorView::render(
                             m_structViewMode,
                             m_tableViewMode,
                             m_listColsMask,
-                            m_savedListStatsMask,
-                            compact_labels
+                            m_savedListStatsMask
                         );
                         const bool is_now_grid_mode =
                             (doc.inspect_data.node_kind == InspectNodeKind::CellArray &&
@@ -1623,12 +1616,11 @@ void InspectorView::render(
                             }
                             doc.matrix_view.setColumnWidthSettings(m_colWidthSettings);
                             doc.matrix_view.renderToolbarControls(
-                                ui,
+                                tb,
                                 session,
                                 doc.root,
                                 doc.path.as_ref(),
-                                doc.inspect_data.self_meta,
-                                compact_labels
+                                doc.inspect_data.self_meta
                             );
                             m_copySettings = doc.matrix_view.copySettings();
                             m_colWidthSettings = doc.matrix_view.columnWidthSettings();
@@ -1638,7 +1630,7 @@ void InspectorView::render(
                         }
                     } else {
                         doc.struct_view.renderToolbarControls(
-                            ui,
+                            tb,
                             doc.root,
                             doc.inspect_data,
                             m_colWidthSettings,
@@ -1646,8 +1638,7 @@ void InspectorView::render(
                             m_structViewMode,
                             m_tableViewMode,
                             m_listColsMask,
-                            m_savedListStatsMask,
-                            compact_labels
+                            m_savedListStatsMask
                         );
                         doc.matrix_view.setColumnWidthSettings(m_colWidthSettings);
                     }
@@ -1658,11 +1649,9 @@ void InspectorView::render(
                             const bool is_var_container_root =
                                 doc.path.empty() &&
                                 doc.inspect_data.primary_column == InspectPrimaryColumn::Variables;
-                            const keel::StringRef load_lbl = compact_labels
-                                ? keel::StringRef("Load")
-                                : (is_var_container_root
-                                       ? keel::StringRef("Load All to Workspace")
-                                       : keel::StringRef("Load to Workspace"));
+                            const keel::StringRef load_lbl = is_var_container_root
+                                ? keel::StringRef("Load All to Workspace")
+                                : keel::StringRef("Load to Workspace");
                             if (guikit::Button(ui, {
                                 .text = load_lbl,
                                 .icon = guikit::Icon::Download(),
@@ -1672,7 +1661,8 @@ void InspectorView::render(
                                 .disabled = !session.isConnected(),
                                 .size = guikit::UiSize::Sm,
                                 .style = guikit::ButtonStyle::Soft,
-                                .variant = guikit::UiVariant::Primary
+                                .variant = guikit::UiVariant::Primary,
+                                .compactText = "Load"
                             })) {
                                 triggerImportNodeToWorkspace(ui, session, doc.root, doc.path.as_ref());
                             }

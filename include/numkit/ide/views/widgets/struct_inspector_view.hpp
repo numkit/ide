@@ -13,6 +13,10 @@
 #include <numkit/ide/value_formatter.hpp>
 #include <numkit/ide/views/widgets/var_table_columns.hpp>
 
+namespace guikit {
+class ToolbarScope;
+} // namespace guikit
+
 namespace numkit::ide {
 
 /// Inspector widget for `StructScalar`, `StructArray`, `CellArray` (Element List), and `Table` (Columns summary)
@@ -31,7 +35,7 @@ public:
 
     /// Emits node-appropriate toolbar controls inline inside the shared inspector `guikit::Toolbar`.
     void renderToolbarControls(
-        guikit::Context& ui,
+        guikit::ToolbarScope& tb,
         const InspectRoot& root,
         const InspectPathResponse& inspect,
         InspectorColumnWidthSettings& col_widths,
@@ -39,8 +43,7 @@ public:
         InspectorArrayViewMode& struct_view_mode,
         InspectorTableViewMode& table_view_mode,
         keel::u32& list_cols_mask,
-        keel::u32& saved_list_stats_mask,
-        bool compact_labels = false
+        keel::u32& saved_list_stats_mask
     );
 
     void render(

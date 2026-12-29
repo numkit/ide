@@ -4,6 +4,7 @@
 #include <guikit/layout/row.hpp>
 #include <guikit/layout/spacer.hpp>
 #include <guikit/layout/split_view.hpp>
+#include <guikit/surfaces/toolbar.hpp>
 #include <keel/math.h>
 
 namespace numkit::ide {
@@ -45,14 +46,15 @@ void MatrixGridView::render(
     })) {
         if (render_internal_chrome) {
             if (hasToolbarControls(meta)) {
-                if (auto tb = guikit::Row(ui, {
+                if (auto tb = guikit::Toolbar(ui, {
+                    .style = guikit::ToolbarStyle::Inline,
+                    .overflow = guikit::ToolbarOverflow::AutoCompact,
                     .gap = 8.0f,
                     .padding = guikit::Padding::Symmetric(6.0f, 3.0f),
-                    .align = guikit::Alignment::Center,
-                    .width = guikit::SizeMode::Stretch
+                    .size = guikit::UiSize::Sm
                 })) {
-                    renderToolbarControls(ui, session, root, path, meta, false);
-                    guikit::Spacer(ui);
+                    renderToolbarControls(tb, session, root, path, meta);
+                    tb.Spacer();
                 }
             }
 

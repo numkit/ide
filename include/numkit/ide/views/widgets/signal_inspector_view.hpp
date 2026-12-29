@@ -73,13 +73,12 @@ public:
     /// Emits channel selector, display mode, STFT/FFT/window/scale/colormap controls,
     /// and `Load Selection` / `Load to Workspace` buttons inside the shared inspector `guikit::Toolbar`.
     void renderToolbarControls(
-        guikit::Context& ui,
+        guikit::ToolbarScope& tb,
         EngineSession& session,
         const InspectRoot& root,
         keel::ArrayRef<InspectStep> path,
         const InspectPathResponse& inspect,
-        const DrillStepCallback& on_drill,
-        bool compact_labels = false
+        const DrillStepCallback& on_drill
     );
 
     /// Renders either the multi-channel lockstep `guikit::signal::SignalView` stack (with status bar)

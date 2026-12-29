@@ -30,7 +30,7 @@ void IdeToolbar::render(
     }
     if (auto tb = guikit::Toolbar(ui, {
         .style = guikit::ToolbarStyle::Header,
-        .overflow = guikit::ToolbarOverflow::Clip,
+        .overflow = guikit::ToolbarOverflow::AutoCompact,
         .size = guikit::UiSize::Sm
     })) {
         if (auto mb = guikit::MenuBar(ui, {

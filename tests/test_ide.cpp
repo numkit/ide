@@ -9516,13 +9516,13 @@ int main() {
         m_app.session().stop();
     }
 
-    // ── Scenario 42: FiguresGallery unified Reset menu (Reset Layout & Reset All Figures) ──
+    // ── Scenario 42: FiguresGallery right-aligned Reset All & Close All buttons ──
     {
-        keel::println("[TEST] Scenario 42: FiguresGallery Reset menu and cross-view baseline restore...");
+        keel::println("[TEST] Scenario 42: FiguresGallery Reset All button and cross-view baseline restore...");
         auto g_app_ptr = keel::make_unique<IdeApp>();
         IdeApp& g_app = *g_app_ptr;
         CHECK(g_app.startEngine(numkit_exe.as_ref()));
-        auto g_drv_ptr = keel::make_unique<guikit::TestDriver>(guikit::Vec2{1280.0f, 800.0f});
+        auto g_drv_ptr = keel::make_unique<guikit::TestDriver>(guikit::Vec2{1800.0f, 900.0f});
         guikit::TestDriver& g_drv = *g_drv_ptr;
         g_drv.Mount([&](guikit::Context& ui) {
             g_app.render(ui, nullptr, "Headless Test");
@@ -9569,24 +9569,22 @@ int main() {
         g_app.figuresModal().close();
         g_drv.Settle(3u);
 
-        // Modify docked Figures sidebar layout (2x, 1:1) and reset layout via unified Reset menu
-        g_app.figuresPanel().setColumns(2u);
-        g_app.figuresPanel().setAspectRatio(FigurePreviewAspect::Square1x1);
-        g_drv.Settle(2u);
-        CHECK(g_app.figuresPanel().columns() == 2u);
-        CHECK(g_app.figuresPanel().aspectRatio() == FigurePreviewAspect::Square1x1);
+        // Verify right-aligned toolbar layout: `[1x] [16:9] ... [Reset All] [Close All]`
+        CHECK(!g_drv.Exists("Reset"));
+        CHECK(g_drv.Exists("Reset All"));
+        CHECK(g_drv.Exists("Close All"));
+        {
+            const guikit::Rect asp_r = g_drv.GetBounds("16:9");
+            const guikit::Rect rst_r = g_drv.GetBounds("Reset All");
+            const guikit::Rect cls_r = g_drv.GetBounds("Close All");
+            CHECK(asp_r.w > 1.0f && rst_r.w > 1.0f && cls_r.w > 1.0f);
+            CHECK(rst_r.x > asp_r.Right());
+            CHECK(cls_r.x > rst_r.Right());
+            CHECK(keel::abs(rst_r.Center().y - cls_r.Center().y) < 4.0f);
+        }
 
-        CHECK(g_drv.Click("Reset"));
-        g_drv.Settle(2u);
-        CHECK(g_drv.Click("Reset Layout"));
-        g_drv.Settle(2u);
-        CHECK(g_app.figuresPanel().columns() == 1u);
-        CHECK(g_app.figuresPanel().aspectRatio() == FigurePreviewAspect::Widescreen16x9);
-
-        // Reset all figures via docked sidebar Reset menu and confirm Figure 1 returns to [0, 10] & default theme
-        CHECK(g_drv.Click("Reset"));
-        g_drv.Settle(2u);
-        CHECK(g_drv.Click("Reset All Figures"));
+        // Reset all figures via direct right-aligned Reset All button and confirm Figure 1 returns to [0, 10] & default theme
+        CHECK(g_drv.Click("Reset All"));
         CHECK(pumpUntil(g_drv, g_app, [&]() {
             return !g_app.session().isBusy();
         }, 8000ULL));
@@ -10096,14 +10094,15 @@ int main() {
             return has_a && has_s;
         }, 8000ULL));
 
-        // 2c. Open 2-channel `.wav` -> opens SignalInspectorView ("Inspector — stereo_test.wav"), renders All Stacked + Samples + imports!
+        // 2c. Open 2-channel `.wav` -> opens SignalInspectorView ("Inspector — stereo_test.wav"), renders channel selector + Split/Samples + Load without clipping!
         CHECK(h_app.openFile(wav_path.as_ref()));
         CHECK(pumpUntil(h_drv, h_app, [&]() {
             const InspectorDocument* doc = h_app.inspectorModal().activeDocument();
             return doc && doc->has_data &&
                    doc->inspect_data.node_kind == InspectNodeKind::Signal &&
                    h_drv.Exists("Inspector \xE2\x80\x94 stereo_test.wav") &&
-                   h_drv.Exists("All Stacked") &&
+                   (h_drv.Exists("All Stacked") || h_drv.Exists("All Ch")) &&
+                   (h_drv.Exists("Load to Workspace") || h_drv.Exists("Load")) &&
                    h_drv.Exists("Split") &&
                    h_drv.Exists("Samples");
         }, 8000ULL));
@@ -11084,11 +11083,72 @@ int main() {
         }
     }
 
+    // 54. Solver-driven Multi-Tier Toolbar AutoCompact in InspectorView (Zero Hardcoded Width Thresholds)
+    {
+        EngineSession compact_sess;
+        CHECK(compact_sess.start(numkit_exe.as_ref()));
+        InspectorView insp_view;
+        guikit::TestDriver c_drv({1200.0f, 640.0f});
+        c_drv.Mount([&](guikit::Context& ui) {
+            insp_view.render(ui, compact_sess, {.show_title_bar = false});
+        }, 2u);
+
+        auto pumpCompact = [&](auto&& pred) -> bool {
+            const keel::u64 deadline = keel::monotonic_ms() + 5000ULL;
+            for (;;) {
+                compact_sess.poll();
+                c_drv.StepFrame();
+                if (pred()) {
+                    c_drv.Settle(2u);
+                    return true;
+                }
+                if (keel::monotonic_ms() >= deadline) {
+                    return false;
+                }
+                keel::sleep_ms(2ULL);
+            }
+        };
+
+        CHECK(pumpCompact([&]() { return compact_sess.isConnected(); }));
+        keel::discard(compact_sess.eval("M_comp = magic(4);", true));
+        CHECK(pumpCompact([&]() {
+            if (compact_sess.isBusy()) return false;
+            const auto ws = compact_sess.workspace();
+            for (keel::usize i = 0u; i < ws.size(); ++i) {
+                if (ws[i].name == "M_comp") return true;
+            }
+            return false;
+        }));
+
+        insp_view.openVariable("M_comp");
+        CHECK(pumpCompact([&]() { return c_drv.ContainsText("NOTATION") && c_drv.Exists("CSV"); }));
+        CHECK(c_drv.ContainsText("PRECISION"));
+        CHECK(c_drv.ContainsText("WIDTH"));
+        CHECK(c_drv.Exists("CSV"));
+
+        // Tier 1 compaction: medium toolbar hides NOTATION / PRECISION / WIDTH captions while keeping CSV SplitButton label
+        const keel::f32 tier0_span = c_drv.GetBounds("CSV").Right() + 62.0f;
+        c_drv.SetViewport({tier0_span - 50.0f, 640.0f});
+        c_drv.Settle(2u);
+        CHECK(!c_drv.ContainsText("NOTATION"));
+        CHECK(!c_drv.ContainsText("PRECISION"));
+        CHECK(!c_drv.ContainsText("WIDTH"));
+        CHECK(c_drv.Exists("CSV"));
+
+        // Tier 2 compaction: narrower toolbar collapses CSV SplitButton to icon-only
+        const keel::f32 tier1_span = c_drv.GetBounds("CSV").Right() + 62.0f;
+        c_drv.SetViewport({tier1_span - 16.0f, 640.0f});
+        c_drv.Settle(2u);
+        CHECK(!c_drv.Exists("CSV"));
+
+        compact_sess.stop();
+    }
+
     CHECK(keel::validate_heap());
     CHECK(keel::memory_stats().violation_count == 0u);
 
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 53 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 54 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

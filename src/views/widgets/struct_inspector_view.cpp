@@ -1,5 +1,7 @@
 #include <numkit/ide/views/widgets/struct_inspector_view.hpp>
 
+#include <guikit/surfaces/toolbar.hpp>
+
 #include <guikit/actions/button.hpp>
 #include <guikit/actions/menu_button.hpp>
 #include <guikit/actions/segmented.hpp>
@@ -286,7 +288,7 @@ void StructInspectorView::emitStructArrayColumnsMenuItems(
 }
 
 void StructInspectorView::renderToolbarControls(
-    guikit::Context& ui,
+    guikit::ToolbarScope& tb,
     const InspectRoot& root,
     const InspectPathResponse& inspect,
     InspectorColumnWidthSettings& col_widths,
@@ -294,9 +296,9 @@ void StructInspectorView::renderToolbarControls(
     InspectorArrayViewMode& struct_view_mode,
     InspectorTableViewMode& table_view_mode,
     keel::u32& list_cols_mask,
-    keel::u32& saved_list_stats_mask,
-    bool compact_labels
+    keel::u32& saved_list_stats_mask
 ) {
+    guikit::Context& ui = tb.Ctx();
     switch (inspect.node_kind) {
         case InspectNodeKind::StructScalar: {
             const keel::StringRef primary_col_label = resolvePrimaryColumnTitle(root, inspect);
@@ -328,9 +330,8 @@ void StructInspectorView::renderToolbarControls(
                 const keel::usize n_fields = inspect.fields.size();
                 m_monoCharPx = measureInspectorMonoCharPx(ui.GetCanvas(), m_monoCharPx);
                 const InspectorColWidthToolbarResult cw_res = renderInspectorColWidthControls(
-                    ui,
+                    tb,
                     col_widths.cell_chars,
-                    compact_labels,
                     (n_fields == 0u),
                     "Default field column width in characters (6..48)",
                     m_structArrayAutoFit

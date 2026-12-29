@@ -18,6 +18,7 @@
 #include <guikit/style/state_color.hpp>
 #include <guikit/surfaces/box.hpp>
 #include <guikit/surfaces/status_bar.hpp>
+#include <guikit/surfaces/toolbar.hpp>
 #include <keel/format.h>
 #include <keel/fs.h>
 #include <keel/math.h>
@@ -503,22 +504,17 @@ void triggerSaveAsDialogAndExport(
 } // namespace matrix_grid_detail
 
 InspectorColWidthToolbarResult renderInspectorColWidthControls(
-    guikit::Context& ui,
+    guikit::ToolbarScope& tb,
     keel::i32& width_chars,
-    bool compact_labels,
     bool fit_disabled,
     keel::StringRef slider_tooltip,
     keel::StringRef fit_tooltip,
     bool fit_active
 ) {
+    guikit::Context& ui = tb.Ctx();
     InspectorColWidthToolbarResult res{};
     auto cw_scope = ui.IdScope("col_width_controls");
-    if (!compact_labels) {
-        guikit::Text(ui, "WIDTH", {
-            .role = guikit::TextRole::LabelSmall,
-            .variant = guikit::UiVariant::Muted
-        });
-    }
+    keel::discard(tb.Label("WIDTH"));
     const guikit::Response sl_res = guikit::Slider(
         ui,
         width_chars,
@@ -734,14 +730,14 @@ void MatrixGridView::renderSliceControls(
 }
 
 void MatrixGridView::renderToolbarControls(
-    guikit::Context& ui,
+    guikit::ToolbarScope& tb,
     EngineSession& session,
     const InspectRoot& root,
     keel::ArrayRef<InspectStep> path,
-    const WorkspaceVarEntry& meta,
-    bool compact_labels
+    const WorkspaceVarEntry& meta
 ) {
     using namespace matrix_grid_detail;
+    guikit::Context& ui = tb.Ctx();
     State& st = m_state;
     keel::u64 total_rows = 0u;
     keel::u64 total_cols = 0u;
@@ -757,12 +753,7 @@ void MatrixGridView::renderToolbarControls(
                                  (total_rows * total_cols > kMaxExportCells);
 
     if (show_numeric_toolbar) {
-        if (!compact_labels) {
-            guikit::Text(ui, "NOTATION", {
-                .role = guikit::TextRole::LabelSmall,
-                .variant = guikit::UiVariant::Muted
-            });
-        }
+        keel::discard(tb.Label("NOTATION"));
         const keel::StringRef notation_labels[3] = {"fixed", "exp", "auto"};
         keel::discard(guikit::Segmented(
             ui,
@@ -771,12 +762,7 @@ void MatrixGridView::renderToolbarControls(
             {.equalWidth = false, .size = guikit::UiSize::Sm, .width = guikit::SizeMode::Fit}
         ));
 
-        if (!compact_labels) {
-            guikit::Text(ui, "PRECISION", {
-                .role = guikit::TextRole::LabelSmall,
-                .variant = guikit::UiVariant::Muted
-            });
-        }
+        keel::discard(tb.Label("PRECISION"));
         keel::discard(guikit::Slider(ui, st.precision, 0, 8, {
             .step = 1.0,
             .showValue = false,
@@ -797,9 +783,8 @@ void MatrixGridView::renderToolbarControls(
             ? st.col_width_settings.cell_chars
             : st.col_width_settings.numeric_chars;
         const InspectorColWidthToolbarResult cw_res = renderInspectorColWidthControls(
-            ui,
+            tb,
             active_col_chars,
-            compact_labels,
             (total_rows == 0u || total_cols == 0u),
             "Default column width in characters (6..48)",
             st.grid.AutoFitColumns()
@@ -912,7 +897,7 @@ void MatrixGridView::renderToolbarControls(
     const keel::StringRef copy_tooltip = ui.Format("Copy as {} ({})", fmt_label, prec_summary);
 
     if (auto cmenu = guikit::SplitButton(ui, copy_now, {
-        .text = compact_labels ? keel::StringRef{} : fmt_label,
+        .text = fmt_label,
         .icon = guikit::Icon::Copy(),
         .tooltip = copy_tooltip,
         .disabled = (total_rows == 0u || total_cols == 0u),
