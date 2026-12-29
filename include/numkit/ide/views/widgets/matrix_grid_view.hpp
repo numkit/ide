@@ -122,7 +122,7 @@ public:
     /// Call before `renderToolbarControls` / `renderSliceControls` / `renderStatsStripItems`.
     void prepareFrame(
         EngineSession& session,
-        keel::StringRef root_name,
+        const InspectRoot& root,
         keel::ArrayRef<InspectStep> path,
         const WorkspaceVarEntry& meta
     );
@@ -136,7 +136,7 @@ public:
     void renderToolbarControls(
         guikit::Context& ui,
         EngineSession& session,
-        keel::StringRef root_name,
+        const InspectRoot& root,
         keel::ArrayRef<InspectStep> path,
         const WorkspaceVarEntry& meta,
         bool compact_labels = false
@@ -157,7 +157,7 @@ public:
     void render(
         guikit::Context& ui,
         EngineSession& session,
-        keel::StringRef root_name,
+        const InspectRoot& root,
         keel::ArrayRef<InspectStep> path,
         const WorkspaceVarEntry& meta,
         DrillCallback on_drill = {},
@@ -172,7 +172,7 @@ public:
     /// Primarily invoked from the Export menu and exposed for deterministic integration tests.
     bool requestExportToFile(
         EngineSession& session,
-        keel::StringRef root_name,
+        const InspectRoot& root,
         keel::ArrayRef<InspectStep> path,
         const WorkspaceVarEntry& meta,
         MatrixExportFormat fmt,

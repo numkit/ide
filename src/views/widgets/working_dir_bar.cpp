@@ -49,7 +49,7 @@ void WorkingDirBar::render(
     m_bar.Render(
         ui,
         cur,
-        window,
+        window ? keel::Optional<guikit::MainWindow&>(*window) : keel::kNullOpt,
         opts,
         [this, &session, on_cwd_changed = keel::move(on_cwd_changed)](keel::StringRef next_dir) {
             applyCwdToSession(session, next_dir, on_cwd_changed);
@@ -70,7 +70,7 @@ void WorkingDirBar::promptAndSelectDirectory(
     m_bar.PromptAndSelectDirectory(
         ui,
         cur,
-        window,
+        window ? keel::Optional<guikit::MainWindow&>(*window) : keel::kNullOpt,
         [this, &session, on_cwd_changed = keel::move(on_cwd_changed)](keel::StringRef next_dir) {
             applyCwdToSession(session, next_dir, on_cwd_changed);
         },

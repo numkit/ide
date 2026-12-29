@@ -1,36 +1,61 @@
-#include <numkit/ide/views/modals/workspace_modal.hpp>
+#include <numkit/ide/views/modals/inspector_modal.hpp>
 
 #include <numkit/ide/views/modals/modal_surface_host.hpp>
 
 namespace numkit::ide {
 
-void WorkspaceModal::openWorkspace() {
+void InspectorModal::openWorkspace() {
     m_open = true;
     m_view.openWorkspace();
 }
 
-void WorkspaceModal::openVariable(keel::StringRef root_name, keel::ArrayRef<InspectStep> path) {
-    if (root_name.empty()) {
+void InspectorModal::openTarget(const InspectRoot& root, keel::ArrayRef<InspectStep> path) {
+    if (root.empty()) {
         openWorkspace();
         return;
     }
     m_open = true;
-    m_view.openVariable(root_name, path);
+    m_view.openTarget(root, path);
 }
 
-void WorkspaceModal::closeVariable(keel::StringRef root_name) noexcept {
-    if (m_view.activeDocument() != nullptr && m_view.activeDocument()->root_name == root_name) {
+void InspectorModal::openVariable(keel::StringRef var_name, keel::ArrayRef<InspectStep> path) {
+    if (var_name.empty()) {
+        openWorkspace();
+        return;
+    }
+    m_open = true;
+    m_view.openVariable(var_name, path);
+}
+
+void InspectorModal::openDataFile(keel::StringRef file_path, keel::ArrayRef<InspectStep> path) {
+    if (file_path.empty()) {
+        return;
+    }
+    m_open = true;
+    m_view.openDataFile(file_path, path);
+}
+
+void InspectorModal::closeVariable(keel::StringRef var_name) noexcept {
+    if (m_view.activeDocument() != nullptr &&
+        m_view.activeDocument()->root.isWorkspaceVar() &&
+        m_view.activeDocument()->root.target == var_name) {
         close();
     }
 }
 
-void WorkspaceModal::close() noexcept {
+void InspectorModal::closeTarget(const InspectRoot& root) noexcept {
+    if (m_view.activeDocument() != nullptr && m_view.activeDocument()->root == root) {
+        close();
+    }
+}
+
+void InspectorModal::close() noexcept {
     m_open = false;
     m_fullscreen = false;
     m_view.clear();
 }
 
-void WorkspaceModal::render(
+void InspectorModal::render(
     guikit::Context& ui,
     EngineSession& session,
     PopOutCallback on_popout,
@@ -45,13 +70,13 @@ void WorkspaceModal::render(
     const ModalSurfaceFrame frame = prepareModalSurfaceFrame(ui, m_open, m_fullscreen, modal_busy, can_go_back);
 
     bool pending_popout = false;
-    keel::String popout_root{};
+    InspectRoot popout_root{};
     keel::Array<InspectStep> popout_path{};
     bool pending_open_var_window = false;
     keel::String open_var_window_name{};
 
     if (auto modal = guikit::Modal(ui, m_open, frame.modal_opts)) {
-        WorkspaceViewOptions vopts;
+        InspectorViewOptions vopts;
         vopts.show_title_bar = true;
         vopts.bind_to_window = false;
         vopts.show_var_switcher = true;
@@ -66,14 +91,14 @@ void WorkspaceModal::render(
         vopts.on_popout = [&]() {
             if (const InspectorDocument* doc = m_view.activeDocument()) {
                 pending_popout = true;
-                popout_root = doc->root_name.clone();
+                popout_root = doc->root.clone();
                 popout_path.clear();
                 for (keel::usize i = 0u; i < doc->path.size(); ++i) {
                     popout_path.push_back(doc->path[i].clone());
                 }
             } else if (m_view.isWorkspaceRoot()) {
                 pending_popout = true;
-                popout_root.clear();
+                popout_root = InspectRoot{};
                 popout_path.clear();
             }
         };
@@ -98,10 +123,10 @@ void WorkspaceModal::render(
     finalizeModalSurfaceFrame(ui, frame);
 
     if (pending_open_var_window && on_popout && !open_var_window_name.empty()) {
-        on_popout(open_var_window_name.as_ref(), {});
+        on_popout(InspectRoot::workspaceVar(open_var_window_name.as_ref()), {});
     }
     if (pending_popout && on_popout) {
-        on_popout(popout_root.as_ref(), popout_path.as_ref());
+        on_popout(popout_root, popout_path.as_ref());
         close();
     } else if (!m_open && m_view.hasTarget()) {
         close();

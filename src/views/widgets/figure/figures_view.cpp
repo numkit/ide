@@ -102,7 +102,7 @@ void FiguresView::exportToFile(
                     scene,
                     mapWireExportFormat(fmt),
                     file_path,
-                    &m_host,
+                    m_host,
                     width_px,
                     height_px,
                     focused_ax

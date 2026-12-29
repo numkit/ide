@@ -33,11 +33,14 @@ public:
     using FigureExportCallback = keel::Function<void(keel::u32 req_id, FigureExportResponse)>;
     using PackagesCatalogCallback = keel::Function<void(keel::u32 req_id, PackagesCatalogResponse)>;
     using PackageOpCallback = keel::Function<void(keel::u32 req_id, PackageOpResponse)>;
+    using DataFormatsCallback = keel::Function<void(keel::u32 req_id, DataFormatsResponse)>;
+    using SignalWindowCallback = keel::Function<void(keel::u32 req_id, bool ok, GetSignalWindowResponse, keel::StringRef err)>;
+    using ImportNodeCallback = keel::Function<void(keel::u32 req_id, ImportInspectedNodeResponse)>;
     using SearchPathMutateDelegate = keel::Function<bool(keel::StringRef dir, bool is_add, bool include_subfolders)>;
     using TerminalSubmitDelegate = keel::Function<bool(keel::StringRef code, keel::usize echoed_line_count)>;
     using TerminalActionDelegate = keel::Function<bool()>;
 
-    EngineSession() = default;
+    EngineSession();
     ~EngineSession();
 
     EngineSession(const EngineSession&) = delete;
@@ -169,6 +172,18 @@ public:
         PackageOpCallback on_done,
         bool include_packages_vfs_sync = false
     );
+    keel::u32 requestDataFormats(DataFormatsCallback on_done = {});
+    [[nodiscard]] keel::ArrayRef<WireDataFormatInfo> dataFormats() const noexcept { return m_dataFormats.as_ref(); }
+    [[nodiscard]] keel::u64 dataFormatsRevision() const noexcept { return m_dataFormatsRev; }
+    [[nodiscard]] keel::Optional<const WireDataFormatInfo&> findDataFormatByExtension(keel::StringRef path_or_ext) const noexcept;
+    [[nodiscard]] bool isInspectableDataFile(keel::StringRef path_or_ext) const noexcept;
+    /// Builds a semicolon-separated wildcard dialog pattern (e.g. `"*.mat;*.h5;*.hdf5;*.nde"`)
+    /// from the dynamic `dataFormats()` registry, optionally filtered by `category`.
+    [[nodiscard]] keel::String buildDataFormatsWildcardPattern(
+        keel::Optional<WireDataFormatCategory> category = {}
+    ) const;
+    keel::u32 requestSignalWindow(const GetSignalWindowRequest& req, SignalWindowCallback on_done);
+    keel::u32 importInspectedNode(const ImportInspectedNodeRequest& req, ImportNodeCallback on_done = {});
     void sendNkUiEvent(const WireNkUiEvent& ev);
 
     // ── Session State Queries (UI thread) ───────────────────────────────────
@@ -181,6 +196,12 @@ public:
         return m_connected && (m_debugInFlight || m_debugState.paused || (m_externalExecOverride && m_externalDebugPaused));
     }
     [[nodiscard]] keel::u64 workspaceGeneration() const noexcept { return m_workspaceGen; }
+    [[nodiscard]] keel::u64 evalCompletionGeneration() const noexcept { return m_evalDoneGen; }
+    [[nodiscard]] keel::u64 dataFileWatcherGeneration() const noexcept { return m_dataFileWatchGen; }
+    void notifyDataFilesChanged() noexcept { ++m_dataFileWatchGen; }
+    /// Returns the active content generation for `root`: `workspaceGeneration()` for `WorkspaceVar`,
+    /// or a stat-validated file content generation for `DataFile` (immune to unrelated workspace mutations).
+    [[nodiscard]] keel::u64 inspectTargetGeneration(const InspectRoot& root) const;
     [[nodiscard]] keel::u64 transcriptRevision() const noexcept { return m_console.Revision(); }
     [[nodiscard]] keel::u64 cwdRevision() const noexcept { return m_cwdRev; }
     [[nodiscard]] keel::u64 debugRevision() const noexcept { return m_debugRev; }
@@ -308,6 +329,18 @@ private:
         keel::u32 req_id = 0u;
         PackageOpCallback cb{};
     };
+    struct PendingDataFormats {
+        keel::u32 req_id = 0u;
+        DataFormatsCallback cb{};
+    };
+    struct PendingSignalWindow {
+        keel::u32 req_id = 0u;
+        SignalWindowCallback cb{};
+    };
+    struct PendingImportNode {
+        keel::u32 req_id = 0u;
+        ImportNodeCallback cb{};
+    };
 
     keel::ipc::IpcChannel m_channel{};
     keel::ChildProcess m_child{};
@@ -330,10 +363,22 @@ private:
     EngineTelemetryEvent m_telemetry{};
     keel::u64 m_telemetryRev = 0u;
     keel::u64 m_cwdRev = 0u;
+    struct DataFileStatProbeEntry {
+        keel::String norm_path{};
+        keel::u64 last_probe_token = 0u;
+        keel::u64 file_size = 0u;
+        keel::i64 mtime_ns = 0;
+        bool has_stat = false;
+        keel::u64 content_gen = 1u;
+    };
+
     keel::u64 m_userSearchPathRev = 0u;
     keel::u64 m_searchPathRev = 0u;
     keel::u64 m_debugRev = 0u;
     keel::u64 m_vfsRev = 0u;
+    keel::u64 m_evalDoneGen = 1u;
+    keel::u64 m_dataFileWatchGen = 1u;
+    mutable keel::Array<DataFileStatProbeEntry> m_dataFileProbes{};
     bool m_isolatedWorkerVfs = false;
     VfsSyncTracker m_vfsTracker{};
     keel::u64 m_evalErrorRev = 0u;
@@ -372,6 +417,8 @@ private:
     keel::Array<PushedFigureViewEntry> m_pushedFigureViews{};
     WireNkUiTree m_nkUiTree{};
     keel::u64 m_nkUiTreeRev = 0u;
+    keel::Array<WireDataFormatInfo> m_dataFormats{};
+    keel::u64 m_dataFormatsRev = 0u;
 
     keel::Array<PendingTile> m_pendingTiles{};
     keel::Array<PendingStats> m_pendingStats{};
@@ -387,6 +434,9 @@ private:
     keel::Array<PendingFigureExport> m_pendingFigureExports{};
     keel::Array<PendingPackagesCatalog> m_pendingPackagesCatalogs{};
     keel::Array<PendingPackageOp> m_pendingPackageOps{};
+    keel::Array<PendingDataFormats> m_pendingDataFormats{};
+    keel::Array<PendingSignalWindow> m_pendingSignalWindows{};
+    keel::Array<PendingImportNode> m_pendingImportNodes{};
 };
 
 } // namespace numkit::ide

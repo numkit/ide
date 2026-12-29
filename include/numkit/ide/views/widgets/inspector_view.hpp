@@ -1,6 +1,7 @@
 #pragma once
 
 #include <guikit/context.hpp>
+#include <guikit/core/navigation_history.hpp>
 #include <guikit/core/sizing.hpp>
 #include <guikit/fields/address_bar.hpp>
 #include <guikit/style/state_color.hpp>
@@ -12,14 +13,14 @@
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
 #include <numkit/ide/ide_protocol.hpp>
-#include <guikit/core/navigation_history.hpp>
 #include <numkit/ide/views/widgets/matrix_grid_view.hpp>
+#include <numkit/ide/views/widgets/signal_inspector_view.hpp>
 #include <numkit/ide/views/widgets/struct_inspector_view.hpp>
 #include <numkit/ide/views/widgets/workspace_table_widget.hpp>
 
 namespace numkit::ide {
 
-/// Cached navigable child entry for a struct/cell ancestor segment inside `InspectorDocument`.
+/// Cached navigable child entry for a struct/cell/container ancestor segment inside `InspectorDocument`.
 struct InspectorChildOption {
     keel::String label{};
     keel::String suffix{};
@@ -33,7 +34,7 @@ struct InspectorDepthCache {
     keel::Array<InspectorChildOption> children{};
 };
 
-/// Active variable inspection session rendered inside either `WorkspaceModal` or standalone `numkit_workspace`.
+/// Active variable or data/signal file inspection session rendered inside `InspectorModal` or standalone `numkit_workspace`.
 struct InspectorDocument {
     InspectorDocument() = default;
     ~InspectorDocument() noexcept {
@@ -46,7 +47,7 @@ struct InspectorDocument {
     InspectorDocument& operator=(const InspectorDocument&) = delete;
 
     keel::Arc<bool> alive{keel::make_arc<bool>(true)};
-    keel::String root_name{};
+    InspectRoot root{};
     keel::Array<InspectStep> path{};
     keel::String path_input{};
     keel::Array<InspectorDepthCache> depth_cache{};
@@ -61,10 +62,12 @@ struct InspectorDocument {
 
     MatrixGridView matrix_view{};
     StructInspectorView struct_view{};
+    SignalInspectorView signal_view{};
 
     void resetViewsForTarget() noexcept {
         matrix_view.resetForTarget();
         struct_view.resetForTarget();
+        signal_view.resetForTarget();
     }
 
     void invalidateInspect() noexcept {
@@ -74,12 +77,12 @@ struct InspectorDocument {
     }
 };
 
-/// Host-supplied chrome and action callbacks for `WorkspaceView`.
-struct WorkspaceViewOptions {
+/// Host-supplied chrome and action callbacks for `InspectorView`.
+struct InspectorViewOptions {
     bool show_title_bar = true;          ///< Render top 34 dp title bar (false when OS provides system title bar)
     bool bind_to_window = false;         ///< Bind title bar drag / maximize / OS window controls to host MainWindow
     bool show_var_switcher = true;
-    bool show_popout_button = false;     ///< Embedded modal action: open variable in a standalone window
+    bool show_popout_button = false;     ///< Embedded modal action: open target in a standalone window
     bool show_fullscreen_button = false; ///< Embedded modal action: expand/restore inside the IDE window
     bool show_close_button = false;      ///< Embedded modal action: dismiss modal
     bool is_fullscreen = false;
@@ -95,27 +98,37 @@ struct WorkspaceViewOptions {
     keel::FunctionRef<void()> on_restart_engine{};
 };
 
-/// Shared interactive Workspace & Variable Inspector view (zero host dependency: runs inside both `WorkspaceModal` and `numkit_workspace`).
-class WorkspaceView {
+/// Shared interactive Workspace, Variable, Data File & Signal Inspector view
+/// (zero host dependency: runs inside both `InspectorModal` and standalone `numkit_workspace`).
+class InspectorView {
 public:
-    WorkspaceView() = default;
-    ~WorkspaceView() noexcept {
+    InspectorView() = default;
+    ~InspectorView() noexcept {
         if (m_alive) {
             *m_alive = false;
         }
     }
 
-    WorkspaceView(const WorkspaceView&) = delete;
-    WorkspaceView& operator=(const WorkspaceView&) = delete;
+    InspectorView(const InspectorView&) = delete;
+    InspectorView& operator=(const InspectorView&) = delete;
 
     /// Opens the root Workspace overview table inside the inspector.
     void openWorkspace();
 
-    /// Opens or retargets the inspector onto `root_name` at optional drill-in `path`.
-    void openVariable(keel::StringRef root_name, keel::ArrayRef<InspectStep> path = {});
+    /// Opens or retargets the inspector onto a typed `InspectRoot` (`WorkspaceVar` or `DataFile`) at optional drill-in `path`.
+    void openTarget(const InspectRoot& root, keel::ArrayRef<InspectStep> path = {});
 
-    /// Clears the active document if its root variable matches `root_name`.
-    void closeVariable(keel::StringRef root_name) noexcept;
+    /// Convenience wrapper opening a Workspace variable `var_name` at optional drill-in `path`.
+    void openVariable(keel::StringRef var_name, keel::ArrayRef<InspectStep> path = {});
+
+    /// Convenience wrapper opening an external data or audio file `file_path` at optional drill-in `path`.
+    void openDataFile(keel::StringRef file_path, keel::ArrayRef<InspectStep> path = {});
+
+    /// Clears the active document if its root matches Workspace variable `var_name`.
+    void closeVariable(keel::StringRef var_name) noexcept;
+
+    /// Clears the active document if its root matches `root`.
+    void closeTarget(const InspectRoot& root) noexcept;
 
     /// Clears the active document and Workspace root state.
     void clear() noexcept;
@@ -123,11 +136,11 @@ public:
     /// Navigates one level up in the drill-in breadcrumb path; returns true if popped.
     bool goBack(EngineSession& session);
 
-    /// Renders the complete inspector header, hierarchy path toolbar, slice toolbar, and matrix/struct/workspace body.
+    /// Renders the complete inspector header, hierarchy path toolbar, slice toolbar, and matrix/struct/signal/workspace body.
     void render(
         guikit::Context& ui,
         EngineSession& session,
-        const WorkspaceViewOptions& opts = {}
+        const InspectorViewOptions& opts = {}
     );
 
     [[nodiscard]] bool isWorkspaceRoot() const noexcept { return m_workspaceRootActive && m_doc == nullptr; }
@@ -161,6 +174,7 @@ public:
         m_copySettings = settings;
         if (m_doc != nullptr) {
             m_doc->matrix_view.setCopySettings(m_copySettings);
+            m_doc->signal_view.samplesGrid().setCopySettings(m_copySettings);
         }
     }
 
@@ -170,6 +184,7 @@ public:
         m_statsSettings = settings;
         if (m_doc != nullptr) {
             m_doc->matrix_view.setStatsSettings(m_statsSettings);
+            m_doc->signal_view.samplesGrid().setStatsSettings(m_statsSettings);
         }
     }
 
@@ -182,6 +197,7 @@ public:
         m_colWidthSettings = settings;
         if (m_doc != nullptr) {
             m_doc->matrix_view.setColumnWidthSettings(m_colWidthSettings);
+            m_doc->signal_view.samplesGrid().setColumnWidthSettings(m_colWidthSettings);
         }
     }
 
@@ -194,19 +210,28 @@ public:
     [[nodiscard]] InspectorTableViewMode tableViewMode() const noexcept { return m_tableViewMode; }
     void setTableViewMode(InspectorTableViewMode mode) noexcept { m_tableViewMode = mode; }
 
+    [[nodiscard]] const SignalInspectorSettings& signalSettings() const noexcept { return m_signalSettings; }
+    void setSignalSettings(SignalInspectorSettings settings) noexcept {
+        settings.split_ratio = keel::clamp(settings.split_ratio, 0.15f, 0.85f);
+        m_signalSettings = settings;
+        if (m_doc != nullptr) {
+            m_doc->signal_view.setSettings(m_signalSettings);
+        }
+    }
+
     [[nodiscard]] keel::u32 listColumnsMask() const noexcept { return m_listColsMask; }
     void setListColumnsMask(keel::u32 mask) noexcept {
         m_listColsMask = (mask & kAllVarTableColMask);
     }
 
-    /// Builds window/header title such as `"NumKit Workspace"` or `"NumKit — Workspace (s.arr(2).mat)"`.
+    /// Builds standalone window title (`"NumKit Workspace"` or `"NumKit — Inspector (<target>)"`).
     [[nodiscard]] keel::String buildWindowTitle() const;
 
 private:
     void navigateToWorkspace(bool record_history);
     void navigateToTarget(
         EngineSession* session,
-        keel::StringRef root_name,
+        const InspectRoot& root,
         keel::ArrayRef<InspectStep> path,
         bool record_history
     );
@@ -223,6 +248,12 @@ private:
         const InspectorDocument* doc,
         keel::StringRef query,
         keel::Array<guikit::AddressBarEntry>& out
+    );
+    void triggerImportNodeToWorkspace(
+        guikit::Context& ui,
+        EngineSession& session,
+        const InspectRoot& root,
+        keel::ArrayRef<InspectStep> path
     );
 
     keel::Arc<bool> m_alive{keel::make_arc<bool>(true)};
@@ -241,6 +272,7 @@ private:
     InspectorArrayViewMode m_cellViewMode = InspectorArrayViewMode::Grid;
     InspectorArrayViewMode m_structViewMode = InspectorArrayViewMode::List;
     InspectorTableViewMode m_tableViewMode = InspectorTableViewMode::Data;
+    SignalInspectorSettings m_signalSettings{};
     keel::u32 m_listColsMask = kDefaultInspectorListColMask;
     keel::u32 m_savedListStatsMask = 0u;
 };

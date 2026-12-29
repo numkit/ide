@@ -221,6 +221,75 @@ void parseVarTableColArray(const keel::json::ValueView& arr, keel::u32& out_mask
     out_mask = mask;
 }
 
+[[nodiscard]] keel::StringRef signalModeKey(SignalInspectorMode m) noexcept {
+    switch (m) {
+        case SignalInspectorMode::Spectrogram: return "Spectrogram";
+        case SignalInspectorMode::Waveform:    return "Waveform";
+        case SignalInspectorMode::SamplesGrid: return "Samples";
+        case SignalInspectorMode::Split:
+        default:                               return "Split";
+    }
+}
+
+[[nodiscard]] SignalInspectorMode parseSignalModeKey(keel::StringRef k, SignalInspectorMode fb) noexcept {
+    if (keel::ascii_equals_ignore_case(k, "Spectrogram")) return SignalInspectorMode::Spectrogram;
+    if (keel::ascii_equals_ignore_case(k, "Waveform"))    return SignalInspectorMode::Waveform;
+    if (keel::ascii_equals_ignore_case(k, "Samples") ||
+        keel::ascii_equals_ignore_case(k, "SamplesGrid")) return SignalInspectorMode::SamplesGrid;
+    if (keel::ascii_equals_ignore_case(k, "Split"))       return SignalInspectorMode::Split;
+    return fb;
+}
+
+[[nodiscard]] keel::StringRef fftWindowKey(guikit::FftWindowType wt) noexcept {
+    switch (wt) {
+        case guikit::FftWindowType::Hamming:        return "Hamming";
+        case guikit::FftWindowType::BlackmanHarris: return "BlackmanHarris";
+        case guikit::FftWindowType::Rectangular:    return "Rectangular";
+        case guikit::FftWindowType::Hann:
+        default:                                    return "Hann";
+    }
+}
+
+[[nodiscard]] guikit::FftWindowType parseFftWindowKey(keel::StringRef k, guikit::FftWindowType fb) noexcept {
+    if (keel::ascii_equals_ignore_case(k, "Hamming"))        return guikit::FftWindowType::Hamming;
+    if (keel::ascii_equals_ignore_case(k, "BlackmanHarris") ||
+        keel::ascii_equals_ignore_case(k, "Blackman"))       return guikit::FftWindowType::BlackmanHarris;
+    if (keel::ascii_equals_ignore_case(k, "Rectangular") ||
+        keel::ascii_equals_ignore_case(k, "Rect"))           return guikit::FftWindowType::Rectangular;
+    if (keel::ascii_equals_ignore_case(k, "Hann"))           return guikit::FftWindowType::Hann;
+    return fb;
+}
+
+[[nodiscard]] keel::StringRef colormapKey(guikit::Colormap cm) noexcept {
+    switch (cm) {
+        case guikit::Colormap::Viridis:   return "Viridis";
+        case guikit::Colormap::Turbo:     return "Turbo";
+        case guikit::Colormap::Plasma:    return "Plasma";
+        case guikit::Colormap::Magma:     return "Magma";
+        case guikit::Colormap::Grayscale: return "Grayscale";
+        case guikit::Colormap::Inferno:
+        default:                          return "Inferno";
+    }
+}
+
+[[nodiscard]] guikit::Colormap parseColormapKey(keel::StringRef k, guikit::Colormap fb) noexcept {
+    if (keel::ascii_equals_ignore_case(k, "Viridis"))   return guikit::Colormap::Viridis;
+    if (keel::ascii_equals_ignore_case(k, "Turbo"))     return guikit::Colormap::Turbo;
+    if (keel::ascii_equals_ignore_case(k, "Plasma"))    return guikit::Colormap::Plasma;
+    if (keel::ascii_equals_ignore_case(k, "Magma"))     return guikit::Colormap::Magma;
+    if (keel::ascii_equals_ignore_case(k, "Grayscale")) return guikit::Colormap::Grayscale;
+    if (keel::ascii_equals_ignore_case(k, "Inferno"))   return guikit::Colormap::Inferno;
+    return fb;
+}
+
+[[nodiscard]] keel::u32 sanitizeSavedFftSize(keel::u32 raw, keel::u32 fb) noexcept {
+    static constexpr keel::u32 kValid[6] = {256u, 512u, 1024u, 2048u, 4096u, 8192u};
+    for (keel::usize i = 0u; i < 6u; ++i) {
+        if (kValid[i] == raw) return raw;
+    }
+    return fb;
+}
+
 } // namespace
 
 keel::String defaultIdeSessionFilePath() {
@@ -340,6 +409,23 @@ keel::String serializeIdeSessionJson(const IdeSessionState& state) {
         "inspectorTableViewMode",
         (state.inspector_table_view_mode == InspectorTableViewMode::Columns) ? "Columns" : "Data"
     );
+
+    w.key("inspectorSignal");
+    w.begin_object();
+    w.field("mode", signalModeKey(state.inspector_signal.display_mode));
+    w.field("fftSize", sanitizeSavedFftSize(state.inspector_signal.fft_size, 1024u));
+    w.field("fftWindow", fftWindowKey(state.inspector_signal.fft_window));
+    w.field(
+        "freqScale",
+        (state.inspector_signal.freq_scale == guikit::FrequencyScale::Logarithmic) ? "Logarithmic" : "Linear"
+    );
+    w.field(
+        "ampScale",
+        (state.inspector_signal.amp_scale == guikit::AmplitudeScale::Linear) ? "Linear" : "dBFS"
+    );
+    w.field("colormap", colormapKey(state.inspector_signal.colormap));
+    w.field("splitRatio", keel::clamp(state.inspector_signal.split_ratio, 0.15f, 0.85f));
+    w.end_object();
 
     writeVarTableColArray(w, "workspaceColumns", state.workspace_columns_mask & kAllVarTableColMask);
     writeVarTableColArray(w, "inspectorListColumns", state.inspector_list_columns_mask & kAllVarTableColMask);
@@ -592,6 +678,41 @@ bool parseIdeSessionJson(keel::StringRef json_text, IdeSessionState& out_state) 
             st.inspector_table_view_mode = InspectorTableViewMode::Columns;
         } else if (keel::ascii_equals_ignore_case(*tvm, "Data")) {
             st.inspector_table_view_mode = InspectorTableViewMode::Data;
+        }
+    }
+    if (const keel::json::ValueView isig = root["inspectorSignal"]; isig.is_object()) {
+        if (const auto sm = isig["mode"].as_str(); sm.has_value()) {
+            st.inspector_signal.display_mode = parseSignalModeKey(*sm, st.inspector_signal.display_mode);
+        }
+        st.inspector_signal.fft_size = sanitizeSavedFftSize(
+            isig["fftSize"].u32_or(st.inspector_signal.fft_size),
+            st.inspector_signal.fft_size
+        );
+        if (const auto fw = isig["fftWindow"].as_str(); fw.has_value()) {
+            st.inspector_signal.fft_window = parseFftWindowKey(*fw, st.inspector_signal.fft_window);
+        }
+        if (const auto fs_k = isig["freqScale"].as_str(); fs_k.has_value()) {
+            if (keel::ascii_equals_ignore_case(*fs_k, "Logarithmic") ||
+                keel::ascii_equals_ignore_case(*fs_k, "Log")) {
+                st.inspector_signal.freq_scale = guikit::FrequencyScale::Logarithmic;
+            } else if (keel::ascii_equals_ignore_case(*fs_k, "Linear")) {
+                st.inspector_signal.freq_scale = guikit::FrequencyScale::Linear;
+            }
+        }
+        if (const auto as_k = isig["ampScale"].as_str(); as_k.has_value()) {
+            if (keel::ascii_equals_ignore_case(*as_k, "Linear") ||
+                keel::ascii_equals_ignore_case(*as_k, "Lin")) {
+                st.inspector_signal.amp_scale = guikit::AmplitudeScale::Linear;
+            } else if (keel::ascii_equals_ignore_case(*as_k, "dBFS")) {
+                st.inspector_signal.amp_scale = guikit::AmplitudeScale::dBFS;
+            }
+        }
+        if (const auto cm = isig["colormap"].as_str(); cm.has_value()) {
+            st.inspector_signal.colormap = parseColormapKey(*cm, st.inspector_signal.colormap);
+        }
+        const keel::f32 sr = isig["splitRatio"].f32_or(st.inspector_signal.split_ratio);
+        if (keel::is_finite(keel::as<keel::f64>(sr))) {
+            st.inspector_signal.split_ratio = keel::clamp(sr, 0.15f, 0.85f);
         }
     }
     parseVarTableColArray(root["workspaceColumns"], st.workspace_columns_mask);

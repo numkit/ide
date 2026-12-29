@@ -284,7 +284,7 @@ int main() {
         CHECK(app.workspaceModal().isOpen());
         CHECK(app.workspaceModal().activeDocument() != nullptr);
         if (app.workspaceModal().activeDocument() != nullptr) {
-            CHECK(app.workspaceModal().activeDocument()->root_name == "M");
+            CHECK(app.workspaceModal().activeDocument()->root.target == "M");
         }
         // Close via Escape
         drv.GetContext().OnKeyDown(guikit::Key::Escape);
@@ -367,25 +367,17 @@ int main() {
         app.workspaceModal().view().setStatsSettings({true, kDefaultStatBarMask});
         drv.Settle(2u);
     }
-    // Verify clean layered Workspace modal chrome:
-    // Row 1: TitleBar ("Workspace") -> Row 2: AddressBar ("Workspace > M")
+    // Verify clean layered Inspector modal chrome:
+    // Row 1: TitleBar ("Inspector — M") -> Row 2: AddressBar ("Workspace > M")
     // -> Row 3: Matrix Tools Toolbar ("NOTATION" + "PRECISION") -> Row 4: Recessed Sunken Stats ("min" .. "n").
     {
         const guikit::Rect not_r = drv.GetBounds("NOTATION");
         const guikit::Rect prec_r = drv.GetBounds("PRECISION");
         const guikit::Rect fix_r = drv.GetBounds("fixed");
         const guikit::Rect auto_r = drv.GetBounds("auto");
-        guikit::Rect title_r{};
+        const guikit::Rect title_r = drv.GetBounds("Inspector \xE2\x80\x94 M");
         guikit::Rect ws_crumb_r{};
         const keel::usize ws_hits = drv.CountText("Workspace");
-        for (keel::usize i = 0u; i < ws_hits; ++i) {
-            const guikit::Rect cand = drv.GetBounds("Workspace", i);
-            if (cand.Bottom() < not_r.y && cand.y < 140.0f) {
-                if (title_r.w <= 0.0f || cand.y < title_r.y) {
-                    title_r = cand;
-                }
-            }
-        }
         for (keel::usize i = 0u; i < ws_hits; ++i) {
             const guikit::Rect cand = drv.GetBounds("Workspace", i);
             if (cand.y > title_r.Bottom() && cand.Bottom() < not_r.y) {
@@ -565,7 +557,7 @@ int main() {
         app.workspaceModal().openVariable("u_ed");
         CHECK(pumpUntil(drv, app, [&]() {
             const InspectorDocument* doc = app.workspaceModal().activeDocument();
-            return doc && doc->root_name == "u_ed" && doc->has_data && drv.ContainsText("(1,1) = 42");
+            return doc && doc->root.target == "u_ed" && doc->has_data && drv.ContainsText("(1,1) = 42");
         }));
         {
             const guikit::Rect min_r = drv.GetBounds("min");
@@ -597,7 +589,7 @@ int main() {
         app.workspaceModal().openVariable("s_ed");
         CHECK(pumpUntil(drv, app, [&]() {
             const InspectorDocument* doc = app.workspaceModal().activeDocument();
-            return doc && doc->root_name == "s_ed" && doc->has_data && drv.Exists("5.0000");
+            return doc && doc->root.target == "s_ed" && doc->has_data && drv.Exists("5.0000");
         }));
         realDoubleClick(drv.GetBounds("5.0000").Center());
         if (const InspectorDocument* doc = app.workspaceModal().activeDocument()) {
@@ -616,7 +608,7 @@ int main() {
         app.workspaceModal().openVariable("z_ed");
         CHECK(pumpUntil(drv, app, [&]() {
             const InspectorDocument* doc = app.workspaceModal().activeDocument();
-            return doc && doc->root_name == "z_ed" && doc->has_data && drv.ContainsText("1.0000+2.0000i");
+            return doc && doc->root.target == "z_ed" && doc->has_data && drv.ContainsText("1.0000+2.0000i");
         }));
         realDoubleClick(drv.GetBounds("1.0000+2.0000i").Center());
         if (const InspectorDocument* doc = app.workspaceModal().activeDocument()) {
@@ -633,7 +625,7 @@ int main() {
         app.workspaceModal().openVariable("M");
         CHECK(pumpUntil(drv, app, [&]() {
             const InspectorDocument* doc = app.workspaceModal().activeDocument();
-            return doc && doc->root_name == "M" && doc->has_data && drv.Exists("777.0000");
+            return doc && doc->root.target == "M" && doc->has_data && drv.Exists("777.0000");
         }));
     }
 
@@ -725,7 +717,7 @@ int main() {
         app.workspaceModal().openVariable("P_copy");
         CHECK(pumpUntil(drv, app, [&]() {
             const InspectorDocument* doc = app.workspaceModal().activeDocument();
-            return doc && doc->root_name == "P_copy" && doc->has_data && drv.Exists("3.1416");
+            return doc && doc->root.target == "P_copy" && doc->has_data && drv.Exists("3.1416");
         }));
         CHECK(app.workspaceModal().view().copySettings().format == MatrixCopyFormat::Json);
         CHECK(app.workspaceModal().view().copySettings().precision_mode == MatrixCopyPrecisionMode::Display);
@@ -780,7 +772,7 @@ int main() {
         app.workspaceModal().openVariable("C_code");
         CHECK(pumpUntil(drv, app, [&]() {
             const InspectorDocument* doc = app.workspaceModal().activeDocument();
-            return doc && doc->root_name == "C_code" && doc->has_data && drv.Exists("6.0000");
+            return doc && doc->root.target == "C_code" && doc->has_data && drv.Exists("6.0000");
         }));
         drv.GetContext().SetClipboardText("");
         CHECK(drv.Click("Code"));
@@ -849,7 +841,7 @@ int main() {
         app.workspaceModal().openVariable("Z_code");
         CHECK(pumpUntil(drv, app, [&]() {
             const InspectorDocument* doc = app.workspaceModal().activeDocument();
-            return doc && doc->root_name == "Z_code" && doc->has_data && drv.ContainsText("1.0000+0.0000i");
+            return doc && doc->root.target == "Z_code" && doc->has_data && drv.ContainsText("1.0000+0.0000i");
         }));
         drv.GetContext().SetClipboardText("");
         CHECK(drv.Click("Code"));
@@ -879,7 +871,7 @@ int main() {
         app.workspaceModal().openVariable("M");
         CHECK(pumpUntil(drv, app, [&]() {
             const InspectorDocument* doc = app.workspaceModal().activeDocument();
-            return doc && doc->root_name == "M" && doc->has_data && drv.Exists("777.0000");
+            return doc && doc->root.target == "M" && doc->has_data && drv.Exists("777.0000");
         }));
     }
 
@@ -895,9 +887,9 @@ int main() {
             CHECK(doc != nullptr);
             if (doc) {
                 CHECK(doc->matrix_view.requestExportToFile(
-                    app.session(), "M", {}, doc->inspect_data.self_meta, MatrixExportFormat::Csv, csv_path.as_ref()));
+                    app.session(), InspectRoot::workspaceVar("M"), {}, doc->inspect_data.self_meta, MatrixExportFormat::Csv, csv_path.as_ref()));
                 CHECK(doc->matrix_view.requestExportToFile(
-                    app.session(), "M", {}, doc->inspect_data.self_meta, MatrixExportFormat::NumpyNpy, npy_path.as_ref()));
+                    app.session(), InspectRoot::workspaceVar("M"), {}, doc->inspect_data.self_meta, MatrixExportFormat::NumpyNpy, npy_path.as_ref()));
             }
             CHECK(pumpUntil(drv, app, [&]() {
                 return keel::fs_exists(csv_path.as_ref()) && keel::fs_exists(npy_path.as_ref());
@@ -952,7 +944,7 @@ int main() {
     {
         // Protocol wire round-trip check for SliceSpec
         VarTileRequest treq_in;
-        treq_in.root_name = keel::String::from("V3");
+        treq_in.root = InspectRoot::workspaceVar("V3");
         treq_in.row0 = 0u;
         treq_in.col0 = 0u;
         treq_in.rows = 4u;
@@ -1043,7 +1035,7 @@ int main() {
         CHECK(drv.Exists("48.0000"));
     }
 
-    // ── Test 3b: Multi-client standalone EngineSession::connect + WorkspaceView ─
+    // ── Test 3b: Multi-client standalone EngineSession::connect + InspectorView ─
     {
         bool ep_done = false;
         bool ep_ok = false;
@@ -1064,7 +1056,7 @@ int main() {
             auto conn_res = aux_session.connect(client_ep.as_ref());
             CHECK(conn_res.is_ok());
 
-            WorkspaceView aux_view;
+            InspectorView aux_view;
             aux_view.openVariable("M");
             bool aux_minimized = false;
             bool aux_maximized = false;
@@ -1072,7 +1064,7 @@ int main() {
             guikit::TestDriver aux_drv({1040.0f, 640.0f});
             {
                 guikit::WindowHostService aux_host{};
-                aux_host.getTitle = []() { return keel::String::from("NumKit — Workspace (M)"); };
+                aux_host.getTitle = []() { return keel::String::from("NumKit — Inspector (M)"); };
                 aux_host.isCustomTitleBar = []() { return true; };
                 aux_host.supportsCustomTitleBar = []() { return true; };
                 aux_host.isMaximized = [&aux_maximized]() { return aux_maximized; };
@@ -1108,15 +1100,16 @@ int main() {
             CHECK(aux_loaded);
 
             // Standalone CSD window shares exact same TitleBar -> Unified Toolbar -> Sunken Stats layout as modal,
-            // with fixed left "Workspace" brand (never duplicated "NumKit — Workspace (M)") and working OS window controls.
+            // with dynamic "Inspector — M" header and working OS window controls.
+            CHECK(aux_drv.Exists("Inspector \xE2\x80\x94 M"));
             CHECK(aux_drv.Exists("Workspace"));
-            CHECK(!aux_drv.Exists("NumKit \xE2\x80\x94 Workspace (M)"));
+            CHECK(!aux_drv.Exists("NumKit \xE2\x80\x94 Inspector (M)"));
             CHECK(!aux_drv.Exists("min"));
             CHECK(aux_drv.Click("\xCE\xA3"));
             aux_drv.Settle(2u);
             {
-                const guikit::Rect aux_title_r = aux_drv.GetBounds("Workspace", 0u);
-                const guikit::Rect aux_ws_r = aux_drv.GetBounds("Workspace", 1u);
+                const guikit::Rect aux_title_r = aux_drv.GetBounds("Inspector \xE2\x80\x94 M");
+                const guikit::Rect aux_ws_r = aux_drv.GetBounds("Workspace", 0u);
                 const guikit::Rect aux_not_r = aux_drv.GetBounds("NOTATION");
                 const guikit::Rect aux_prec_r = aux_drv.GetBounds("PRECISION");
                 const guikit::Rect aux_min_r = aux_drv.GetBounds("min");
@@ -1143,7 +1136,7 @@ int main() {
             const keel::u64 ide_gen_before = app.session().workspaceGeneration();
             MutateVarRequest aux_mut;
             aux_mut.kind = MutateKind::SetCellExpr;
-            aux_mut.root_name = keel::String::from("M");
+            aux_mut.root = InspectRoot::workspaceVar("M");
             aux_mut.row = 0u;
             aux_mut.col = 0u;
             aux_mut.new_name = keel::String::from("888");
@@ -1208,7 +1201,7 @@ int main() {
 
     MutateVarRequest add_field;
     add_field.kind = MutateKind::StructAddField;
-    add_field.root_name = keel::String::from("s");
+    add_field.root = InspectRoot::workspaceVar("s");
     add_field.new_name = keel::String::from("extra");
     bool add_done = false;
     bool add_ok = false;
@@ -1232,23 +1225,13 @@ int main() {
     // Double-clicking the embedded modal title bar toggles fullscreen on and back off
     CHECK(!app.workspaceModal().isFullscreen());
     {
-        auto findModalHdr = [&]() -> guikit::Rect {
-            const keel::usize n = drv.CountText("Workspace");
-            for (keel::usize i = 0u; i < n; ++i) {
-                const guikit::Rect cand = drv.GetBounds("Workspace", i);
-                if (cand.y < 140.0f) {
-                    return cand;
-                }
-            }
-            return {};
-        };
-        const guikit::Rect hdr_r = findModalHdr();
+        const guikit::Rect hdr_r = drv.GetBounds("Inspector \xE2\x80\x94 s");
         CHECK(hdr_r.w > 1.0f);
         drv.DoubleClick(hdr_r.Center());
         drv.Settle(2u);
         CHECK(app.workspaceModal().isFullscreen());
 
-        const guikit::Rect hdr_fs_r = findModalHdr();
+        const guikit::Rect hdr_fs_r = drv.GetBounds("Inspector \xE2\x80\x94 s");
         CHECK(hdr_fs_r.w > 1.0f && hdr_fs_r.y < 34.0f);
         drv.DoubleClick(hdr_fs_r.Center());
         drv.Settle(2u);
@@ -3229,22 +3212,22 @@ int main() {
         // ── Scenario 12: AddressBar (WorkingDirBar + Inspector Hierarchy Toolbar + History) ─
         {
             // 12a. parseInspectExpressionPath unit checks
-            keel::String parsed_root;
+            InspectRoot parsed_root;
             keel::Array<InspectStep> parsed_path;
             CHECK(parseInspectExpressionPath("V", parsed_root, parsed_path));
-            CHECK(parsed_root == "V" && parsed_path.empty());
+            CHECK(parsed_root.isWorkspaceVar() && parsed_root.target == "V" && parsed_path.empty());
 
             CHECK(parseInspectExpressionPath(" s.arr(2).mat ", parsed_root, parsed_path));
-            CHECK(parsed_root == "s" && parsed_path.size() == 3u);
+            CHECK(parsed_root.isWorkspaceVar() && parsed_root.target == "s" && parsed_path.size() == 3u);
             if (parsed_path.size() == 3u) {
                 CHECK(parsed_path[0u].kind == StepKind::Field && parsed_path[0u].field_name == "arr");
                 CHECK(parsed_path[1u].kind == StepKind::StructElem && parsed_path[1u].index == 1u);
                 CHECK(parsed_path[2u].kind == StepKind::Field && parsed_path[2u].field_name == "mat");
             }
-            CHECK(formatInspectTargetTitle(parsed_root.as_ref(), parsed_path.as_ref()) == "s.arr(2).mat");
+            CHECK(formatInspectTargetTitle(parsed_root, parsed_path.as_ref()) == "s.arr(2).mat");
 
             CHECK(parseInspectExpressionPath("c{3}.x", parsed_root, parsed_path));
-            CHECK(parsed_root == "c" && parsed_path.size() == 2u);
+            CHECK(parsed_root.isWorkspaceVar() && parsed_root.target == "c" && parsed_path.size() == 2u);
             if (parsed_path.size() == 2u) {
                 CHECK(parsed_path[0u].kind == StepKind::CellElem && parsed_path[0u].index == 2u);
                 CHECK(parsed_path[1u].kind == StepKind::Field && parsed_path[1u].field_name == "x");
@@ -3399,17 +3382,9 @@ int main() {
             CHECK(!drv.ContainsText("Variable:"));
             CHECK(!drv.Exists("NOTATION"));
 
-            // Find Workspace AddressBar row (`Workspace > b_nav`) below Workspace modal HeaderBar
-            guikit::Rect insp_title_r{};
-            {
-                const keel::usize ws_hits = drv.CountText("Workspace");
-                for (keel::usize i = 0u; i < ws_hits; ++i) {
-                    const guikit::Rect cand = drv.GetBounds("Workspace", i);
-                    if (cand.y < 140.0f && (insp_title_r.w <= 0.0f || cand.y < insp_title_r.y)) {
-                        insp_title_r = cand;
-                    }
-                }
-            }
+            // Find Inspector AddressBar row (`Workspace > b_nav`) below Inspector modal HeaderBar ("Inspector — b_nav")
+            const guikit::Rect insp_title_r = drv.GetBounds("Inspector \xE2\x80\x94 b_nav");
+            CHECK(insp_title_r.w > 1.0f);
             guikit::Rect ws_seg_r{};
             const keel::usize ws_hits = drv.CountText("Workspace");
             for (keel::usize i = 0u; i < ws_hits; ++i) {
@@ -3442,7 +3417,7 @@ int main() {
             drv.Click(a_nav_pop_r.Center());
             CHECK(pumpUntil(drv, app, [&]() {
                 const InspectorDocument* doc = app.workspaceModal().activeDocument();
-                return doc && doc->has_data && doc->root_name == "a_nav" &&
+                return doc && doc->has_data && doc->root.target == "a_nav" &&
                        doc->inspect_data.node_kind == InspectNodeKind::MatrixOrScalar &&
                        drv.Exists("7.0000") && drv.Exists("NOTATION");
             }));
@@ -3455,7 +3430,7 @@ int main() {
             drv.Click(b_nav_pop_r.Center());
             CHECK(pumpUntil(drv, app, [&]() {
                 const InspectorDocument* doc = app.workspaceModal().activeDocument();
-                return doc && doc->has_data && doc->root_name == "b_nav" &&
+                return doc && doc->has_data && doc->root.target == "b_nav" &&
                        doc->inspect_data.node_kind == InspectNodeKind::StructScalar;
             }));
 
@@ -3532,7 +3507,7 @@ int main() {
             app.workspaceModal().openVariable("a_nav");
             CHECK(pumpUntil(drv, app, [&]() {
                 const InspectorDocument* doc = app.workspaceModal().activeDocument();
-                return doc && doc->has_data && doc->root_name == "a_nav";
+                return doc && doc->has_data && doc->root.target == "a_nav";
             }));
             drv.Click({s_seg_r.Right() + 180.0f, ws_seg_r.Center().y});
             drv.Settle(2u);
@@ -3549,7 +3524,7 @@ int main() {
             drv.PressKey(guikit::Key::Enter);
             CHECK(pumpUntil(drv, app, [&]() {
                 const InspectorDocument* doc = app.workspaceModal().activeDocument();
-                return doc && doc->has_data && doc->root_name == "b_nav" &&
+                return doc && doc->has_data && doc->root.target == "b_nav" &&
                        doc->path.size() == 2u &&
                        doc->path[1u].kind == StepKind::StructElem && doc->path[1u].index == 1u &&
                        doc->inspect_data.node_kind == InspectNodeKind::StructScalar;
@@ -3622,7 +3597,7 @@ int main() {
             app.workspaceModal().openVariable("c_tb");
             CHECK(pumpUntil(drv, app, [&]() {
                 const InspectorDocument* doc = app.workspaceModal().activeDocument();
-                return doc && doc->has_data && doc->root_name == "c_tb" &&
+                return doc && doc->has_data && doc->root.target == "c_tb" &&
                        doc->inspect_data.node_kind == InspectNodeKind::CellArray &&
                        drv.Exists("Grid") && drv.Exists("List") &&
                        drv.Exists("Fit") && drv.ContainsText("a_very_long");
@@ -3847,7 +3822,7 @@ int main() {
             app.workspaceModal().openVariable("c_tb");
             CHECK(pumpUntil(drv, app, [&]() {
                 const InspectorDocument* doc = app.workspaceModal().activeDocument();
-                return doc && doc->has_data && doc->root_name == "c_tb" &&
+                return doc && doc->has_data && doc->root.target == "c_tb" &&
                        drv.Exists("Index") && drv.Exists("Columns") && !drv.Exists("Fit");
             }));
             CHECK(app.captureSessionState(nullptr).inspector_cell_view_mode == InspectorCellViewMode::List);
@@ -3864,7 +3839,7 @@ int main() {
             app.workspaceModal().openVariable("m_tb");
             CHECK(pumpUntil(drv, app, [&]() {
                 const InspectorDocument* doc = app.workspaceModal().activeDocument();
-                return doc && doc->has_data && doc->root_name == "m_tb" &&
+                return doc && doc->has_data && doc->root.target == "m_tb" &&
                        doc->inspect_data.node_kind == InspectNodeKind::MatrixOrScalar &&
                        drv.Exists("1.2500") && drv.Exists("Fit");
             }));
@@ -4185,7 +4160,7 @@ int main() {
 
             // Request explicit Full stats on sp_mat: verify exact O(nnz log nnz) median & mode = 0
             VarStatsRequest sp_sreq;
-            sp_sreq.root_name = keel::String::from("sp_mat");
+            sp_sreq.root = InspectRoot::workspaceVar("sp_mat");
             sp_sreq.scope = VarStatsScope::Full;
             bool sp_stats_done = false;
             bool sp_stats_ok = false;
@@ -4364,7 +4339,7 @@ int main() {
 
             // Verify table tile contents, RowNames, cell_flags, and CSV header export
             VarTileRequest treq;
-            treq.root_name = keel::String::from("t_data");
+            treq.root = InspectRoot::workspaceVar("t_data");
             treq.row0 = 0u;
             treq.col0 = 0u;
             treq.rows = 4u;
@@ -4477,7 +4452,7 @@ int main() {
             {
                 MutateVarRequest mr1;
                 mr1.kind = MutateKind::SetCellExpr;
-                mr1.root_name = keel::String::from("t_data");
+                mr1.root = InspectRoot::workspaceVar("t_data");
                 mr1.row = 1u;
                 mr1.col = 2u;
                 mr1.new_name = keel::String::from("42.5");
@@ -4492,7 +4467,7 @@ int main() {
 
                 MutateVarRequest mr2;
                 mr2.kind = MutateKind::SetCellExpr;
-                mr2.root_name = keel::String::from("t_data");
+                mr2.root = InspectRoot::workspaceVar("t_data");
                 mr2.row = 1u;
                 mr2.col = 1u;
                 mr2.new_name = keel::String::from("'Beta2'");
@@ -4571,7 +4546,7 @@ int main() {
                 CHECK(tt_doc->inspect_data.table_columns[1u].name == "TempC");
             }
             VarTileRequest tt_treq;
-            tt_treq.root_name = keel::String::from("tt_data");
+            tt_treq.root = InspectRoot::workspaceVar("tt_data");
             tt_treq.row0 = 0u;
             tt_treq.col0 = 0u;
             tt_treq.rows = 4u;
@@ -5302,21 +5277,12 @@ int main() {
             app.workspaceModal().openVariable("ws_page_str");
             CHECK(pumpUntil(drv, app, [&]() {
                 const InspectorDocument* doc = app.workspaceModal().activeDocument();
-                return doc && doc->has_data && doc->root_name == "ws_page_str";
+                return doc && doc->has_data && doc->root.target == "ws_page_str";
             }));
             CHECK(app.workspaceModal().isOpen());
             CHECK(!app.workspaceModal().view().isWorkspaceRoot());
 
-            guikit::Rect insp_title_r{};
-            {
-                const keel::usize ws_hits = drv.CountText("Workspace");
-                for (keel::usize i = 0u; i < ws_hits; ++i) {
-                    const guikit::Rect cand = drv.GetBounds("Workspace", i);
-                    if (cand.y < 140.0f && (insp_title_r.w <= 0.0f || cand.y < insp_title_r.y)) {
-                        insp_title_r = cand;
-                    }
-                }
-            }
+            const guikit::Rect insp_title_r = drv.GetBounds("Inspector \xE2\x80\x94 ws_page_str");
             CHECK(insp_title_r.w > 1.0f);
             auto findInspWsCrumb = [&]() -> guikit::Rect {
                 const keel::usize hits = drv.CountText("Workspace");
@@ -5397,7 +5363,7 @@ int main() {
             CHECK(pumpUntil(drv, app, [&]() {
                 const InspectorDocument* doc = app.workspaceModal().activeDocument();
                 return !app.workspaceModal().view().isWorkspaceRoot() &&
-                       doc && doc->has_data && doc->root_name == "ws_page_mat" &&
+                       doc && doc->has_data && doc->root.target == "ws_page_mat" &&
                        drv.Exists("40.0000");
             }));
 
@@ -5420,7 +5386,7 @@ int main() {
             CHECK(pumpUntil(drv, app, [&]() {
                 const InspectorDocument* doc = app.workspaceModal().activeDocument();
                 return !app.workspaceModal().view().isWorkspaceRoot() &&
-                       doc && doc->has_data && doc->root_name == "ws_page_mat";
+                       doc && doc->has_data && doc->root.target == "ws_page_mat";
             }));
 
             drv.Click({insp_fwd_cx, ws_crumb2.Center().y});
@@ -6494,8 +6460,8 @@ int main() {
                         insp_comp.poll(IdeCompanionClientCallbacks{
                             .on_sync_state = [&](const IdeCompanionSyncSnapshot&) { insp_synced = true; },
                             .on_focus_window = [&]() { ++insp_focuses; },
-                            .on_navigate_workspace = [&](keel::StringRef vn, keel::StringRef) {
-                                nav_insp_var = keel::String::from(vn);
+                            .on_navigate_workspace = [&](const InspectRoot& root, keel::StringRef) {
+                                nav_insp_var = root.target.clone();
                             }
                         });
                     };
@@ -7532,13 +7498,13 @@ int main() {
                 CHECK(fv_drv.ContainsText(kFakeMetrics));
             }
 
-            // WorkspaceView (root table): static hint removed, metrics rendered
+            // InspectorView (root table): static hint removed, metrics rendered
             {
-                WorkspaceView wv;
+                InspectorView wv;
                 wv.openWorkspace();
                 guikit::TestDriver wv_drv({1280.0f, 360.0f});
                 wv_drv.Mount([&](guikit::Context& ui) {
-                    WorkspaceViewOptions vopts;
+                    InspectorViewOptions vopts;
                     vopts.show_title_bar = false;
                     vopts.window_metrics_text = kFakeMetrics;
                     wv.render(ui, stub_sess, vopts);
@@ -7966,7 +7932,7 @@ int main() {
         fit_app.workspaceModal().openVariable("L_fit");
         CHECK(pumpUntil(fit_drv, fit_app, [&]() {
             const InspectorDocument* doc = fit_app.workspaceModal().activeDocument();
-            return doc && doc->has_data && doc->root_name == "L_fit" &&
+            return doc && doc->has_data && doc->root.target == "L_fit" &&
                    fit_drv.Exists("1234567.8901") && fit_drv.Exists("Fit");
         }, 5000ULL));
 
@@ -8072,7 +8038,7 @@ int main() {
             fit_app.workspaceModal().openVariable("S_fit");
             CHECK(pumpUntil(fit_drv, fit_app, [&]() {
                 const InspectorDocument* doc = fit_app.workspaceModal().activeDocument();
-                return doc && doc->has_data && doc->root_name == "S_fit" &&
+                return doc && doc->has_data && doc->root.target == "S_fit" &&
                        fit_drv.Exists("123456789.1234") && fit_drv.Exists("Fit");
             }, 5000ULL));
 
@@ -8121,7 +8087,7 @@ int main() {
             fit_app.workspaceModal().openVariable("sa_fit");
             CHECK(pumpUntil(fit_drv, fit_app, [&]() {
                 const InspectorDocument* doc = fit_app.workspaceModal().activeDocument();
-                return doc && doc->has_data && doc->root_name == "sa_fit" &&
+                return doc && doc->has_data && doc->root.target == "sa_fit" &&
                        doc->inspect_data.node_kind == InspectNodeKind::StructArray &&
                        fit_drv.Exists("tag");
             }, 5000ULL));
@@ -9933,66 +9899,119 @@ int main() {
         l_app.session().stop();
     }
 
-    // ── Scenario 46: Native HDF5/NDE `h5://` path round-trips, load commands & E2E openFile ──
+    // ── Scenario 46: Unified Data & Signal Inspector (`file://`, `.nde`, `.mat`, `.wav` E2E) ──
     {
-        keel::println("[TEST] Scenario 46: Native HDF5/NDE h5:// path formatters and E2E openFile...");
-        CHECK(isHdf5FileExtension(".nde"));
-        CHECK(isHdf5FileExtension(".H5"));
-        CHECK(isHdf5FileExtension(".hdf5"));
-        CHECK(!isHdf5FileExtension(".mat"));
-        CHECK(!isHdf5FileExtension(".m"));
+        keel::println("[TEST] Scenario 46: Unified Data & Signal Inspector (file://, .nde, .mat, .wav)...");
 
-        // 1. Canonical formatInspectTargetTitle / parseInspectExpressionPath round-trip
-        keel::Array<InspectStep> path;
-        path.push_back(InspectStep{StepKind::Field, 0u, keel::String::from("/Public")});
-        path.push_back(InspectStep{StepKind::Field, 0u, keel::String::from("/Setup")});
-        path.push_back(InspectStep{StepKind::Field, 0u, keel::String::from("@json:Setup")});
-        path.push_back(InspectStep{StepKind::Field, 0u, keel::String::from("groups")});
-        path.push_back(InspectStep{StepKind::CellElem, 1u, {}});
-        path.push_back(InspectStep{StepKind::Field, 0u, keel::String::from("datasets")});
-        path.push_back(InspectStep{StepKind::StructElem, 0u, {}});
-        const keel::String root = makeHdf5InspectRoot("C:\\Data\\my file;v1%2.nde");
-        const keel::String canon = formatInspectTargetTitle(root.as_ref(), path.as_ref());
-        CHECK(canon == "h5://C:/Data/my file;v1%2.nde#/Public/Setup#@json:Setup.groups{2}.datasets(1)");
+        // 1. Canonical formatInspectTargetTitle / parseInspectExpressionPath round-trips across all 6 StepKinds
+        {
+            keel::Array<InspectStep> path;
+            path.push_back(InspectStep{StepKind::ChildNode, 0u, keel::String::from("Public")});
+            path.push_back(InspectStep{StepKind::ChildNode, 0u, keel::String::from("Setup")});
+            path.push_back(InspectStep{StepKind::DecodedView, 0u, keel::String::from("Setup")});
+            path.push_back(InspectStep{StepKind::Attribute, 0u, keel::String::from("unit")});
+            path.push_back(InspectStep{StepKind::Field, 0u, keel::String::from("groups")});
+            path.push_back(InspectStep{StepKind::CellElem, 1u, {}});
+            path.push_back(InspectStep{StepKind::Field, 0u, keel::String::from("datasets")});
+            path.push_back(InspectStep{StepKind::StructElem, 0u, {}});
+            const InspectRoot root = InspectRoot::dataFile("C:\\Data\\my file;v1%2.nde");
+            const keel::String canon = formatInspectTargetTitle(root, path.as_ref());
+            CHECK(canon == "file://C:/Data/my file;v1%2.nde#/Public/Setup$Setup@unit.groups{2}.datasets(1)");
 
-        keel::String parsed_root;
-        keel::Array<InspectStep> parsed_path;
-        CHECK(parseInspectExpressionPath(canon.as_ref(), parsed_root, parsed_path));
-        CHECK(parsed_root == root);
-        CHECK(parsed_path.size() == path.size());
-        CHECK(formatInspectTargetTitle(parsed_root.as_ref(), parsed_path.as_ref()) == canon);
+            InspectRoot parsed_root;
+            keel::Array<InspectStep> parsed_path;
+            CHECK(parseInspectExpressionPath(canon.as_ref(), parsed_root, parsed_path));
+            CHECK(parsed_root.isDataFile());
+            CHECK(parsed_root.target == "C:/Data/my file;v1%2.nde");
+            CHECK(parsed_path.size() == path.size());
+            CHECK(formatInspectTargetTitle(parsed_root, parsed_path.as_ref()) == canon);
 
-        // 2. Lossless encodeInspectPath / decodeInspectPath with `;` and `%`
-        keel::Array<InspectStep> enc_test;
-        enc_test.push_back(InspectStep{StepKind::Field, 0u, keel::String::from("/a;b%c")});
-        const keel::Array<InspectStep> dec_test = decodeInspectPath(encodeInspectPath(enc_test.as_ref()).as_ref());
-        CHECK(dec_test.size() == 1u);
-        if (dec_test.size() == 1u) {
-            CHECK(dec_test[0u].field_name == "/a;b%c");
+            // MAT variable inside file:// root
+            keel::Array<InspectStep> mat_steps;
+            mat_steps.push_back(InspectStep{StepKind::Field, 0u, keel::String::from("S")});
+            mat_steps.push_back(InspectStep{StepKind::Field, 0u, keel::String::from("arr")});
+            mat_steps.push_back(InspectStep{StepKind::StructElem, 1u, {}});
+            const InspectRoot mat_root = InspectRoot::dataFile("C:/Data/sample.mat");
+            const keel::String mat_canon = formatInspectTargetTitle(mat_root, mat_steps.as_ref());
+            CHECK(mat_canon == "file://C:/Data/sample.mat#S.arr(2)");
+            InspectRoot mat_parsed_root;
+            keel::Array<InspectStep> mat_parsed_steps;
+            CHECK(parseInspectExpressionPath(mat_canon.as_ref(), mat_parsed_root, mat_parsed_steps));
+            CHECK(mat_parsed_root == mat_root);
+            CHECK(mat_parsed_steps.size() == 3u);
+
+            // Lossless encodeInspectPath / decodeInspectPath across all StepKinds with `;` and `%`
+            keel::Array<InspectStep> enc_test = keel::Array<InspectStep>();
+            enc_test.push_back(InspectStep{StepKind::ChildNode, 0u, keel::String::from("a;b%c")});
+            enc_test.push_back(InspectStep{StepKind::Attribute, 0u, keel::String::from("u;v")});
+            enc_test.push_back(InspectStep{StepKind::DecodedView, 0u, keel::String::from("Setup")});
+            enc_test.push_back(InspectStep{StepKind::Field, 0u, keel::String::from("fld")});
+            enc_test.push_back(InspectStep{StepKind::StructElem, 2u, {}});
+            enc_test.push_back(InspectStep{StepKind::CellElem, 4u, {}});
+            const keel::Array<InspectStep> dec_test = decodeInspectPath(encodeInspectPath(enc_test.as_ref()).as_ref());
+            CHECK(dec_test.size() == enc_test.size());
+            if (dec_test.size() == enc_test.size()) {
+                CHECK(dec_test[0u].kind == StepKind::ChildNode && dec_test[0u].field_name == "a;b%c");
+                CHECK(dec_test[1u].kind == StepKind::Attribute && dec_test[1u].field_name == "u;v");
+                CHECK(dec_test[2u].kind == StepKind::DecodedView && dec_test[2u].field_name == "Setup");
+                CHECK(dec_test[3u].kind == StepKind::Field && dec_test[3u].field_name == "fld");
+                CHECK(dec_test[4u].kind == StepKind::StructElem && dec_test[4u].index == 2u);
+                CHECK(dec_test[5u].kind == StepKind::CellElem && dec_test[5u].index == 4u);
+            }
         }
 
-        // 3. Generated Workspace load commands
-        keel::String dest_var;
-        const keel::String cmd_root = buildHdf5LoadToWorkspaceCommand("h5://C:/a.nde", {}, dest_var);
-        CHECK(cmd_root == "a_info = h5info('C:/a.nde');");
-        CHECK(dest_var == "a_info");
-
-        keel::Array<InspectStep> jpath;
-        jpath.push_back(InspectStep{StepKind::Field, 0u, keel::String::from("@json:Properties")});
-        const keel::String cmd_json = buildHdf5LoadToWorkspaceCommand("h5://C:/a.nde", jpath.as_ref(), dest_var);
-        CHECK(cmd_json == "Properties = jsondecode(char(h5read('C:/a.nde', '/Properties')));");
-
-        keel::Array<InspectStep> gpath;
-        gpath.push_back(InspectStep{StepKind::Field, 0u, keel::String::from("/Public")});
-        const keel::String cmd_grp = buildHdf5LoadToWorkspaceCommand("h5://C:/a.nde", gpath.as_ref(), dest_var, true);
-        CHECK(cmd_grp == "Public_info = h5info('C:/a.nde', '/Public');");
-        CHECK(dest_var == "Public_info");
-
-        // 4. E2E openFile on synthetic .nde file opens WorkspaceModal on h5:// root and lists HDF5 entries
-        auto tmp_dir_res = keel::fs_create_temp_dir("numkit_ide_open_nde_");
+        // 2. Live E2E openFile & format discovery across `.nde`, `.mat`, and 2-channel PCM `.wav`
+        auto tmp_dir_res = keel::fs_create_temp_dir("numkit_ide_unified_insp_");
         CHECK(tmp_dir_res.is_ok());
         const keel::String tmp_dir = keel::path_normalize(tmp_dir_res.value());
         const keel::String nde_path = keel::path_normalize(keel::path_join(tmp_dir.as_ref(), "demo.nde"));
+        const keel::String mat_path = keel::path_normalize(keel::path_join(tmp_dir.as_ref(), "sample.mat"));
+        const keel::String wav_path = keel::path_normalize(keel::path_join(tmp_dir.as_ref(), "stereo_test.wav"));
+
+        // Build deterministic 2-channel 48 kHz 16-bit PCM WAV (2048 frames: 1 kHz on L, 4 kHz on R)
+        {
+            constexpr keel::u32 kFrames = 2048u;
+            constexpr keel::u32 kCh = 2u;
+            constexpr keel::u32 kRate = 48000u;
+            constexpr keel::u32 kDataBytes = kFrames * kCh * 2u;
+            keel::Array<keel::u8> wav;
+            wav.reserve(44u + kDataBytes);
+            auto pushTag = [&](const char (&tag)[5]) {
+                for (keel::usize i = 0u; i < 4u; ++i) wav.push_back(keel::as<keel::u8>(tag[i]));
+            };
+            auto pushU16 = [&](keel::u16 v) {
+                wav.push_back(keel::as<keel::u8>(v & 0xFFu));
+                wav.push_back(keel::as<keel::u8>((v >> 8u) & 0xFFu));
+            };
+            auto pushU32 = [&](keel::u32 v) {
+                wav.push_back(keel::as<keel::u8>(v & 0xFFu));
+                wav.push_back(keel::as<keel::u8>((v >> 8u) & 0xFFu));
+                wav.push_back(keel::as<keel::u8>((v >> 16u) & 0xFFu));
+                wav.push_back(keel::as<keel::u8>((v >> 24u) & 0xFFu));
+            };
+            pushTag("RIFF");
+            pushU32(36u + kDataBytes);
+            pushTag("WAVE");
+            pushTag("fmt ");
+            pushU32(16u);
+            pushU16(1u); // PCM
+            pushU16(keel::as<keel::u16>(kCh));
+            pushU32(kRate);
+            pushU32(kRate * kCh * 2u);
+            pushU16(keel::as<keel::u16>(kCh * 2u));
+            pushU16(16u);
+            pushTag("data");
+            pushU32(kDataBytes);
+            constexpr keel::f64 kTwoPi = 6.28318530717958647692;
+            for (keel::u32 f = 0u; f < kFrames; ++f) {
+                const keel::f64 t = keel::as<keel::f64>(f) / keel::as<keel::f64>(kRate);
+                const keel::i16 s_l = keel::as<keel::i16>(18000.0 * keel::sin(kTwoPi * 1000.0 * t));
+                const keel::i16 s_r = keel::as<keel::i16>(14000.0 * keel::sin(kTwoPi * 4000.0 * t));
+                pushU16(keel::as<keel::u16>(s_l));
+                pushU16(keel::as<keel::u16>(s_r));
+            }
+            CHECK(keel::fs_write_file(wav_path.as_ref(), wav.as_ref()).is_ok());
+        }
 
         IdeApp h_app;
         CHECK(h_app.startEngine(numkit_exe.as_ref()));
@@ -10001,22 +10020,157 @@ int main() {
         h_drv.Mount([&](guikit::Context& ui) {
             h_app.render(ui, nullptr, "Headless Test");
         }, 2u);
-        CHECK(pumpUntil(h_drv, h_app, [&]() { return h_app.session().isConnected(); }, 8000ULL));
+        CHECK(pumpUntil(h_drv, h_app, [&]() {
+            return h_app.session().isConnected() && !h_app.session().dataFormats().empty();
+        }, 8000ULL));
+
+        // Verify dynamic data format table & wildcard dialog patterns reported by engine worker
+        CHECK(h_app.session().isInspectableDataFile("a.nde"));
+        CHECK(h_app.session().isInspectableDataFile("a.H5"));
+        CHECK(h_app.session().isInspectableDataFile("a.hdf5"));
+        CHECK(h_app.session().isInspectableDataFile("a.mat"));
+        CHECK(h_app.session().isInspectableDataFile("a.wav"));
+        CHECK(h_app.session().isInspectableDataFile("a.flac"));
+        CHECK(h_app.session().isInspectableDataFile("a.mp3"));
+        CHECK(!h_app.session().isInspectableDataFile("a.m"));
+        {
+            const keel::String cont_pat = h_app.session().buildDataFormatsWildcardPattern(
+                WireDataFormatCategory::Container
+            );
+            const keel::String sig_pat = h_app.session().buildDataFormatsWildcardPattern(
+                WireDataFormatCategory::Signal
+            );
+            CHECK(cont_pat.contains("*.mat") && cont_pat.contains("*.nde") && !cont_pat.contains("*.wav"));
+            CHECK(sig_pat.contains("*.wav") && sig_pat.contains("*.flac") && !sig_pat.contains("*.mat"));
+        }
 
         keel::discard(h_app.session().eval(
-            keel::format("h5create('{}', '/Public/Sig', [4 3], 'Datatype', 'double'); h5write('{}', '/Public/Sig', ones(4, 3));",
-                         nde_path, nde_path).as_ref(), true));
+            keel::format(
+                "h5create('{}', '/Public/Sig', [4 3], 'Datatype', 'double'); "
+                "h5write('{}', '/Public/Sig', ones(4, 3)); "
+                "MatA = reshape(1:12, 3, 4); MatS = struct('gain', 2.5); "
+                "save('{}', 'MatA', 'MatS'); clear MatA MatS;",
+                nde_path, nde_path, mat_path
+            ).as_ref(),
+            true
+        ));
         CHECK(pumpUntil(h_drv, h_app, [&]() { return !h_app.session().isBusy(); }, 8000ULL));
 
+        // 2a. Open `.nde` -> opens InspectorModal with "Inspector — demo.nde", clean "Public" entry (no '/'), no fake Workspace crumb
         CHECK(h_app.openFile(nde_path.as_ref()));
-        CHECK(h_app.workspaceModal().isOpen());
-        CHECK(pumpUntil(h_drv, h_app, [&]() { return h_drv.Exists("/Public"); }, 8000ULL));
+        CHECK(h_app.inspectorModal().isOpen());
+        CHECK(pumpUntil(h_drv, h_app, [&]() {
+            return h_drv.Exists("Inspector \xE2\x80\x94 demo.nde") && h_drv.Exists("Public");
+        }, 8000ULL));
+        CHECK(!h_drv.Exists("/Public"));
         CHECK(h_drv.Exists("demo.nde"));
         CHECK(h_drv.Exists("Load to Workspace"));
         CHECK(h_drv.Exists("Sort: Name"));
         CHECK(!h_drv.Exists("Sort: Field"));
 
-        h_app.workspaceModal().close();
+        // 2b. Open `.mat` -> streaming TOC lists `MatA` & `MatS` without loading into Workspace; "Load All to Workspace" imports them!
+        CHECK(h_app.openFile(mat_path.as_ref()));
+        CHECK(pumpUntil(h_drv, h_app, [&]() {
+            return h_drv.Exists("Inspector \xE2\x80\x94 sample.mat") &&
+                   h_drv.Exists("MatA") && h_drv.Exists("MatS");
+        }, 8000ULL));
+        CHECK(h_drv.Exists("Sort: Variable"));
+        CHECK(h_drv.Exists("Load All to Workspace"));
+        {
+            const auto ws_before = h_app.session().workspace();
+            bool polluted = false;
+            for (keel::usize i = 0u; i < ws_before.size(); ++i) {
+                if (ws_before[i].name == "MatA" || ws_before[i].name == "MatS") polluted = true;
+            }
+            CHECK(!polluted);
+        }
+        CHECK(h_drv.Click("Load All to Workspace"));
+        CHECK(pumpUntil(h_drv, h_app, [&]() {
+            bool has_a = false;
+            bool has_s = false;
+            const auto ws = h_app.session().workspace();
+            for (keel::usize i = 0u; i < ws.size(); ++i) {
+                if (ws[i].name == "MatA") has_a = true;
+                if (ws[i].name == "MatS") has_s = true;
+            }
+            return has_a && has_s;
+        }, 8000ULL));
+
+        // 2c. Open 2-channel `.wav` -> opens SignalInspectorView ("Inspector — stereo_test.wav"), renders All Stacked + Samples + imports!
+        CHECK(h_app.openFile(wav_path.as_ref()));
+        CHECK(pumpUntil(h_drv, h_app, [&]() {
+            const InspectorDocument* doc = h_app.inspectorModal().activeDocument();
+            return doc && doc->has_data &&
+                   doc->inspect_data.node_kind == InspectNodeKind::Signal &&
+                   h_drv.Exists("Inspector \xE2\x80\x94 stereo_test.wav") &&
+                   h_drv.Exists("All Stacked") &&
+                   h_drv.Exists("Split") &&
+                   h_drv.Exists("Samples");
+        }, 8000ULL));
+        // Switch SignalInspectorView to Samples grid and verify 2048x2 samples table renders, then back to Split
+        CHECK(h_drv.Click("Samples"));
+        CHECK(pumpUntil(h_drv, h_app, [&]() {
+            return h_drv.ContainsText("2048x2");
+        }, 8000ULL));
+        CHECK(h_drv.Click("Split"));
+        h_drv.Settle(3u);
+
+        // Import audio signal into Workspace via RPC -> creates `stereo_test` (2048x2) and `stereo_test_Fs` (48000)
+        // WITHOUT invalidating `DataFile` content generation or dropping the loaded signal window!
+        const keel::u64 file_gen_before = h_app.session().inspectTargetGeneration(
+            InspectRoot::dataFile(wav_path.as_ref())
+        );
+        const keel::u64 ws_gen_before = h_app.session().workspaceGeneration();
+        bool wav_import_ok = false;
+        ImportInspectedNodeRequest wav_imp{};
+        wav_imp.root = InspectRoot::dataFile(wav_path.as_ref());
+        keel::discard(h_app.session().importInspectedNode(wav_imp, [&](keel::u32, ImportInspectedNodeResponse ir) {
+            wav_import_ok = ir.ok && ir.imported_vars.size() == 2u;
+        }));
+        CHECK(pumpUntil(h_drv, h_app, [&]() {
+            if (!wav_import_ok) return false;
+            bool has_sig = false;
+            bool has_fs = false;
+            const auto ws = h_app.session().workspace();
+            for (keel::usize i = 0u; i < ws.size(); ++i) {
+                if (ws[i].name == "stereo_test") has_sig = true;
+                if (ws[i].name == "stereo_test_Fs" && ws[i].preview == "48000") has_fs = true;
+            }
+            return has_sig && has_fs;
+        }, 8000ULL));
+        CHECK(h_app.session().workspaceGeneration() > ws_gen_before);
+        CHECK(h_app.session().inspectTargetGeneration(InspectRoot::dataFile(wav_path.as_ref())) == file_gen_before);
+        if (const InspectorDocument* doc = h_app.inspectorModal().activeDocument()) {
+            CHECK(doc->signal_view.hasLoadedWindow());
+        }
+
+        // Verify SignalInspectorSettings persist across switching files (`demo.nde` -> `stereo_test.wav`) & JSON round-trip
+        {
+            const SignalInspectorSettings custom_sig{
+                .display_mode = SignalInspectorMode::Spectrogram,
+                .fft_size = 4096u,
+                .fft_window = guikit::FftWindowType::BlackmanHarris,
+                .freq_scale = guikit::FrequencyScale::Logarithmic,
+                .amp_scale = guikit::AmplitudeScale::Linear,
+                .colormap = guikit::Colormap::Viridis,
+                .split_ratio = 0.62f
+            };
+            h_app.inspectorModal().view().setSignalSettings(custom_sig);
+            CHECK(h_app.openFile(nde_path.as_ref()));
+            h_drv.Settle(2u);
+            CHECK(h_app.openFile(wav_path.as_ref()));
+            h_drv.Settle(2u);
+            if (const InspectorDocument* doc = h_app.inspectorModal().activeDocument()) {
+                CHECK(doc->signal_view.settings() == custom_sig);
+            }
+            const IdeSessionState sig_snap = h_app.captureSessionState(nullptr);
+            CHECK(sig_snap.inspector_signal == custom_sig);
+            IdeSessionState sig_parsed{};
+            CHECK(parseIdeSessionJson(serializeIdeSessionJson(sig_snap).as_ref(), sig_parsed));
+            CHECK(sig_parsed.inspector_signal == custom_sig);
+        }
+
+        h_app.inspectorModal().close();
         h_app.session().stop();
         keel::discard(keel::fs_remove_all(tmp_dir.as_ref()));
     }

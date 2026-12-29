@@ -298,44 +298,30 @@ void pageToSliceSubs(
     keel::ArrayRef<keel::u64> dims
 ) noexcept;
 
-/// Returns `true` for supported HDF5-based data file extensions (`.h5`, `.hdf5`, `.nde`).
-[[nodiscard]] bool isHdf5FileExtension(keel::StringRef ext) noexcept;
-
-/// Builds a canonical virtual inspector root (`h5://<normalized_file_path>`) for an HDF5/NDE file.
-[[nodiscard]] keel::String makeHdf5InspectRoot(keel::StringRef file_path);
-
-/// Serializes drill-in `InspectStep` sequence into `"f:arr;e:1;f:mat"` CLI/IPC format.
+/// Serializes drill-in `InspectStep` sequence into `"f:arr;e:1;n:Public;d:Setup"` CLI/IPC format.
 [[nodiscard]] keel::String encodeInspectPath(keel::ArrayRef<InspectStep> path);
 
-/// Parses `"f:arr;e:1;f:mat"` back into `InspectStep` sequence.
+/// Parses `"f:arr;e:1;n:Public;d:Setup"` back into `InspectStep` sequence.
 [[nodiscard]] keel::Array<InspectStep> decodeInspectPath(keel::StringRef encoded);
 
-/// Builds canonical inspector expression target such as `"V"`, `"s.arr(2).mat"`, or `"h5://C:/a.nde#/Public/Setup#@json:Setup"`.
+/// Builds canonical inspector expression target such as `"V"`, `"s.arr(2).mat"`,
+/// `"file://C:/a.mat#S.arr(2)"`, or `"file://C:/a.nde#/Public$Setup.groups{2}"`.
 [[nodiscard]] keel::String formatInspectTargetTitle(
-    keel::StringRef root_name,
+    const InspectRoot& root,
     keel::ArrayRef<InspectStep> path
 );
 
-/// Builds a concise window/display title (`<basename>` or `<basename> — /Public/Groups/0` for `h5://` roots).
+/// Builds a concise window/display title (`<var>` or `<basename>` / `<basename> — /Public$Setup` for data files).
 [[nodiscard]] keel::String formatInspectDisplayTitle(
-    keel::StringRef root_name,
+    const InspectRoot& root,
     keel::ArrayRef<InspectStep> path
 );
 
-/// Generates a script command that loads the addressed HDF5 group/dataset/JSON/attribute into Workspace,
-/// returning the destination variable name in `out_var_name`. Returns empty string if `root_name` is not `h5://`.
-[[nodiscard]] keel::String buildHdf5LoadToWorkspaceCommand(
-    keel::StringRef root_name,
-    keel::ArrayRef<InspectStep> path,
-    keel::String& out_var_name,
-    bool target_is_group = false
-);
-
-/// Parses an inspector expression path such as `"V"`, `"s.arr(2).mat"`, `"c{1}.x"`, or `"h5://..."`
-/// into `out_root` and 0-based `out_path` steps. Returns `false` on malformed syntax.
+/// Parses an inspector expression path such as `"V"`, `"s.arr(2).mat"`, `"c{1}.x"`, or `"file://C:/a.nde#/Public$Setup"`
+/// into typed `out_root` and 0-based `out_path` steps. Returns `false` on malformed syntax.
 [[nodiscard]] bool parseInspectExpressionPath(
     keel::StringRef expr,
-    keel::String& out_root,
+    InspectRoot& out_root,
     keel::Array<InspectStep>& out_path
 );
 

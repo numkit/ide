@@ -1155,7 +1155,7 @@ bool IdeCompanionServer::focusFiguresWindow(keel::i32 fig_id, keel::i32 axes_id,
     return false;
 }
 
-bool IdeCompanionServer::focusWorkspaceWindow(keel::StringRef var_name, keel::StringRef encoded_path) {
+bool IdeCompanionServer::focusWorkspaceWindow(const InspectRoot& root, keel::StringRef encoded_path) {
     acceptPendingClients(/*force=*/true);
 
     for (keel::usize i = m_clients.size(); i > 0u; --i) {
@@ -1165,7 +1165,8 @@ bool IdeCompanionServer::focusWorkspaceWindow(keel::StringRef var_name, keel::St
         }
 
         keel::ipc::WireWriter nw;
-        nw.write_str(var_name);
+        nw.write_u8(keel::to_underlying(root.kind));
+        nw.write_str(root.target.as_ref());
         nw.write_str(encoded_path);
         if (const auto nf = nw.finish_frame(keel::to_underlying(IdeCompanionMsg::NavigateWorkspace)); nf.is_ok()) {
             if (slot.channel.send(nf.value()).is_err()) {
@@ -1389,10 +1390,16 @@ void IdeCompanionClient::poll(const IdeCompanionClientCallbacks& cb) {
                 break;
             }
             case IdeCompanionMsg::NavigateWorkspace: {
-                const auto vn = r.read_str();
+                const auto rk = r.read_u8();
+                const auto rt = r.read_str();
                 const auto ep = r.read_str();
-                if (vn.is_ok() && ep.is_ok() && cb.on_navigate_workspace) {
-                    cb.on_navigate_workspace(*vn, *ep);
+                if (rk.is_ok() && rt.is_ok() && ep.is_ok() && cb.on_navigate_workspace) {
+                    InspectRoot root{};
+                    root.kind = (*rk == keel::to_underlying(InspectRootKind::DataFile))
+                        ? InspectRootKind::DataFile
+                        : InspectRootKind::WorkspaceVar;
+                    root.target = keel::String::from(*rt);
+                    cb.on_navigate_workspace(root, *ep);
                 }
                 break;
             }

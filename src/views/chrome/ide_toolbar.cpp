@@ -52,18 +52,34 @@ void IdeToolbar::render(
                 }
                 if (host_caps.native_file_dialogs) {
                     if (file.Item("Open...", {.action = guikit::KeyAction::Open, .icon = guikit::Icon::Edit()})) {
-                        const guikit::FileDialogFilter filters[5] = {
-                            {.name = "NumKit Files", .pattern = "*.m;*.nk;*.mat;*.h5;*.hdf5;*.nde"},
-                            {.name = "Scripts", .pattern = "*.m;*.nk"},
-                            {.name = "HDF5 & NDE Data", .pattern = "*.h5;*.hdf5;*.nde"},
-                            {.name = "MAT Data", .pattern = "*.mat"},
-                            {.name = "All Files", .pattern = "*.*"}
-                        };
+                        const keel::String all_data_pat = session.buildDataFormatsWildcardPattern();
+                        const keel::String container_pat = session.buildDataFormatsWildcardPattern(
+                            WireDataFormatCategory::Container
+                        );
+                        const keel::String signal_pat = session.buildDataFormatsWildcardPattern(
+                            WireDataFormatCategory::Signal
+                        );
+                        const keel::String numkit_all_pat = all_data_pat.empty()
+                            ? keel::String::from("*.m;*.nk")
+                            : keel::format("*.m;*.nk;{}", all_data_pat);
+
+                        keel::SmallArray<guikit::FileDialogFilter, 6> filters;
+                        filters.push_back({.name = "NumKit Files", .pattern = numkit_all_pat.as_ref()});
+                        filters.push_back({.name = "Scripts", .pattern = "*.m;*.nk"});
+                        if (!container_pat.empty()) {
+                            filters.push_back({.name = "Data Containers", .pattern = container_pat.as_ref()});
+                        }
+                        if (!signal_pat.empty()) {
+                            filters.push_back({.name = "Audio & Signal Files", .pattern = signal_pat.as_ref()});
+                        }
+                        filters.push_back({.name = "Text & CSV", .pattern = "*.csv;*.json;*.txt;*.md"});
+                        filters.push_back({.name = "All Files", .pattern = "*.*"});
+
                         guikit::FileDialogOptions fopts;
                         fopts.kind = guikit::FileDialogKind::OpenFile;
                         fopts.title = "Open File";
                         fopts.defaultPath = session.cwd();
-                        fopts.filters = keel::ArrayRef<guikit::FileDialogFilter>(filters, 5u);
+                        fopts.filters = filters.as_ref();
                         if (host.showFileDialog) {
                             const guikit::FileDialogResult sel = guikit::ShowOpenFileDialog(ui, fopts);
                             if (sel.accepted && !sel.paths.empty() && cb.on_open_script) {

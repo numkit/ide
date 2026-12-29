@@ -1729,7 +1729,7 @@ void ScriptEditorPanel::renderDocument(
         ed_opts.showDebugToolbar = paused_in_doc;
         ed_opts.diagnostics = gui_diags.as_ref();
         ed_opts.debugVariables = dbg_vars.as_ref();
-        ed_opts.controller = &doc.controller;
+        ed_opts.controller = doc.controller;
         ed_opts.zoom = m_editorZoom;
         ed_opts.size = guikit::UiSize::Sm;
         ed_opts.width = guikit::SizeMode::Stretch;

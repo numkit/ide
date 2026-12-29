@@ -12,6 +12,7 @@
 #include <keel/string.h>
 #include <keel/sync.h>
 #include <keel/thread.h>
+#include <numkit/ide/ide_protocol.hpp>
 
 namespace numkit::ide {
 
@@ -273,9 +274,9 @@ public:
     /// root `Figures` gallery (`overview == true`) and brings it to the foreground.
     bool focusFiguresWindow(keel::i32 fig_id = -1, keel::i32 axes_id = -1, bool overview = false);
 
-    /// Reuses an existing connected `numkit_workspace` companion window: navigates it to `(var_name, encoded_path)`
-    /// (or root `Workspace` when `var_name` is empty) and brings it to the foreground.
-    bool focusWorkspaceWindow(keel::StringRef var_name = {}, keel::StringRef encoded_path = {});
+    /// Reuses an existing connected `numkit_workspace` companion window: navigates it to `(root, encoded_path)`
+    /// (or root `Workspace` when `root.empty()`) and brings it to the foreground.
+    bool focusWorkspaceWindow(const InspectRoot& root = {}, keel::StringRef encoded_path = {});
 
     /// Reuses an existing connected `numkit_terminal` companion window and brings it to the foreground.
     bool focusTerminalWindow();
@@ -322,7 +323,7 @@ struct IdeCompanionClientCallbacks {
     keel::Function<void()> on_focus_window{};
     keel::Function<void(keel::StringRef dir)> on_cwd_changed{};
     keel::Function<void(keel::i32 fig_id, keel::i32 axes_id, bool overview)> on_navigate_figures{};
-    keel::Function<void(keel::StringRef var_name, keel::StringRef encoded_path)> on_navigate_workspace{};
+    keel::Function<void(const InspectRoot& root, keel::StringRef encoded_path)> on_navigate_workspace{};
     keel::Function<void(keel::ArrayRef<keel::String> recent_dirs)> on_recent_dirs_changed{};
     keel::Function<void(keel::ArrayRef<keel::String> paths)> on_user_search_paths_changed{};
 };

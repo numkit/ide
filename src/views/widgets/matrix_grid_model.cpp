@@ -3,6 +3,7 @@
 #include <guikit/text/text_util.hpp>
 #include <keel/bits.h>
 #include <keel/format.h>
+#include <keel/fs.h>
 #include <keel/hash.h>
 #include <keel/math.h>
 #include <keel/memory.h>
@@ -545,7 +546,7 @@ guikit::DataGridOptions buildBaseDataGridOptions(
 void requestVisibleTiles(
     EngineSession& session,
     MatrixGridState& st,
-    keel::StringRef root_name,
+    const InspectRoot& root,
     keel::ArrayRef<InspectStep> path,
     const SliceSpec& slice,
     keel::u64 slice_key,
@@ -576,7 +577,7 @@ void requestVisibleTiles(
             }
 
             VarTileRequest req;
-            req.root_name = keel::String::from(root_name);
+            req.root = root.clone();
             req.path.reserve(path.size());
             for (keel::usize i = 0u; i < path.size(); ++i) {
                 req.path.push_back(path[i].clone());
@@ -620,7 +621,7 @@ void copyMatrixOrSelection(
     guikit::Context& ui,
     EngineSession& session,
     MatrixGridState& st,
-    keel::StringRef root_name,
+    const InspectRoot& root,
     keel::ArrayRef<InspectStep> path,
     WireDType dtype,
     const SliceSpec& slice,
@@ -691,7 +692,7 @@ void copyMatrixOrSelection(
     }
 
     VarTileRequest req;
-    req.root_name = keel::String::from(root_name);
+    req.root = root.clone();
     req.path.reserve(path.size());
     for (keel::usize i = 0u; i < path.size(); ++i) {
         req.path.push_back(path[i].clone());
@@ -743,7 +744,7 @@ void copyMatrixOrSelection(
 void submitCellMutation(
     EngineSession& session,
     MatrixGridState& st,
-    keel::StringRef root_name,
+    const InspectRoot& root,
     keel::ArrayRef<InspectStep> path,
     const SliceSpec& slice,
     keel::u64 page,
@@ -751,9 +752,12 @@ void submitCellMutation(
     keel::u64 col,
     keel::StringRef expr
 ) {
+    if (root.isDataFile()) {
+        return;
+    }
     MutateVarRequest mreq;
     mreq.kind = MutateKind::SetCellExpr;
-    mreq.root_name = keel::String::from(root_name);
+    mreq.root = root.clone();
     mreq.path.reserve(path.size());
     for (keel::usize i = 0u; i < path.size(); ++i) {
         mreq.path.push_back(path[i].clone());
@@ -914,7 +918,7 @@ void MatrixGridView::setTableMeta(const InspectPathResponse& inspect) {
 
 bool MatrixGridView::requestExportToFile(
     EngineSession& session,
-    keel::StringRef root_name,
+    const InspectRoot& root,
     keel::ArrayRef<InspectStep> path,
     const WorkspaceVarEntry& meta,
     MatrixExportFormat fmt,
@@ -942,7 +946,7 @@ bool MatrixGridView::requestExportToFile(
     }
 
     VarTileRequest req;
-    req.root_name = keel::String::from(root_name);
+    req.root = root.clone();
     req.path.reserve(path.size());
     for (keel::usize i = 0u; i < path.size(); ++i) {
         req.path.push_back(path[i].clone());
@@ -957,7 +961,10 @@ bool MatrixGridView::requestExportToFile(
     keel::Arc<bool> alive = m_state.alive;
     State* st_ptr = &m_state;
     keel::String dest_path = keel::String::from(file_path);
-    keel::String var_copy = keel::String::from(root_name);
+    const keel::StringRef stem_lbl = root.isDataFile()
+        ? keel::path_stem(root.target.as_ref())
+        : root.target.as_ref();
+    keel::String var_copy = keel::String::from(stem_lbl.empty() ? keel::StringRef("data") : stem_lbl);
     WorkspaceVarEntry meta_copy = meta.clone();
     keel::Array<TableColumnMeta> export_cols = matrix_grid_detail::cloneTableColMeta(m_state, 0u, total_cols);
 
@@ -994,7 +1001,7 @@ bool MatrixGridView::requestExportToFile(
 
 void MatrixGridView::prepareFrame(
     EngineSession& session,
-    keel::StringRef root_name,
+    const InspectRoot& root,
     keel::ArrayRef<InspectStep> path,
     const WorkspaceVarEntry& meta
 ) {
@@ -1013,9 +1020,9 @@ void MatrixGridView::prepareFrame(
     matrix_grid_detail::resolveSliceShape(st, meta, total_rows, total_cols, total_slices);
 
     const keel::u64 slice_key = hash_slice_spec(st.slice);
-    const keel::u64 ws_gen = session.workspaceGeneration();
-    if (st.synced_generation != ws_gen) {
-        st.synced_generation = ws_gen;
+    const keel::u64 target_gen = session.inspectTargetGeneration(root);
+    if (st.synced_generation != target_gen) {
+        st.synced_generation = target_gen;
         st.cache.invalidateAll();
         ++st.stats_req_seq;
         st.stats_fetched_key = State::kInvalidSliceKey;
@@ -1065,7 +1072,7 @@ void MatrixGridView::prepareFrame(
             st.stats_pending_scope = required_stats_scope;
             const keel::u64 req_seq = ++st.stats_req_seq;
             VarStatsRequest sreq;
-            sreq.root_name = keel::String::from(root_name);
+            sreq.root = root.clone();
             sreq.path.reserve(path.size());
             for (keel::usize i = 0u; i < path.size(); ++i) {
                 sreq.path.push_back(path[i].clone());

@@ -41,6 +41,8 @@ set(GUIKIT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(GUIKIT_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(GUIKIT_PLOT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(GUIKIT_PLOT_INSTALL OFF CACHE BOOL "" FORCE)
+set(GUIKIT_SIGNAL_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(GUIKIT_SIGNAL_INSTALL OFF CACHE BOOL "" FORCE)
 set(GUIKIT_TEXT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(GUIKIT_TEXT_USE_FREETYPE OFF CACHE BOOL "" FORCE)
 set(GUIKIT_NATIVE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -81,11 +83,12 @@ endforeach()
 
 # ── 2. GuiKit Core, Text & Native Backends (text must precede native!) ──────
 foreach(_gk_spec IN ITEMS
-    "guikit|guikit::core|../../../guikit/bundle/guikit|../../guikit/bundle/guikit|../../guikit/guikit|https://github.com/guikit/guikit.git|76fc44afce9a80d73f095ba2a6e975288012e411"
+    "guikit|guikit::core|../../../guikit/bundle/guikit|../../guikit/bundle/guikit|../../guikit/guikit|https://github.com/guikit/guikit.git|f04eb6508362be5b69edfff2318a940fedeb3d4a"
     "guikit_text|guikit::text|../../../guikit/bundle/text|../../guikit/bundle/text|../../guikit/text|https://github.com/guikit/text.git|71d75663344fefc41d72f0576abc63491c8d6676"
-    "guikit_plot|guikit::plot|../../../guikit/bundle/plot|../../guikit/bundle/plot|../../guikit/plot|https://github.com/guikit/plot.git|46ebc61da138861afef186d24392a3bda93a5725"
-    "guikit_gl|guikit::gl|../../../guikit/bundle/gl|../../guikit/bundle/gl|../../guikit/gl|https://github.com/guikit/gl.git|6da677efbffe65e5cb7a48298a957d5fa022fe8b"
-    "guikit_native|guikit::native|../../../guikit/bundle/native|../../guikit/bundle/native|../../guikit/native|https://github.com/guikit/native.git|3a611fa2fbae3e341a10884e410511a729c02b0f"
+    "guikit_plot|guikit::plot|../../../guikit/bundle/plot|../../guikit/bundle/plot|../../guikit/plot|https://github.com/guikit/plot.git|b12513022386a3a93124a5e26ba088d305d39b4e"
+    "guikit_signal|guikit::signal|../../../guikit/bundle/signal|../../guikit/bundle/signal|../../guikit/signal|https://github.com/guikit/signal.git|b530e2296ffba94aff6efb2073242fb1bbf611f5"
+    "guikit_gl|guikit::gl|../../../guikit/bundle/gl|../../guikit/bundle/gl|../../guikit/gl|https://github.com/guikit/gl.git|58d229061d1336456378fa03b5988af058cf96b3"
+    "guikit_native|guikit::native|../../../guikit/bundle/native|../../guikit/bundle/native|../../guikit/native|https://github.com/guikit/native.git|a8f2a2d26be87ab81308de17efa7fce7a35e6f85"
 )
     string(REPLACE "|" ";" _parts "${_gk_spec}")
     list(GET _parts 0 _name)
@@ -147,14 +150,15 @@ set(NUMKIT_IDE_CORE_SOURCES
     src/views/widgets/var_table_columns.cpp
     src/views/widgets/workspace_table_widget.cpp
     src/views/widgets/struct_inspector_view.cpp
-    src/views/widgets/workspace_view.cpp
+    src/views/widgets/signal_inspector_view.cpp
+    src/views/widgets/inspector_view.cpp
     src/views/widgets/figure/engine_figure_host.cpp
     src/views/widgets/figure/figures_gallery_widget.cpp
     src/views/widgets/figure/figures_view.cpp
     src/views/widgets/terminal_console_widget.cpp
     src/views/widgets/terminal_view.cpp
     src/views/modals/filesystem_modal.cpp
-    src/views/modals/workspace_modal.cpp
+    src/views/modals/inspector_modal.cpp
     src/views/modals/figures_modal.cpp
     src/views/modals/terminal_modal.cpp
     src/views/modals/examples_gallery_modal.cpp
@@ -193,6 +197,7 @@ target_link_libraries(numkit_ide_core
     PUBLIC
         guikit::core
         guikit::plot
+        guikit::signal
         keel::ipc
         keel::keel
 )

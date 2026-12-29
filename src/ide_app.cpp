@@ -37,19 +37,6 @@ namespace {
     return (dir_norm.back() == '/') || (file_norm[dir_norm.size()] == '/');
 }
 
-[[nodiscard]] keel::String escapeSingleQuoteIde(keel::StringRef s) {
-    keel::String out;
-    out.reserve(s.size() + 4u);
-    for (keel::usize i = 0u; i < s.size(); ++i) {
-        if (s[i] == '\'') {
-            out.append("''");
-        } else {
-            out.push_back(s[i]);
-        }
-    }
-    return out;
-}
-
 } // namespace
 
 IdeApp::IdeApp() {
@@ -208,7 +195,7 @@ void IdeApp::toggleDockEdge(guikit::DockSide side) {
 void IdeApp::syncWorkspaceStatsScope() noexcept {
     const bool ws_visible = m_showWorkspace && !m_layout.IsPanelCollapsed("workspace");
     const VarStatsScope panel_scope = ws_visible ? m_workspace.requiredStatsScope() : VarStatsScope::None;
-    const VarStatsScope modal_scope = m_workspaceModal.requiredWorkspaceStatsScope();
+    const VarStatsScope modal_scope = m_inspectorModal.requiredWorkspaceStatsScope();
     const VarStatsScope combined =
         (keel::to_underlying(modal_scope) > keel::to_underlying(panel_scope)) ? modal_scope : panel_scope;
     m_session.setWorkspaceStatsScope(combined);
@@ -282,18 +269,25 @@ keel::u64 IdeApp::computeSessionDirtyHash() const noexcept {
         keel::round_i32(m_uiScale * 100.0f),
         keel::round_i32(m_editor.editorZoom() * 100.0f),
         keel::round_i32(m_terminal.terminalZoom() * 100.0f),
-        keel::to_underlying(m_workspaceModal.view().copySettings().format),
-        keel::to_underlying(m_workspaceModal.view().copySettings().precision_mode),
-        m_workspaceModal.view().copySettings().custom_precision,
-        m_workspaceModal.view().statsSettings().visible,
-        m_workspaceModal.view().statsSettings().mask,
-        m_workspaceModal.view().columnWidthSettings().numeric_chars,
-        m_workspaceModal.view().columnWidthSettings().cell_chars,
-        keel::to_underlying(m_workspaceModal.view().cellViewMode()),
-        keel::to_underlying(m_workspaceModal.view().structViewMode()),
-        keel::to_underlying(m_workspaceModal.view().tableViewMode()),
+        keel::to_underlying(m_inspectorModal.view().copySettings().format),
+        keel::to_underlying(m_inspectorModal.view().copySettings().precision_mode),
+        m_inspectorModal.view().copySettings().custom_precision,
+        m_inspectorModal.view().statsSettings().visible,
+        m_inspectorModal.view().statsSettings().mask,
+        m_inspectorModal.view().columnWidthSettings().numeric_chars,
+        m_inspectorModal.view().columnWidthSettings().cell_chars,
+        keel::to_underlying(m_inspectorModal.view().cellViewMode()),
+        keel::to_underlying(m_inspectorModal.view().structViewMode()),
+        keel::to_underlying(m_inspectorModal.view().tableViewMode()),
+        keel::to_underlying(m_inspectorModal.view().signalSettings().display_mode),
+        m_inspectorModal.view().signalSettings().fft_size,
+        keel::to_underlying(m_inspectorModal.view().signalSettings().fft_window),
+        keel::to_underlying(m_inspectorModal.view().signalSettings().freq_scale),
+        keel::to_underlying(m_inspectorModal.view().signalSettings().amp_scale),
+        keel::to_underlying(m_inspectorModal.view().signalSettings().colormap),
+        keel::round_i32(m_inspectorModal.view().signalSettings().split_ratio * 1000.0f),
         m_workspace.columnsMask(),
-        m_workspaceModal.view().listColumnsMask(),
+        m_inspectorModal.view().listColumnsMask(),
         keel::to_underlying(m_workspaceMode),
         keel::to_underlying(m_figuresMode),
         keel::to_underlying(m_filesystemMode),
@@ -377,14 +371,15 @@ IdeSessionState IdeApp::captureSessionState(const guikit::MainWindow* window) co
         : m_uiScale;
     st.editor_zoom = m_editor.editorZoom();
     st.terminal_zoom = m_terminal.terminalZoom();
-    st.inspector_copy = m_workspaceModal.view().copySettings();
-    st.inspector_stats = m_workspaceModal.view().statsSettings();
-    st.inspector_col_widths = m_workspaceModal.view().columnWidthSettings();
-    st.inspector_cell_view_mode = m_workspaceModal.view().cellViewMode();
-    st.inspector_struct_view_mode = m_workspaceModal.view().structViewMode();
-    st.inspector_table_view_mode = m_workspaceModal.view().tableViewMode();
+    st.inspector_copy = m_inspectorModal.view().copySettings();
+    st.inspector_stats = m_inspectorModal.view().statsSettings();
+    st.inspector_col_widths = m_inspectorModal.view().columnWidthSettings();
+    st.inspector_cell_view_mode = m_inspectorModal.view().cellViewMode();
+    st.inspector_struct_view_mode = m_inspectorModal.view().structViewMode();
+    st.inspector_table_view_mode = m_inspectorModal.view().tableViewMode();
+    st.inspector_signal = m_inspectorModal.view().signalSettings();
     st.workspace_columns_mask = m_workspace.columnsMask();
-    st.inspector_list_columns_mask = m_workspaceModal.view().listColumnsMask();
+    st.inspector_list_columns_mask = m_inspectorModal.view().listColumnsMask();
     st.workspace_mode = m_workspaceMode;
     st.figures_mode = m_figuresMode;
     st.filesystem_mode = m_filesystemMode;
@@ -470,14 +465,15 @@ void IdeApp::applySessionState(const IdeSessionState& state) {
     m_editor.setEditorZoom(state.editor_zoom);
     m_session.consoleBuffer().SetZoom(state.terminal_zoom);
     m_terminal.setTerminalZoom(state.terminal_zoom);
-    m_workspaceModal.view().setCopySettings(state.inspector_copy);
-    m_workspaceModal.view().setStatsSettings(state.inspector_stats);
-    m_workspaceModal.view().setColumnWidthSettings(state.inspector_col_widths);
-    m_workspaceModal.view().setCellViewMode(state.inspector_cell_view_mode);
-    m_workspaceModal.view().setStructViewMode(state.inspector_struct_view_mode);
-    m_workspaceModal.view().setTableViewMode(state.inspector_table_view_mode);
+    m_inspectorModal.view().setCopySettings(state.inspector_copy);
+    m_inspectorModal.view().setStatsSettings(state.inspector_stats);
+    m_inspectorModal.view().setColumnWidthSettings(state.inspector_col_widths);
+    m_inspectorModal.view().setCellViewMode(state.inspector_cell_view_mode);
+    m_inspectorModal.view().setStructViewMode(state.inspector_struct_view_mode);
+    m_inspectorModal.view().setTableViewMode(state.inspector_table_view_mode);
+    m_inspectorModal.view().setSignalSettings(state.inspector_signal);
     m_workspace.setColumnsMask(state.workspace_columns_mask);
-    m_workspaceModal.view().setListColumnsMask(state.inspector_list_columns_mask);
+    m_inspectorModal.view().setListColumnsMask(state.inspector_list_columns_mask);
 
     m_workspaceMode = state.workspace_mode;
     m_figuresMode = state.figures_mode;
@@ -822,21 +818,21 @@ void IdeApp::pollCompanionServer(guikit::Context& ui, guikit::MainWindow* window
                 allowWindowForegroundTransfer();
                 keel::discard(m_companion.focusFiguresWindow(fid, aid, ov));
             } else if (role == IdeCompanionRole::Workspace && m_hasPendingWorkspaceNav) {
-                const keel::String vname = keel::move(m_pendingWorkspaceVar);
+                const InspectRoot proot = keel::move(m_pendingWorkspaceRoot);
                 const keel::String vpath = keel::move(m_pendingWorkspacePath);
                 m_hasPendingWorkspaceNav = false;
-                m_pendingWorkspaceVar.clear();
+                m_pendingWorkspaceRoot = InspectRoot{};
                 m_pendingWorkspacePath.clear();
                 allowWindowForegroundTransfer();
-                keel::discard(m_companion.focusWorkspaceWindow(vname.as_ref(), vpath.as_ref()));
+                keel::discard(m_companion.focusWorkspaceWindow(proot, vpath.as_ref()));
             } else if (role == IdeCompanionRole::Terminal) {
                 pushTerminalFullSnapshotToClient(client_id);
             }
         },
         .on_open_file = [this, &ui, window](keel::StringRef path, keel::u32 line, keel::u32 col) {
-            const keel::StringRef ext = keel::path_extension(path);
+            const bool is_data = m_session.isInspectableDataFile(path);
             if (openFile(path, line, col)) {
-                if (window != nullptr && (!isHdf5FileExtension(ext) || m_workspaceMode == IdeSurfaceMode::ModalDialog)) {
+                if (window != nullptr && (!is_data || effectiveWorkspaceMode() == IdeSurfaceMode::ModalDialog)) {
                     window->Focus();
                 }
                 ui.RequestRepaint(2);
@@ -850,6 +846,7 @@ void IdeApp::pollCompanionServer(guikit::Context& ui, guikit::MainWindow* window
             }
         },
         .on_fs_mutated = [this, &ui](keel::StringRef) {
+            m_session.notifyDataFilesChanged();
             m_filesystem.refresh();
             m_filesystemModal.refresh();
             ui.RequestRepaint(2);
@@ -1051,7 +1048,7 @@ void IdeApp::reapFinishedCompanions() noexcept {
 void IdeApp::spawnWorkspaceWithEndpoint(
     keel::StringRef workspace_exe,
     keel::StringRef endpoint,
-    keel::StringRef var_name,
+    const InspectRoot& root,
     keel::ArrayRef<InspectStep> path
 ) {
     ensureCompanionServerStarted();
@@ -1063,9 +1060,11 @@ void IdeApp::spawnWorkspaceWithEndpoint(
         owned_args.push_back(keel::String::from("--ide-connect"));
         owned_args.push_back(keel::String::from(m_companion.endpoint()));
     }
-    if (!var_name.empty()) {
-        owned_args.push_back(keel::String::from("--var"));
-        owned_args.push_back(keel::String::from(var_name));
+    if (!root.empty()) {
+        owned_args.push_back(keel::String::from("--root-kind"));
+        owned_args.push_back(keel::String::from(root.isDataFile() ? "file" : "workspace"));
+        owned_args.push_back(keel::String::from("--target"));
+        owned_args.push_back(root.target.clone());
     }
     const keel::String encoded_path = encodeInspectPath(path);
     if (!encoded_path.empty()) {
@@ -1090,23 +1089,23 @@ void IdeApp::spawnWorkspaceWithEndpoint(
     if (child_res.is_ok()) {
         m_companion.notifyExpectingClient();
         m_workspaceChildren.push_back(keel::move(child_res.value()));
-    } else if (var_name.empty()) {
-        m_workspaceModal.openWorkspace();
+    } else if (root.empty()) {
+        m_inspectorModal.openWorkspace();
     } else {
-        m_workspaceModal.openVariable(var_name, path);
+        m_inspectorModal.openTarget(root, path);
     }
 }
 
-bool IdeApp::openWorkspaceWindow(
-    keel::StringRef var_name,
+bool IdeApp::openInspectorWindow(
+    const InspectRoot& root,
     keel::ArrayRef<InspectStep> path,
     bool allow_reuse
 ) {
     if (!m_caps.companion_windows) {
-        if (var_name.empty()) {
-            m_workspaceModal.openWorkspace();
+        if (root.empty()) {
+            m_inspectorModal.openWorkspace();
         } else {
-            m_workspaceModal.openVariable(var_name, path);
+            m_inspectorModal.openTarget(root, path);
         }
         return false;
     }
@@ -1120,12 +1119,12 @@ bool IdeApp::openWorkspaceWindow(
     if (allow_reuse) {
         const keel::String encoded_path = encodeInspectPath(path);
         allowWindowForegroundTransfer();
-        if (m_companion.focusWorkspaceWindow(var_name, encoded_path.as_ref())) {
+        if (m_companion.focusWorkspaceWindow(root, encoded_path.as_ref())) {
             return true;
         }
         if (!m_workspaceChildren.empty()) {
             m_hasPendingWorkspaceNav = true;
-            m_pendingWorkspaceVar = keel::String::from(var_name);
+            m_pendingWorkspaceRoot = root.clone();
             m_pendingWorkspacePath = encoded_path.clone();
             return true;
         }
@@ -1133,24 +1132,24 @@ bool IdeApp::openWorkspaceWindow(
 
     const keel::String workspace_exe = EngineSession::discoverWorkspaceExecutable();
     if (workspace_exe.empty()) {
-        if (var_name.empty()) {
-            m_workspaceModal.openWorkspace();
+        if (root.empty()) {
+            m_inspectorModal.openWorkspace();
         } else {
-            m_workspaceModal.openVariable(var_name, path);
+            m_inspectorModal.openTarget(root, path);
         }
         return false;
     }
 
     const keel::StringRef existing_ep = m_session.clientEndpoint();
     if (!existing_ep.empty()) {
-        spawnWorkspaceWithEndpoint(workspace_exe.as_ref(), existing_ep, var_name, path);
+        spawnWorkspaceWithEndpoint(workspace_exe.as_ref(), existing_ep, root, path);
         return true;
     }
 
     keel::Arc<bool> alive = m_alive;
     IdeApp* self = this;
     keel::String exe_copy = workspace_exe.clone();
-    keel::String var_copy = keel::String::from(var_name);
+    InspectRoot root_copy = root.clone();
     keel::Array<InspectStep> path_copy;
     path_copy.reserve(path.size());
     for (keel::usize i = 0u; i < path.size(); ++i) {
@@ -1158,43 +1157,66 @@ bool IdeApp::openWorkspaceWindow(
     }
 
     const keel::u32 rid = m_session.requestClientEndpoint(
-        [alive, self, exe_copy = keel::move(exe_copy), var_copy = keel::move(var_copy),
+        [alive, self, exe_copy = keel::move(exe_copy), root_copy = keel::move(root_copy),
          path_copy = keel::move(path_copy)](keel::u32, bool ok, keel::StringRef ep, keel::StringRef) {
             if (!*alive) return;
             if (ok && !ep.empty()) {
-                self->spawnWorkspaceWithEndpoint(exe_copy.as_ref(), ep, var_copy.as_ref(), path_copy.as_ref());
-            } else if (var_copy.empty()) {
-                self->m_workspaceModal.openWorkspace();
+                self->spawnWorkspaceWithEndpoint(exe_copy.as_ref(), ep, root_copy, path_copy.as_ref());
+            } else if (root_copy.empty()) {
+                self->m_inspectorModal.openWorkspace();
             } else {
-                self->m_workspaceModal.openVariable(var_copy.as_ref(), path_copy.as_ref());
+                self->m_inspectorModal.openTarget(root_copy, path_copy.as_ref());
             }
         }
     );
     if (rid == 0u) {
-        if (var_name.empty()) {
-            m_workspaceModal.openWorkspace();
+        if (root.empty()) {
+            m_inspectorModal.openWorkspace();
         } else {
-            m_workspaceModal.openVariable(var_name, path);
+            m_inspectorModal.openTarget(root, path);
         }
         return false;
     }
     return true;
 }
 
-void IdeApp::openWorkspace(keel::StringRef var_name, keel::ArrayRef<InspectStep> path) {
+void IdeApp::openInspector(const InspectRoot& root, keel::ArrayRef<InspectStep> path) {
     switch (effectiveWorkspaceMode()) {
         case IdeSurfaceMode::SeparateWindow:
-            keel::discard(openWorkspaceWindow(var_name, path));
+            if (!m_session.isConnected() && !root.empty()) {
+                m_pendingOfflineInspectRoot = root.clone();
+                m_pendingOfflineInspectPath.clear();
+                m_pendingOfflineInspectPath.reserve(path.size());
+                for (keel::usize i = 0u; i < path.size(); ++i) {
+                    m_pendingOfflineInspectPath.push_back(path[i].clone());
+                }
+                return;
+            }
+            keel::discard(openInspectorWindow(root, path));
             break;
         case IdeSurfaceMode::ModalDialog:
         default:
-            if (var_name.empty()) {
-                m_workspaceModal.openWorkspace();
+            if (root.empty()) {
+                m_inspectorModal.openWorkspace();
             } else {
-                m_workspaceModal.openVariable(var_name, path);
+                m_inspectorModal.openTarget(root, path);
             }
             break;
     }
+}
+
+bool IdeApp::openWorkspaceWindow(
+    keel::StringRef var_name,
+    keel::ArrayRef<InspectStep> path,
+    bool allow_reuse
+) {
+    const InspectRoot root = var_name.empty() ? InspectRoot{} : InspectRoot::workspaceVar(var_name);
+    return openInspectorWindow(root, path, allow_reuse);
+}
+
+void IdeApp::openWorkspace(keel::StringRef var_name, keel::ArrayRef<InspectStep> path) {
+    const InspectRoot root = var_name.empty() ? InspectRoot{} : InspectRoot::workspaceVar(var_name);
+    openInspector(root, path);
 }
 
 void IdeApp::spawnFiguresWithEndpoint(
@@ -1834,29 +1856,16 @@ void IdeApp::syncActiveScriptWithFocusAndLayout(guikit::Context& ui) {
     }
 }
 
-void IdeApp::openHdf5File(keel::StringRef file_path) {
-    const keel::String root = makeHdf5InspectRoot(file_path);
-    if (effectiveWorkspaceMode() == IdeSurfaceMode::SeparateWindow && !m_session.isConnected()) {
-        m_pendingHdf5InspectRoot = root.clone();
+void IdeApp::openDataFile(keel::StringRef file_path, keel::ArrayRef<InspectStep> path) {
+    if (file_path.empty()) {
         return;
     }
-    m_pendingHdf5InspectRoot.clear();
-    openWorkspace(root.as_ref());
+    openInspector(InspectRoot::dataFile(keel::path_normalize(file_path).as_ref()), path);
 }
 
 bool IdeApp::openFile(keel::StringRef file_path, keel::u32 line, keel::u32 col) {
-    const keel::StringRef ext = keel::path_extension(file_path);
-    if (isHdf5FileExtension(ext)) {
-        openHdf5File(file_path);
-        return true;
-    }
-    if (keel::ascii_equals_ignore_case(ext, ".mat")) {
-        if (m_session.isConnected()) {
-            const keel::String esc = escapeSingleQuoteIde(file_path);
-            keel::discard(m_session.eval(keel::format("load('{}');", esc).as_ref(), false));
-        } else {
-            m_pendingMatLoadPath = keel::String::from(file_path);
-        }
+    if (m_session.isInspectableDataFile(file_path)) {
+        openDataFile(file_path);
         return true;
     }
     return openScriptLocation(file_path, line, col);
@@ -2184,11 +2193,20 @@ void IdeApp::importFilesIntoDirectory(guikit::Context& ui, keel::StringRef targe
         dest = keel::String::from("/");
     }
 
+    const keel::String all_data_pat = m_session.buildDataFormatsWildcardPattern();
+    const keel::String data_and_csv_pat = all_data_pat.empty()
+        ? keel::String::from("*.csv")
+        : keel::format("{};*.csv", all_data_pat);
+    const keel::String numkit_all_pat = keel::format(
+        "*.m;*.nk;*.nkpkg;{};*.txt;*.json",
+        data_and_csv_pat
+    );
+
     const guikit::FileDialogFilter filters[6] = {
-        {.name = "NumKit Files", .pattern = "*.m;*.nk;*.nkpkg;*.mat;*.h5;*.hdf5;*.nde;*.csv;*.txt;*.wav;*.json"},
+        {.name = "NumKit Files", .pattern = numkit_all_pat.as_ref()},
         {.name = "Scripts", .pattern = "*.m;*.nk"},
         {.name = "Packages (.nkpkg)", .pattern = "*.nkpkg"},
-        {.name = "Data Files", .pattern = "*.mat;*.h5;*.hdf5;*.nde;*.csv;*.wav"},
+        {.name = "Data & Audio Files", .pattern = data_and_csv_pat.as_ref()},
         {.name = "Text Files", .pattern = "*.txt;*.md;*.json"},
         {.name = "All Files", .pattern = "*.*"}
     };
@@ -2520,19 +2538,13 @@ void IdeApp::render(
     }
     handleDroppedHostFiles(ui);
     syncObservedCwdChanges();
-    if (m_session.isConnected()) {
-        if (!m_pendingHdf5InspectRoot.empty()) {
-            const keel::String pending_root = keel::move(m_pendingHdf5InspectRoot);
-            m_pendingHdf5InspectRoot.clear();
-            openWorkspace(pending_root.as_ref());
-            ui.RequestRepaint(2);
-        }
-        if (!m_pendingMatLoadPath.empty()) {
-            const keel::String esc = escapeSingleQuoteIde(m_pendingMatLoadPath.as_ref());
-            m_pendingMatLoadPath.clear();
-            keel::discard(m_session.eval(keel::format("load('{}');", esc).as_ref(), false));
-            ui.RequestRepaint(2);
-        }
+    if (m_session.isConnected() && m_pendingOfflineInspectRoot.has_value()) {
+        const InspectRoot pending_root = m_pendingOfflineInspectRoot->clone();
+        keel::Array<InspectStep> pending_path = keel::move(m_pendingOfflineInspectPath);
+        m_pendingOfflineInspectRoot.reset();
+        m_pendingOfflineInspectPath.clear();
+        openInspector(pending_root, pending_path.as_ref());
+        ui.RequestRepaint(2);
     }
     {
         const keel::StringRef watch_dir = !m_session.cwd().empty()
@@ -2540,6 +2552,7 @@ void IdeApp::render(
             : m_filesystem.displayedPath();
         m_fsWatcher.set_watched_dir(watch_dir);
         if (m_fsWatcher.consume_dirty()) {
+            m_session.notifyDataFilesChanged();
             m_filesystem.refresh();
             m_filesystemModal.refresh();
             ui.RequestRepaint(2);
@@ -2565,7 +2578,7 @@ void IdeApp::render(
     syncDocumentTabsToLayout();
     syncActiveScriptWithFocusAndLayout(ui);
     if (!m_closeConfirmOpen &&
-        !m_workspaceModal.isOpen() &&
+        !m_inspectorModal.isOpen() &&
         !m_figuresModal.isOpen() &&
         !m_filesystemModal.isOpen() &&
         !m_terminalModal.isOpen() &&
@@ -2908,7 +2921,7 @@ void IdeApp::render(
                             openWorkspace(var_name);
                         },
                         [this](keel::StringRef deleted_name) {
-                            m_workspaceModal.closeVariable(deleted_name);
+                            m_inspectorModal.closeVariable(deleted_name);
                         },
                         supports_separate_windows
                             ? WorkspacePanel::InspectCallback([this](keel::StringRef var_name) {
@@ -3227,7 +3240,7 @@ void IdeApp::render(
         // IDE-wide fallback shortcuts (runs after DockArea so focused CodeEditor / FileExplorer consume first)
         const bool allow_global_shortcuts =
             !m_closeConfirmOpen &&
-            !m_workspaceModal.isOpen() &&
+            !m_inspectorModal.isOpen() &&
             !m_figuresModal.isOpen() &&
             !m_filesystemModal.isOpen() &&
             !m_terminalModal.isOpen() &&
@@ -3300,15 +3313,15 @@ void IdeApp::render(
             keel::FunctionRef<void()>(restart_engine_fn)
         );
 
-        // ── 5. Modals (Workspace, Examples, Packages, Figures, Filesystem & Folder Picker) ─
-        m_workspaceModal.render(
+        // ── 5. Modals (Inspector, Examples, Packages, Figures, Filesystem & Folder Picker) ─
+        m_inspectorModal.render(
             ui,
             m_session,
             supports_separate_windows
-                ? WorkspaceModal::PopOutCallback([this](keel::StringRef root_name, keel::ArrayRef<InspectStep> path) {
-                    keel::discard(openWorkspaceWindow(root_name, path, /*allow_reuse=*/false));
+                ? InspectorModal::PopOutCallback([this](const InspectRoot& root, keel::ArrayRef<InspectStep> path) {
+                    keel::discard(openInspectorWindow(root, path, /*allow_reuse=*/false));
                 })
-                : WorkspaceModal::PopOutCallback{},
+                : InspectorModal::PopOutCallback{},
             [this]() {
                 keel::discard(startEngine());
             }
@@ -3489,19 +3502,6 @@ void IdeApp::render(
             m_sessionSavePending = false;
         }
     }
-}
-
-[[nodiscard]] keel::String escapeSingleQuoteIde(keel::StringRef s) {
-    keel::String out;
-    out.reserve(s.size() + 4u);
-    for (keel::usize i = 0u; i < s.size(); ++i) {
-        if (s[i] == '\'') {
-            out.append("''");
-        } else {
-            out.push_back(s[i]);
-        }
-    }
-    return out;
 }
 
 } // namespace numkit::ide

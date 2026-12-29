@@ -1,27 +1,13 @@
 #include <numkit/ide/views/widgets/filesystem_tree_widget.hpp>
 
 #include <guikit/backend/system_dialogs.hpp>
+#include <guikit/overlays/toast.hpp>
 #include <keel/format.h>
 #include <keel/fs.h>
-#include <numkit/ide/value_formatter.hpp>
 
 namespace numkit::ide {
 
 namespace {
-
-[[nodiscard]] keel::String escapeMatlabSingleQuotes(keel::StringRef s) {
-    keel::String out;
-    out.reserve(s.size() + 4u);
-    for (keel::usize i = 0u; i < s.size(); ++i) {
-        if (s[i] == '\'') {
-            out.append("''");
-        } else {
-            const char ch[2] = {s[i], '\0'};
-            out.append(ch);
-        }
-    }
-    return out;
-}
 
 [[nodiscard]] bool isEditableTextExtension(keel::StringRef ext) noexcept {
     return ext.empty() ||
@@ -33,55 +19,28 @@ namespace {
            keel::ascii_equals_ignore_case(ext, ".json");
 }
 
-[[nodiscard]] keel::String sanitizeFsVarStem(keel::StringRef raw) {
-    keel::String out;
-    out.reserve(raw.size() + 4u);
-    for (keel::usize i = 0u; i < raw.size(); ++i) {
-        const char c = raw[i];
-        const bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
-                        (c >= '0' && c <= '9') || c == '_';
-        if (ok) {
-            out.push_back(c);
-        } else if (!out.empty() && out.back() != '_') {
-            out.push_back('_');
-        }
-    }
-    while (!out.empty() && out.back() == '_') {
-        out.pop_back();
-    }
-    if (out.empty()) {
-        return keel::String::from("h5");
-    }
-    if (out[0u] >= '0' && out[0u] <= '9') {
-        return keel::format("h5_{}", out);
-    }
-    return out;
-}
-
-[[nodiscard]] keel::StringRef extensionBadge(keel::StringRef ext) noexcept {
+[[nodiscard]] keel::StringRef scriptOrTextBadge(keel::StringRef ext) noexcept {
     if (keel::ascii_equals_ignore_case(ext, ".m")) return "M";
     if (keel::ascii_equals_ignore_case(ext, ".nk")) return "NK";
-    if (keel::ascii_equals_ignore_case(ext, ".mat")) return "MAT";
-    if (keel::ascii_equals_ignore_case(ext, ".nde")) return "NDE";
-    if (keel::ascii_equals_ignore_case(ext, ".h5") || keel::ascii_equals_ignore_case(ext, ".hdf5")) return "H5";
     if (keel::ascii_equals_ignore_case(ext, ".csv")) return "CSV";
     return {};
 }
 
-[[nodiscard]] keel::StringRef numkitTypeLabel(keel::StringRef ext) noexcept {
+[[nodiscard]] keel::StringRef scriptTypeLabel(keel::StringRef ext) noexcept {
     if (keel::ascii_equals_ignore_case(ext, ".m")) return "M Script";
     if (keel::ascii_equals_ignore_case(ext, ".nk")) return "NK Script";
-    if (keel::ascii_equals_ignore_case(ext, ".mat")) return "MAT Data";
-    if (keel::ascii_equals_ignore_case(ext, ".nde")) return "NDE Data";
-    if (keel::ascii_equals_ignore_case(ext, ".h5") || keel::ascii_equals_ignore_case(ext, ".hdf5")) return "HDF5 Data";
     return {};
 }
 
-[[nodiscard]] keel::usize numkitTypeGroupBucket(keel::StringRef name, bool is_dir) noexcept {
+[[nodiscard]] keel::usize numkitTypeGroupBucket(
+    const EngineSession& session,
+    keel::StringRef name,
+    bool is_dir
+) noexcept {
     if (is_dir) return 0u;
     const keel::StringRef ext = keel::path_extension(name);
     if (keel::ascii_equals_ignore_case(ext, ".m") || keel::ascii_equals_ignore_case(ext, ".nk")) return 1u;
-    if (keel::ascii_equals_ignore_case(ext, ".mat") || isHdf5FileExtension(ext)) return 2u;
+    if (session.isInspectableDataFile(ext)) return 2u;
     if (keel::ascii_equals_ignore_case(ext, ".csv") ||
         keel::ascii_equals_ignore_case(ext, ".json") ||
         keel::ascii_equals_ignore_case(ext, ".txt") ||
@@ -95,7 +54,7 @@ namespace {
     switch (bucket) {
         case 0u: return "Folders";
         case 1u: return "Scripts";
-        case 2u: return "MAT & HDF5 Data";
+        case 2u: return "Data & Signal Files";
         case 3u: return "Data & Text";
         default: return "Other Files";
     }
@@ -209,6 +168,7 @@ void FilesystemTreeWidget::render(
             RemoveSubfolders,
             RunScript,
             OpenFile,
+            LoadDataFileToWorkspace,
             DownloadFile,
             ImportToDir
         };
@@ -224,7 +184,7 @@ void FilesystemTreeWidget::render(
         keel::Arena&
     ) -> guikit::FileExplorerItemVisual {
         guikit::FileExplorerItemVisual v{};
-        v.typeGroupBucket = numkitTypeGroupBucket(name, is_dir);
+        v.typeGroupBucket = numkitTypeGroupBucket(session, name, is_dir);
         if (is_dir) {
             v.icon = guikit::Icon::Folder();
             if (session.isDirOnSearchPath(full_path)) {
@@ -235,13 +195,25 @@ void FilesystemTreeWidget::render(
         const keel::StringRef ext = keel::path_extension(name);
         if (keel::ascii_equals_ignore_case(ext, ".m") || keel::ascii_equals_ignore_case(ext, ".nk")) {
             v.icon = guikit::Icon::Edit();
-        } else if (keel::ascii_equals_ignore_case(ext, ".mat") || isHdf5FileExtension(ext)) {
-            v.icon = guikit::Icon::Table();
+            if (!show_type_col) {
+                v.badge = scriptOrTextBadge(ext);
+            }
+            v.typeLabel = scriptTypeLabel(ext);
+            return v;
+        }
+        if (const auto fmt = session.findDataFormatByExtension(ext); fmt.has_value()) {
+            v.icon = (fmt->category == WireDataFormatCategory::Signal)
+                ? guikit::Icon::LineChart()
+                : guikit::Icon::Table();
+            if (!show_type_col) {
+                v.badge = fmt->badge.as_ref();
+            }
+            v.typeLabel = fmt->type_label.as_ref();
+            return v;
         }
         if (!show_type_col) {
-            v.badge = extensionBadge(ext);
+            v.badge = scriptOrTextBadge(ext);
         }
-        v.typeLabel = numkitTypeLabel(ext);
         return v;
     };
 
@@ -260,16 +232,9 @@ void FilesystemTreeWidget::render(
     };
 
     auto onActivateFn = [&session, &pending](keel::StringRef full_path, keel::StringRef ext) -> bool {
-        if (isHdf5FileExtension(ext)) {
+        if (session.isInspectableDataFile(ext)) {
             pending.kind = DeferredSearchPathAction::Kind::OpenFile;
             pending.path = keel::String::from(full_path);
-            return true;
-        }
-        if (keel::ascii_equals_ignore_case(ext, ".mat")) {
-            if (session.isConnected()) {
-                const keel::String esc = escapeMatlabSingleQuotes(full_path);
-                keel::discard(session.eval(keel::format("load('{}');", esc).as_ref(), false));
-            }
             return true;
         }
         return false;
@@ -343,30 +308,23 @@ void FilesystemTreeWidget::render(
                     pending.path = keel::String::from(full_path);
                 }
             }
-            if (isHdf5FileExtension(ext)) {
+            if (const auto fmt = session.findDataFormatByExtension(ext); fmt.has_value()) {
+                const guikit::Icon fmt_icon = (fmt->category == WireDataFormatCategory::Signal)
+                    ? guikit::Icon::LineChart()
+                    : guikit::Icon::Table();
                 if (menu.Item("Open in Inspector", {
                     .shortcut = "Enter",
-                    .icon = guikit::Icon::Table()
+                    .icon = fmt_icon
                 })) {
                     pending.kind = DeferredSearchPathAction::Kind::OpenFile;
                     pending.path = keel::String::from(full_path);
                 }
-                if (menu.Item("Load Metadata into Workspace (h5info)", {
-                    .icon = guikit::Icon::Download(),
-                    .disabled = !session.isConnected()
-                })) {
-                    const keel::String esc = escapeMatlabSingleQuotes(full_path);
-                    const keel::String stem_var = sanitizeFsVarStem(keel::path_stem(full_path));
-                    keel::discard(session.eval(keel::format("{}_info = h5info('{}');", stem_var, esc).as_ref(), false));
-                }
-            }
-            if (keel::ascii_equals_ignore_case(ext, ".mat")) {
                 if (menu.Item("Load into Workspace", {
                     .icon = guikit::Icon::Download(),
                     .disabled = !session.isConnected()
                 })) {
-                    const keel::String esc = escapeMatlabSingleQuotes(full_path);
-                    keel::discard(session.eval(keel::format("load('{}');", esc).as_ref(), false));
+                    pending.kind = DeferredSearchPathAction::Kind::LoadDataFileToWorkspace;
+                    pending.path = keel::String::from(full_path);
                 }
             }
             if (supports_vfs_transfer) {
@@ -471,6 +429,39 @@ void FilesystemTreeWidget::render(
                 on_open_file(pending.path.as_ref());
             }
             break;
+        case DeferredSearchPathAction::Kind::LoadDataFileToWorkspace: {
+            ImportInspectedNodeRequest ireq;
+            ireq.root = InspectRoot::dataFile(keel::path_normalize(pending.path.as_ref()).as_ref());
+            keel::Arc<bool> alive = m_alive;
+            guikit::Context* ui_ptr = &ui;
+            keel::discard(session.importInspectedNode(
+                ireq,
+                [alive, ui_ptr](keel::u32, ImportInspectedNodeResponse ir) {
+                    if (!*alive) return;
+                    if (ir.ok) {
+                        keel::discard(guikit::ShowToast(*ui_ptr, {
+                            .title = "Loaded to Workspace",
+                            .message = ui_ptr->AllocString(
+                                ir.status_msg.empty()
+                                    ? keel::StringRef("File imported into Workspace")
+                                    : ir.status_msg.as_ref()
+                            ),
+                            .variant = guikit::UiVariant::Success,
+                            .duration = 3.0f
+                        }));
+                    } else {
+                        keel::discard(guikit::ShowToast(*ui_ptr, {
+                            .title = "Import Failed",
+                            .message = ui_ptr->AllocString(ir.error_msg.as_ref()),
+                            .variant = guikit::UiVariant::Danger,
+                            .duration = 4.0f
+                        }));
+                    }
+                    ui_ptr->RequestRepaint(2);
+                }
+            ));
+            break;
+        }
         case DeferredSearchPathAction::Kind::DownloadFile:
             keel::discard(guikit::DownloadVirtualFileToHost(ui, pending.path.as_ref()));
             break;

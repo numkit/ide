@@ -19,30 +19,54 @@ namespace numkit::ide {
 
 inline constexpr keel::u32 kIdeMagic = 0x50494B4Eu; // 'NKIP' in little-endian
 inline constexpr keel::u32 kDefaultTileSize = 64u;
-inline constexpr keel::StringRef kHdf5InspectPrefix = "h5://";
 
-[[nodiscard]] inline bool isHdf5InspectRoot(keel::StringRef root_name) noexcept {
-    if (root_name.size() <= kHdf5InspectPrefix.size()) {
-        return false;
-    }
-    const char p[5] = {'h', '5', ':', '/', '/'};
-    for (keel::usize i = 0u; i < 5u; ++i) {
-        char c = root_name[i];
-        if (c >= 'A' && c <= 'Z') {
-            c = keel::as<char>(c - 'A' + 'a');
-        }
-        if (c != p[i]) {
-            return false;
-        }
-    }
-    return true;
-}
+enum class InspectRootKind : keel::u8 {
+    WorkspaceVar = 0u,
+    DataFile     = 1u,
+};
 
-[[nodiscard]] inline keel::StringRef extractHdf5FilePath(keel::StringRef root_name) noexcept {
-    return isHdf5InspectRoot(root_name)
-        ? root_name.substr(kHdf5InspectPrefix.size())
-        : keel::StringRef{};
-}
+struct InspectRoot {
+    InspectRootKind kind = InspectRootKind::WorkspaceVar;
+    keel::String target{};
+
+    [[nodiscard]] static InspectRoot workspaceVar(keel::StringRef name, keel::Allocator* alloc = nullptr) {
+        InspectRoot out;
+        out.kind = InspectRootKind::WorkspaceVar;
+        out.target = keel::String::from(name, alloc);
+        return out;
+    }
+
+    [[nodiscard]] static InspectRoot dataFile(keel::StringRef path, keel::Allocator* alloc = nullptr) {
+        InspectRoot out;
+        out.kind = InspectRootKind::DataFile;
+        out.target = keel::String::from(path, alloc);
+        return out;
+    }
+
+    [[nodiscard]] bool isWorkspaceVar() const noexcept { return kind == InspectRootKind::WorkspaceVar; }
+    [[nodiscard]] bool isDataFile() const noexcept { return kind == InspectRootKind::DataFile; }
+    [[nodiscard]] bool empty() const noexcept { return target.empty(); }
+
+    void clear() noexcept {
+        kind = InspectRootKind::WorkspaceVar;
+        target.clear();
+    }
+
+    [[nodiscard]] InspectRoot clone(keel::Allocator* alloc = nullptr) const {
+        InspectRoot out;
+        out.kind = kind;
+        out.target = target.clone(alloc);
+        return out;
+    }
+
+    [[nodiscard]] bool operator==(const InspectRoot& other) const noexcept {
+        return kind == other.kind && target == other.target;
+    }
+
+    [[nodiscard]] bool operator!=(const InspectRoot& other) const noexcept {
+        return !(*this == other);
+    }
+};
 
 enum class IdeMsgType : keel::u16 {
     // Requests (Client -> Engine)
@@ -80,6 +104,9 @@ enum class IdeMsgType : keel::u16 {
     NkUiEventReq = 32u,
     GetPackagesCatalogReq = 33u,
     PackageOpReq = 34u,
+    GetDataFormatsReq = 35u,
+    GetSignalWindowReq = 36u,
+    ImportInspectedNodeReq = 37u,
 
     // Responses & Push Events (Engine -> Client)
     PongResp = 101u,
@@ -108,6 +135,9 @@ enum class IdeMsgType : keel::u16 {
     NkUiTreeEvt = 125u,
     PackagesCatalogResp = 126u,
     PackageOpResp = 127u,
+    DataFormatsResp = 128u,
+    GetSignalWindowResp = 129u,
+    ImportInspectedNodeResp = 130u,
     ErrorResp = 199u,
 };
 
@@ -171,17 +201,27 @@ enum class VarKind : keel::u8 {
 };
 
 enum class StepKind : keel::u8 {
-    Field = 0u,
-    StructElem = 1u,
-    CellElem = 2u,
+    Field       = 0u,
+    StructElem  = 1u,
+    CellElem    = 2u,
+    ChildNode   = 3u,
+    Attribute   = 4u,
+    DecodedView = 5u,
 };
 
 enum class InspectNodeKind : keel::u8 {
     MatrixOrScalar = 0u,
-    StructScalar = 1u,
-    StructArray = 2u,
-    CellArray = 3u,
-    Table = 4u,
+    StructScalar   = 1u,
+    StructArray    = 2u,
+    CellArray      = 3u,
+    Table          = 4u,
+    Signal         = 5u,
+};
+
+enum class InspectPrimaryColumn : keel::u8 {
+    Fields    = 0u,
+    Variables = 1u,
+    Children  = 2u,
 };
 
 inline constexpr keel::u8 kTileCellDrillable = 1u << 0u;
@@ -211,6 +251,14 @@ struct InspectStep {
     [[nodiscard]] InspectStep clone(keel::Allocator* alloc = nullptr) const {
         return InspectStep{kind, index, field_name.clone(alloc)};
     }
+
+    [[nodiscard]] bool operator==(const InspectStep& other) const noexcept {
+        return kind == other.kind && index == other.index && field_name == other.field_name;
+    }
+
+    [[nodiscard]] bool operator!=(const InspectStep& other) const noexcept {
+        return !(*this == other);
+    }
 };
 
 struct VarStatsData {
@@ -233,6 +281,7 @@ struct WorkspaceVarEntry {
     keel::String preview{};
     WireDType dtype = WireDType::Empty;
     VarKind kind = VarKind::Matrix;
+    StepKind step_kind = StepKind::Field;
     bool can_drill = true;
     keel::u64 numel = 0u;
     keel::u64 bytes = 0u;
@@ -246,6 +295,7 @@ struct WorkspaceVarEntry {
         out.preview = preview.clone(alloc);
         out.dtype = dtype;
         out.kind = kind;
+        out.step_kind = step_kind;
         out.can_drill = can_drill;
         out.numel = numel;
         out.bytes = bytes;
@@ -305,7 +355,7 @@ struct StdoutChunkEvent {
 };
 
 struct VarShapeRequest {
-    keel::String root_name{};
+    InspectRoot root{};
     keel::Array<InspectStep> path{};
 };
 
@@ -464,7 +514,7 @@ enum class InspectStatsTarget : keel::u8 {
 };
 
 struct VarStatsRequest {
-    keel::String root_name{};
+    InspectRoot root{};
     keel::Array<InspectStep> path{};
     keel::i64 page = -1; // -1 = whole array (when slice.isDefault()), >= 0 = legacy 2D slice page
     SliceSpec slice{};
@@ -476,7 +526,7 @@ struct VarStatsResponse {
 };
 
 struct VarTileRequest {
-    keel::String root_name{};
+    InspectRoot root{};
     keel::Array<InspectStep> path{};
     keel::u64 page = 0u;
     keel::u64 row0 = 0u;
@@ -532,8 +582,41 @@ struct VarTileResponse {
     keel::Array<keel::u8> cell_flags{};       // optional column-major per-cell flags (kTileCell*)
 };
 
+struct WireSignalOverviewBucket {
+    keel::f32 min_val = 0.0f;
+    keel::f32 max_val = 0.0f;
+    keel::f32 rms_val = 0.0f;
+};
+
+struct WireSignalMeta {
+    keel::f64 sample_rate_hz = 0.0;
+    keel::u64 total_frames = 0u;
+    keel::u32 channels = 0u;
+    keel::f64 duration_sec = 0.0;
+    keel::u32 bits_per_sample = 0u;
+    keel::String format_label{};
+    keel::String encoding_label{};
+    keel::u32 overview_buckets_per_channel = 0u;
+    // Planar per-channel overview envelope: [ch * overview_buckets_per_channel + bucket]
+    keel::Array<WireSignalOverviewBucket> overview_buckets{};
+
+    [[nodiscard]] WireSignalMeta clone(keel::Allocator* alloc = nullptr) const {
+        WireSignalMeta out;
+        out.sample_rate_hz = sample_rate_hz;
+        out.total_frames = total_frames;
+        out.channels = channels;
+        out.duration_sec = duration_sec;
+        out.bits_per_sample = bits_per_sample;
+        out.format_label = format_label.clone(alloc);
+        out.encoding_label = encoding_label.clone(alloc);
+        out.overview_buckets_per_channel = overview_buckets_per_channel;
+        out.overview_buckets = overview_buckets.clone(alloc);
+        return out;
+    }
+};
+
 struct InspectPathRequest {
-    keel::String root_name{};
+    InspectRoot root{};
     keel::Array<InspectStep> path{};
     keel::u64 page = 0u;
     InspectStatsTarget stats_target = InspectStatsTarget::None;
@@ -551,11 +634,16 @@ struct InspectPathResponse {
     bool is_timetable = false;
     bool has_row_names = false;
     keel::Array<TableColumnMeta> table_columns{};
+    bool read_only = false;
+    bool can_import_to_workspace = false;
+    bool children_can_import = false;
+    InspectPrimaryColumn primary_column = InspectPrimaryColumn::Fields;
+    WireSignalMeta signal_meta{};
 };
 
 struct MutateVarRequest {
     MutateKind kind = MutateKind::SetCellExpr;
-    keel::String root_name{};
+    InspectRoot root{};
     keel::Array<InspectStep> path{};
     keel::u64 page = 0u;
     keel::u64 row = 0u;
@@ -760,6 +848,26 @@ struct ClientEndpointResponse {
 
 namespace detail {
 
+inline void write_root(keel::ipc::WireWriter& w, const InspectRoot& root) {
+    w.write_u8(keel::to_underlying(root.kind));
+    w.write_str(root.target.as_ref());
+}
+
+[[nodiscard]] inline keel::Result<InspectRoot> read_root(
+    keel::ipc::WireReader& r,
+    keel::Allocator* alloc = nullptr
+) {
+    KEEL_TRY_ASSIGN(const keel::u8 kind_raw, r.read_u8());
+    if (kind_raw > keel::to_underlying(InspectRootKind::DataFile)) {
+        return keel::Error{keel::ErrorCode::InvalidData, 0};
+    }
+    KEEL_TRY_ASSIGN(const keel::StringRef tgt, r.read_str());
+    InspectRoot out;
+    out.kind = static_cast<InspectRootKind>(kind_raw);
+    out.target = keel::String::from(tgt, alloc);
+    return out;
+}
+
 inline void write_path(keel::ipc::WireWriter& w, keel::ArrayRef<InspectStep> path) {
     w.write_u32(keel::as<keel::u32>(path.size()));
     for (keel::usize i = 0; i < path.size(); ++i) {
@@ -781,7 +889,7 @@ inline void write_path(keel::ipc::WireWriter& w, keel::ArrayRef<InspectStep> pat
     out.reserve(count);
     for (keel::u32 i = 0; i < count; ++i) {
         KEEL_TRY_ASSIGN(const keel::u8 kind_raw, r.read_u8());
-        if (kind_raw > keel::to_underlying(StepKind::CellElem)) {
+        if (kind_raw > keel::to_underlying(StepKind::DecodedView)) {
             return keel::Error{keel::ErrorCode::InvalidData, 0};
         }
         KEEL_TRY_ASSIGN(const keel::u64 idx, r.read_u64());
@@ -879,6 +987,7 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
     w.write_str(e.preview.as_ref());
     w.write_u8(keel::to_underlying(e.dtype));
     w.write_u8(keel::to_underlying(e.kind));
+    w.write_u8(keel::to_underlying(e.step_kind));
     w.write_bool(e.can_drill);
     w.write_u64(e.numel);
     w.write_u64(e.bytes);
@@ -896,8 +1005,10 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
     KEEL_TRY_ASSIGN(const keel::StringRef prev, r.read_str());
     KEEL_TRY_ASSIGN(const keel::u8 dt_raw, r.read_u8());
     KEEL_TRY_ASSIGN(const keel::u8 kind_raw, r.read_u8());
+    KEEL_TRY_ASSIGN(const keel::u8 step_raw, r.read_u8());
     if (dt_raw > keel::to_underlying(WireDType::Object) ||
-        kind_raw > keel::to_underlying(VarKind::FuncHandle)) {
+        kind_raw > keel::to_underlying(VarKind::FuncHandle) ||
+        step_raw > keel::to_underlying(StepKind::DecodedView)) {
         return keel::Error{keel::ErrorCode::InvalidData, 0};
     }
     KEEL_TRY_ASSIGN(e.can_drill, r.read_bool());
@@ -911,6 +1022,7 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
     e.preview = keel::String::from(prev, alloc);
     e.dtype = static_cast<WireDType>(dt_raw);
     e.kind = static_cast<VarKind>(kind_raw);
+    e.step_kind = static_cast<StepKind>(step_raw);
     return e;
 }
 
@@ -1118,7 +1230,7 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
     keel::Allocator* alloc = nullptr
 ) {
     keel::ipc::WireWriter w(alloc);
-    w.write_str(req.root_name.as_ref());
+    detail::write_root(w, req.root);
     detail::write_path(w, req.path.as_ref());
     return w.finish_frame(keel::to_underlying(IdeMsgType::GetVarShapeReq), req_id);
 }
@@ -1128,9 +1240,9 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
     keel::Allocator* alloc = nullptr
 ) {
     keel::ipc::WireReader r(payload);
-    KEEL_TRY_ASSIGN(const keel::StringRef root, r.read_str());
+    KEEL_TRY_ASSIGN(InspectRoot root, detail::read_root(r, alloc));
     KEEL_TRY_ASSIGN(keel::Array<InspectStep> path, detail::read_path(r, alloc));
-    return VarShapeRequest{keel::String::from(root, alloc), keel::move(path)};
+    return VarShapeRequest{keel::move(root), keel::move(path)};
 }
 
 [[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_var_shape_resp(
@@ -1160,7 +1272,7 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
     keel::Allocator* alloc = nullptr
 ) {
     keel::ipc::WireWriter w(alloc);
-    w.write_str(req.root_name.as_ref());
+    detail::write_root(w, req.root);
     detail::write_path(w, req.path.as_ref());
     w.write_i64(req.page);
     if (!req.slice.isDefault() || req.scope != VarStatsScope::Full) {
@@ -1175,7 +1287,7 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
     keel::Allocator* alloc = nullptr
 ) {
     keel::ipc::WireReader r(payload);
-    KEEL_TRY_ASSIGN(const keel::StringRef root, r.read_str());
+    KEEL_TRY_ASSIGN(InspectRoot root, detail::read_root(r, alloc));
     KEEL_TRY_ASSIGN(keel::Array<InspectStep> path, detail::read_path(r, alloc));
     KEEL_TRY_ASSIGN(const keel::i64 page, r.read_i64());
     SliceSpec slice;
@@ -1189,7 +1301,7 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
             scope = static_cast<VarStatsScope>(raw_scope);
         }
     }
-    return VarStatsRequest{keel::String::from(root, alloc), keel::move(path), page, keel::move(slice), scope};
+    return VarStatsRequest{keel::move(root), keel::move(path), page, keel::move(slice), scope};
 }
 
 [[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_var_stats_resp(
@@ -1216,7 +1328,7 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
     keel::Allocator* alloc = nullptr
 ) {
     keel::ipc::WireWriter w(alloc);
-    w.write_str(req.root_name.as_ref());
+    detail::write_root(w, req.root);
     detail::write_path(w, req.path.as_ref());
     w.write_u64(req.page);
     w.write_u64(req.row0);
@@ -1235,7 +1347,7 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
 ) {
     keel::ipc::WireReader r(payload);
     VarTileRequest req;
-    KEEL_TRY_ASSIGN(const keel::StringRef root, r.read_str());
+    KEEL_TRY_ASSIGN(req.root, detail::read_root(r, alloc));
     KEEL_TRY_ASSIGN(req.path, detail::read_path(r, alloc));
     KEEL_TRY_ASSIGN(req.page, r.read_u64());
     KEEL_TRY_ASSIGN(req.row0, r.read_u64());
@@ -1245,7 +1357,6 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
     if (!r.eof()) {
         KEEL_TRY_ASSIGN(req.slice, detail::read_slice_spec(r, alloc));
     }
-    req.root_name = keel::String::from(root, alloc);
     return req;
 }
 
@@ -1343,7 +1454,7 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
     keel::Allocator* alloc = nullptr
 ) {
     keel::ipc::WireWriter w(alloc);
-    w.write_str(req.root_name.as_ref());
+    detail::write_root(w, req.root);
     detail::write_path(w, req.path.as_ref());
     w.write_u64(req.page);
     w.write_u8(keel::to_underlying(req.stats_target));
@@ -1356,7 +1467,7 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
     keel::Allocator* alloc = nullptr
 ) {
     keel::ipc::WireReader r(payload);
-    KEEL_TRY_ASSIGN(const keel::StringRef root, r.read_str());
+    KEEL_TRY_ASSIGN(InspectRoot root, detail::read_root(r, alloc));
     KEEL_TRY_ASSIGN(keel::Array<InspectStep> path, detail::read_path(r, alloc));
     KEEL_TRY_ASSIGN(const keel::u64 page, r.read_u64());
     InspectStatsTarget target = InspectStatsTarget::None;
@@ -1373,7 +1484,7 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
             scope = static_cast<VarStatsScope>(raw_scope);
         }
     }
-    return InspectPathRequest{keel::String::from(root, alloc), keel::move(path), page, target, scope};
+    return InspectPathRequest{keel::move(root), keel::move(path), page, target, scope};
 }
 
 [[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_inspect_path_resp(
@@ -1395,27 +1506,46 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
     for (keel::usize i = 0; i < resp.children.size(); ++i) {
         detail::write_var_entry(w, resp.children[i]);
     }
-    if (resp.node_kind == InspectNodeKind::Table ||
-        resp.is_timetable ||
-        resp.has_row_names ||
-        !resp.table_columns.empty()) {
-        w.write_bool(resp.is_timetable);
-        w.write_bool(resp.has_row_names);
-        w.write_u32(keel::as<keel::u32>(resp.table_columns.size()));
-        for (keel::usize i = 0; i < resp.table_columns.size(); ++i) {
-            const TableColumnMeta& tc = resp.table_columns[i];
-            w.write_str(tc.name.as_ref());
-            w.write_str(tc.class_name.as_ref());
-            w.write_str(tc.units.as_ref());
-            w.write_str(tc.description.as_ref());
-            w.write_u8(keel::to_underlying(tc.dtype));
-            w.write_u64(tc.sub_cols);
-            const keel::u8 flags =
-                (tc.is_time_col ? 1u : 0u) |
-                (tc.is_numeric ? 2u : 0u) |
-                (tc.is_cell ? 4u : 0u) |
-                (tc.is_editable ? 8u : 0u);
-            w.write_u8(flags);
+    w.write_bool(resp.is_timetable);
+    w.write_bool(resp.has_row_names);
+    w.write_u32(keel::as<keel::u32>(resp.table_columns.size()));
+    for (keel::usize i = 0; i < resp.table_columns.size(); ++i) {
+        const TableColumnMeta& tc = resp.table_columns[i];
+        w.write_str(tc.name.as_ref());
+        w.write_str(tc.class_name.as_ref());
+        w.write_str(tc.units.as_ref());
+        w.write_str(tc.description.as_ref());
+        w.write_u8(keel::to_underlying(tc.dtype));
+        w.write_u64(tc.sub_cols);
+        const keel::u8 flags =
+            (tc.is_time_col ? 1u : 0u) |
+            (tc.is_numeric ? 2u : 0u) |
+            (tc.is_cell ? 4u : 0u) |
+            (tc.is_editable ? 8u : 0u);
+        w.write_u8(flags);
+    }
+    w.write_bool(resp.read_only);
+    w.write_bool(resp.can_import_to_workspace);
+    w.write_bool(resp.children_can_import);
+    w.write_u8(keel::to_underlying(resp.primary_column));
+    if (resp.node_kind == InspectNodeKind::Signal) {
+        w.write_f64(resp.signal_meta.sample_rate_hz);
+        w.write_u64(resp.signal_meta.total_frames);
+        w.write_u32(resp.signal_meta.channels);
+        w.write_f64(resp.signal_meta.duration_sec);
+        w.write_u32(resp.signal_meta.bits_per_sample);
+        w.write_str(resp.signal_meta.format_label.as_ref());
+        w.write_str(resp.signal_meta.encoding_label.as_ref());
+        w.write_u32(resp.signal_meta.overview_buckets_per_channel);
+        const keel::usize nb = resp.signal_meta.overview_buckets.size();
+        w.write_u32(keel::as<keel::u32>(nb));
+        if (nb > 0u) {
+            w.write_blob(keel::ByteRef(
+                reinterpret_cast<const keel::u8*>(resp.signal_meta.overview_buckets.data()),
+                nb * sizeof(WireSignalOverviewBucket)
+            ));
+        } else {
+            w.write_blob(keel::ByteRef{});
         }
     }
     return w.finish_frame(keel::to_underlying(IdeMsgType::InspectPathResp), req_id);
@@ -1427,7 +1557,7 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
 ) {
     keel::ipc::WireReader r(payload);
     KEEL_TRY_ASSIGN(const keel::u8 nk_raw, r.read_u8());
-    if (nk_raw > keel::to_underlying(InspectNodeKind::Table)) {
+    if (nk_raw > keel::to_underlying(InspectNodeKind::Signal)) {
         return keel::Error{keel::ErrorCode::InvalidData, 0};
     }
     InspectPathResponse resp;
@@ -1484,6 +1614,35 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
             resp.table_columns.push_back(keel::move(tc));
         }
     }
+    if (!r.eof()) {
+        KEEL_TRY_ASSIGN(resp.read_only, r.read_bool());
+        KEEL_TRY_ASSIGN(resp.can_import_to_workspace, r.read_bool());
+        KEEL_TRY_ASSIGN(resp.children_can_import, r.read_bool());
+        KEEL_TRY_ASSIGN(const keel::u8 pc_raw, r.read_u8());
+        if (pc_raw > keel::to_underlying(InspectPrimaryColumn::Children)) {
+            return keel::Error{keel::ErrorCode::InvalidData, 0};
+        }
+        resp.primary_column = static_cast<InspectPrimaryColumn>(pc_raw);
+    }
+    if (resp.node_kind == InspectNodeKind::Signal && !r.eof()) {
+        KEEL_TRY_ASSIGN(resp.signal_meta.sample_rate_hz, r.read_f64());
+        KEEL_TRY_ASSIGN(resp.signal_meta.total_frames, r.read_u64());
+        KEEL_TRY_ASSIGN(resp.signal_meta.channels, r.read_u32());
+        KEEL_TRY_ASSIGN(resp.signal_meta.duration_sec, r.read_f64());
+        KEEL_TRY_ASSIGN(resp.signal_meta.bits_per_sample, r.read_u32());
+        KEEL_TRY_ASSIGN(const keel::StringRef fl, r.read_str());
+        KEEL_TRY_ASSIGN(const keel::StringRef el, r.read_str());
+        resp.signal_meta.format_label = keel::String::from(fl, alloc);
+        resp.signal_meta.encoding_label = keel::String::from(el, alloc);
+        KEEL_TRY_ASSIGN(resp.signal_meta.overview_buckets_per_channel, r.read_u32());
+        KEEL_TRY_ASSIGN(const keel::u32 nb, r.read_u32());
+        KEEL_TRY_ASSIGN(const keel::ByteRef blob, r.read_blob());
+        if (nb > 0u && blob.size() == keel::as<keel::usize>(nb) * sizeof(WireSignalOverviewBucket)) {
+            resp.signal_meta.overview_buckets = keel::Array<WireSignalOverviewBucket>(alloc);
+            resp.signal_meta.overview_buckets.resize(nb);
+            keel::mem_copy(resp.signal_meta.overview_buckets.data(), blob.data(), blob.size());
+        }
+    }
     return resp;
 }
 
@@ -1496,7 +1655,7 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
 ) {
     keel::ipc::WireWriter w(alloc);
     w.write_u8(keel::to_underlying(req.kind));
-    w.write_str(req.root_name.as_ref());
+    detail::write_root(w, req.root);
     detail::write_path(w, req.path.as_ref());
     w.write_u64(req.page);
     w.write_u64(req.row);
@@ -1520,7 +1679,7 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
     }
     MutateVarRequest req;
     req.kind = static_cast<MutateKind>(kind_raw);
-    KEEL_TRY_ASSIGN(const keel::StringRef root, r.read_str());
+    KEEL_TRY_ASSIGN(req.root, detail::read_root(r, alloc));
     KEEL_TRY_ASSIGN(req.path, detail::read_path(r, alloc));
     KEEL_TRY_ASSIGN(req.page, r.read_u64());
     KEEL_TRY_ASSIGN(req.row, r.read_u64());
@@ -1530,7 +1689,6 @@ inline void write_var_entry(keel::ipc::WireWriter& w, const WorkspaceVarEntry& e
     if (!r.eof()) {
         KEEL_TRY_ASSIGN(req.slice, detail::read_slice_spec(r, alloc));
     }
-    req.root_name = keel::String::from(root, alloc);
     req.target_name = keel::String::from(tgt, alloc);
     req.new_name = keel::String::from(nn, alloc);
     return req;
@@ -4613,6 +4771,272 @@ struct PackageOpResponse {
     KEEL_TRY_ASSIGN(const keel::StringRef sm, r.read_str());
     resp.status_msg = keel::String::from(sm, alloc);
     KEEL_TRY_ASSIGN(const keel::StringRef em, r.read_str());
+    resp.error_msg = keel::String::from(em, alloc);
+    return resp;
+}
+
+// ── GetDataFormatsReq / DataFormatsResp ──────────────────────────────────────
+
+enum class WireDataFormatCategory : keel::u8 {
+    Container = 0u,
+    Signal    = 1u,
+};
+
+struct WireDataFormatInfo {
+    keel::String extension{};
+    keel::String badge{};
+    keel::String type_label{};
+    WireDataFormatCategory category = WireDataFormatCategory::Container;
+
+    [[nodiscard]] WireDataFormatInfo clone(keel::Allocator* alloc = nullptr) const {
+        WireDataFormatInfo out;
+        out.extension = extension.clone(alloc);
+        out.badge = badge.clone(alloc);
+        out.type_label = type_label.clone(alloc);
+        out.category = category;
+        return out;
+    }
+};
+
+struct DataFormatsResponse {
+    keel::Array<WireDataFormatInfo> formats{};
+};
+
+[[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_get_data_formats_req(
+    keel::u32 req_id,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireWriter w(alloc);
+    return w.finish_frame(keel::to_underlying(IdeMsgType::GetDataFormatsReq), req_id);
+}
+
+[[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_data_formats_resp(
+    keel::u32 req_id,
+    const DataFormatsResponse& resp,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireWriter w(alloc);
+    w.write_u32(keel::as<keel::u32>(resp.formats.size()));
+    for (keel::usize i = 0u; i < resp.formats.size(); ++i) {
+        const WireDataFormatInfo& f = resp.formats[i];
+        w.write_str(f.extension.as_ref());
+        w.write_str(f.badge.as_ref());
+        w.write_str(f.type_label.as_ref());
+        w.write_u8(keel::to_underlying(f.category));
+    }
+    return w.finish_frame(keel::to_underlying(IdeMsgType::DataFormatsResp), req_id);
+}
+
+[[nodiscard]] inline keel::Result<DataFormatsResponse> decode_data_formats_resp(
+    keel::ByteRef payload,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireReader r(payload);
+    DataFormatsResponse resp{};
+    KEEL_TRY_ASSIGN(const keel::u32 n, r.read_u32());
+    if (n > 1024u) return keel::Error{keel::ErrorCode::InvalidData, 0};
+    resp.formats = keel::Array<WireDataFormatInfo>(alloc);
+    resp.formats.reserve(n);
+    for (keel::u32 i = 0u; i < n; ++i) {
+        WireDataFormatInfo f;
+        KEEL_TRY_ASSIGN(const keel::StringRef ext, r.read_str());
+        KEEL_TRY_ASSIGN(const keel::StringRef bdg, r.read_str());
+        KEEL_TRY_ASSIGN(const keel::StringRef lbl, r.read_str());
+        KEEL_TRY_ASSIGN(const keel::u8 cat_raw, r.read_u8());
+        if (cat_raw > keel::to_underlying(WireDataFormatCategory::Signal)) {
+            return keel::Error{keel::ErrorCode::InvalidData, 0};
+        }
+        f.extension = keel::String::from(ext, alloc);
+        f.badge = keel::String::from(bdg, alloc);
+        f.type_label = keel::String::from(lbl, alloc);
+        f.category = static_cast<WireDataFormatCategory>(cat_raw);
+        resp.formats.push_back(keel::move(f));
+    }
+    return resp;
+}
+
+// ── GetSignalWindowReq / GetSignalWindowResp ─────────────────────────────────
+
+struct GetSignalWindowRequest {
+    InspectRoot root{};
+    keel::Array<InspectStep> path{};
+    keel::u64 start_frame = 0u;
+    keel::u64 frame_count = 0u;
+    keel::i32 channel = -1; // -1 = all channels, >= 0 = single 0-based channel
+};
+
+struct GetSignalWindowResponse {
+    keel::f64 sample_rate_hz = 0.0;
+    keel::u64 total_frames = 0u;
+    keel::u64 start_frame = 0u;
+    keel::u64 frame_count = 0u;
+    keel::u32 total_channels = 0u;
+    keel::u32 returned_channels = 0u;
+    keel::i32 requested_channel = -1;
+    // Planar float32 samples: [ch_idx * frame_count + frame_idx]
+    keel::Array<keel::f32> planar_samples{};
+};
+
+[[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_get_signal_window_req(
+    keel::u32 req_id,
+    const GetSignalWindowRequest& req,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireWriter w(alloc);
+    detail::write_root(w, req.root);
+    detail::write_path(w, req.path.as_ref());
+    w.write_u64(req.start_frame);
+    w.write_u64(req.frame_count);
+    w.write_i32(req.channel);
+    return w.finish_frame(keel::to_underlying(IdeMsgType::GetSignalWindowReq), req_id);
+}
+
+[[nodiscard]] inline keel::Result<GetSignalWindowRequest> decode_get_signal_window_req(
+    keel::ByteRef payload,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireReader r(payload);
+    GetSignalWindowRequest req{};
+    KEEL_TRY_ASSIGN(req.root, detail::read_root(r, alloc));
+    KEEL_TRY_ASSIGN(req.path, detail::read_path(r, alloc));
+    KEEL_TRY_ASSIGN(req.start_frame, r.read_u64());
+    KEEL_TRY_ASSIGN(req.frame_count, r.read_u64());
+    KEEL_TRY_ASSIGN(req.channel, r.read_i32());
+    return req;
+}
+
+[[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_get_signal_window_resp(
+    keel::u32 req_id,
+    const GetSignalWindowResponse& resp,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireWriter w(alloc);
+    w.write_f64(resp.sample_rate_hz);
+    w.write_u64(resp.total_frames);
+    w.write_u64(resp.start_frame);
+    w.write_u64(resp.frame_count);
+    w.write_u32(resp.total_channels);
+    w.write_u32(resp.returned_channels);
+    w.write_i32(resp.requested_channel);
+    w.write_blob(keel::ByteRef(
+        reinterpret_cast<const keel::u8*>(resp.planar_samples.data()),
+        resp.planar_samples.size() * sizeof(keel::f32)
+    ));
+    return w.finish_frame(keel::to_underlying(IdeMsgType::GetSignalWindowResp), req_id);
+}
+
+[[nodiscard]] inline keel::Result<GetSignalWindowResponse> decode_get_signal_window_resp(
+    keel::ByteRef payload,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireReader r(payload);
+    GetSignalWindowResponse resp{};
+    KEEL_TRY_ASSIGN(resp.sample_rate_hz, r.read_f64());
+    KEEL_TRY_ASSIGN(resp.total_frames, r.read_u64());
+    KEEL_TRY_ASSIGN(resp.start_frame, r.read_u64());
+    KEEL_TRY_ASSIGN(resp.frame_count, r.read_u64());
+    KEEL_TRY_ASSIGN(resp.total_channels, r.read_u32());
+    KEEL_TRY_ASSIGN(resp.returned_channels, r.read_u32());
+    KEEL_TRY_ASSIGN(resp.requested_channel, r.read_i32());
+    KEEL_TRY_ASSIGN(const keel::ByteRef blob, r.read_blob());
+    if ((blob.size() % sizeof(keel::f32)) != 0u) {
+        return keel::Error{keel::ErrorCode::InvalidData, 0};
+    }
+    const keel::usize n_f32 = blob.size() / sizeof(keel::f32);
+    resp.planar_samples = keel::Array<keel::f32>(alloc);
+    if (n_f32 > 0u) {
+        resp.planar_samples.resize(n_f32);
+        keel::mem_copy(resp.planar_samples.data(), blob.data(), blob.size());
+    }
+    return resp;
+}
+
+// ── ImportInspectedNodeReq / ImportInspectedNodeResp ─────────────────────────
+
+struct ImportInspectedNodeRequest {
+    InspectRoot root{};
+    keel::Array<InspectStep> path{};
+    keel::String target_var_name{};
+    bool has_frame_range = false;
+    keel::u64 start_frame = 0u;
+    keel::u64 frame_count = 0u;
+    keel::i32 channel = -1;
+};
+
+struct ImportInspectedNodeResponse {
+    bool ok = true;
+    keel::Array<keel::String> imported_vars{};
+    keel::String status_msg{};
+    keel::String error_msg{};
+};
+
+[[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_import_inspected_node_req(
+    keel::u32 req_id,
+    const ImportInspectedNodeRequest& req,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireWriter w(alloc);
+    detail::write_root(w, req.root);
+    detail::write_path(w, req.path.as_ref());
+    w.write_str(req.target_var_name.as_ref());
+    w.write_bool(req.has_frame_range);
+    w.write_u64(req.start_frame);
+    w.write_u64(req.frame_count);
+    w.write_i32(req.channel);
+    return w.finish_frame(keel::to_underlying(IdeMsgType::ImportInspectedNodeReq), req_id);
+}
+
+[[nodiscard]] inline keel::Result<ImportInspectedNodeRequest> decode_import_inspected_node_req(
+    keel::ByteRef payload,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireReader r(payload);
+    ImportInspectedNodeRequest req{};
+    KEEL_TRY_ASSIGN(req.root, detail::read_root(r, alloc));
+    KEEL_TRY_ASSIGN(req.path, detail::read_path(r, alloc));
+    KEEL_TRY_ASSIGN(const keel::StringRef tvar, r.read_str());
+    req.target_var_name = keel::String::from(tvar, alloc);
+    KEEL_TRY_ASSIGN(req.has_frame_range, r.read_bool());
+    KEEL_TRY_ASSIGN(req.start_frame, r.read_u64());
+    KEEL_TRY_ASSIGN(req.frame_count, r.read_u64());
+    KEEL_TRY_ASSIGN(req.channel, r.read_i32());
+    return req;
+}
+
+[[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_import_inspected_node_resp(
+    keel::u32 req_id,
+    const ImportInspectedNodeResponse& resp,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireWriter w(alloc);
+    w.write_bool(resp.ok);
+    w.write_u32(keel::as<keel::u32>(resp.imported_vars.size()));
+    for (keel::usize i = 0u; i < resp.imported_vars.size(); ++i) {
+        w.write_str(resp.imported_vars[i].as_ref());
+    }
+    w.write_str(resp.status_msg.as_ref());
+    w.write_str(resp.error_msg.as_ref());
+    return w.finish_frame(keel::to_underlying(IdeMsgType::ImportInspectedNodeResp), req_id);
+}
+
+[[nodiscard]] inline keel::Result<ImportInspectedNodeResponse> decode_import_inspected_node_resp(
+    keel::ByteRef payload,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireReader r(payload);
+    ImportInspectedNodeResponse resp{};
+    KEEL_TRY_ASSIGN(resp.ok, r.read_bool());
+    KEEL_TRY_ASSIGN(const keel::u32 nv, r.read_u32());
+    if (nv > 16384u) return keel::Error{keel::ErrorCode::InvalidData, 0};
+    resp.imported_vars = keel::Array<keel::String>(alloc);
+    resp.imported_vars.reserve(nv);
+    for (keel::u32 i = 0u; i < nv; ++i) {
+        KEEL_TRY_ASSIGN(const keel::StringRef vn, r.read_str());
+        resp.imported_vars.push_back(keel::String::from(vn, alloc));
+    }
+    KEEL_TRY_ASSIGN(const keel::StringRef sm, r.read_str());
+    KEEL_TRY_ASSIGN(const keel::StringRef em, r.read_str());
+    resp.status_msg = keel::String::from(sm, alloc);
     resp.error_msg = keel::String::from(em, alloc);
     return resp;
 }

@@ -21,9 +21,9 @@
 #include <numkit/ide/views/modals/examples_gallery_modal.hpp>
 #include <numkit/ide/views/modals/figures_modal.hpp>
 #include <numkit/ide/views/modals/filesystem_modal.hpp>
+#include <numkit/ide/views/modals/inspector_modal.hpp>
 #include <numkit/ide/views/modals/package_manager_modal.hpp>
 #include <numkit/ide/views/modals/terminal_modal.hpp>
-#include <numkit/ide/views/modals/workspace_modal.hpp>
 #include <numkit/ide/views/panels/figures_panel.hpp>
 #include <numkit/ide/views/panels/filesystem_panel.hpp>
 #include <numkit/ide/views/panels/nk_ui_preview_panel.hpp>
@@ -69,7 +69,8 @@ public:
     [[nodiscard]] TerminalPanel& terminalPanel() noexcept { return m_terminal; }
     [[nodiscard]] ScriptEditorPanel& editorPanel() noexcept { return m_editor; }
     [[nodiscard]] FilesystemModal& filesystemModal() noexcept { return m_filesystemModal; }
-    [[nodiscard]] WorkspaceModal& workspaceModal() noexcept { return m_workspaceModal; }
+    [[nodiscard]] InspectorModal& inspectorModal() noexcept { return m_inspectorModal; }
+    [[nodiscard]] InspectorModal& workspaceModal() noexcept { return m_inspectorModal; }
     [[nodiscard]] FiguresModal& figuresModal() noexcept { return m_figuresModal; }
     [[nodiscard]] TerminalModal& terminalModal() noexcept { return m_terminalModal; }
     [[nodiscard]] guikit::FolderPickerModal& folderPicker() noexcept { return m_folderPicker; }
@@ -168,6 +169,17 @@ public:
     /// Atomically flushes the current `IdeSessionState` to `sessionFilePath()` (returns false if persistence is disabled).
     bool saveSessionState(const guikit::MainWindow* window = nullptr);
 
+    /// Opens any typed `InspectRoot` (or Workspace overview when `root.empty()`) using the active `Workspace Mode`.
+    void openInspector(const InspectRoot& root = {}, keel::ArrayRef<InspectStep> path = {});
+
+    /// Launches (or reuses an already-open when `allow_reuse` is true) standalone `numkit_workspace` window for `root`.
+    /// Falls back to the in-IDE `InspectorModal` if the standalone binary cannot be located.
+    bool openInspectorWindow(
+        const InspectRoot& root = {},
+        keel::ArrayRef<InspectStep> path = {},
+        bool allow_reuse = true
+    );
+
     /// Opens `var_name` (or the root `Workspace` overview page when empty) using the active `Workspace Mode`.
     void openWorkspace(keel::StringRef var_name = {}, keel::ArrayRef<InspectStep> path = {});
 
@@ -206,10 +218,10 @@ public:
     /// Opens or focuses `file` in a dedicated editor tab and jumps to 1-based `(line, col)`.
     bool openScriptLocation(keel::StringRef file, keel::u32 line = 0u, keel::u32 col = 1u);
 
-    /// Opens an HDF5 / NDE file (`.h5`, `.hdf5`, `.nde`) natively inside the Workspace Inspector via `h5://`.
-    void openHdf5File(keel::StringRef file_path);
+    /// Opens an inspectable data or signal file (`.mat`, `.h5`, `.hdf5`, `.nde`, `.wav`, `.flac`, etc.) inside the Inspector.
+    void openDataFile(keel::StringRef file_path, keel::ArrayRef<InspectStep> path = {});
 
-    /// Dispatches file opening by extension: `.h5`/`.hdf5`/`.nde` -> Inspector, `.mat` -> `load()`, otherwise Script Editor.
+    /// Dispatches file opening via `m_session.isInspectableDataFile(file_path)`: inspectable data/signal files -> Inspector, otherwise Script Editor.
     bool openFile(keel::StringRef file_path, keel::u32 line = 0u, keel::u32 col = 1u);
 
     /// Reveals `file_path` in the docked `Filesystem` panel (or opens `Filesystem` modal/window when collapsed/hidden).
@@ -258,7 +270,7 @@ private:
     void spawnWorkspaceWithEndpoint(
         keel::StringRef workspace_exe,
         keel::StringRef endpoint,
-        keel::StringRef var_name,
+        const InspectRoot& root,
         keel::ArrayRef<InspectStep> path
     );
     void spawnFiguresWithEndpoint(
@@ -339,10 +351,10 @@ private:
     keel::i32 m_pendingAxesId = -1;
     bool m_pendingFigOverview = false;
     bool m_hasPendingWorkspaceNav = false;
-    keel::String m_pendingWorkspaceVar{};
+    InspectRoot m_pendingWorkspaceRoot{};
     keel::String m_pendingWorkspacePath{};
-    keel::String m_pendingHdf5InspectRoot{};
-    keel::String m_pendingMatLoadPath{};
+    keel::Optional<InspectRoot> m_pendingOfflineInspectRoot{};
+    keel::Array<InspectStep> m_pendingOfflineInspectPath{};
 
     guikit::DockLayout m_layout{};
     keel::Array<keel::String> m_trackedDocIds{};
@@ -405,7 +417,7 @@ private:
     TerminalPanel m_terminal{};
     ScriptEditorPanel m_editor{};
     FilesystemModal m_filesystemModal{};
-    WorkspaceModal m_workspaceModal{};
+    InspectorModal m_inspectorModal{};
     FiguresModal m_figuresModal{};
     TerminalModal m_terminalModal{};
     ExamplesGalleryModal m_examplesGalleryModal{};

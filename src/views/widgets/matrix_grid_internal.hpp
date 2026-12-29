@@ -153,7 +153,7 @@ void resolveSliceShape(
 void requestVisibleTiles(
     EngineSession& session,
     MatrixGridState& st,
-    keel::StringRef root_name,
+    const InspectRoot& root,
     keel::ArrayRef<InspectStep> path,
     const SliceSpec& slice,
     keel::u64 slice_key,
@@ -172,7 +172,7 @@ void copyMatrixOrSelection(
     guikit::Context& ui,
     EngineSession& session,
     MatrixGridState& st,
-    keel::StringRef root_name,
+    const InspectRoot& root,
     keel::ArrayRef<InspectStep> path,
     WireDType dtype,
     const SliceSpec& slice,
@@ -187,7 +187,7 @@ void copyMatrixOrSelection(
 void submitCellMutation(
     EngineSession& session,
     MatrixGridState& st,
-    keel::StringRef root_name,
+    const InspectRoot& root,
     keel::ArrayRef<InspectStep> path,
     const SliceSpec& slice,
     keel::u64 page,
@@ -222,7 +222,7 @@ void renderGridContextMenu(
     MatrixGridView& view,
     MatrixGridState& st,
     const guikit::Response& grid_res,
-    keel::StringRef root_name,
+    const InspectRoot& root,
     keel::ArrayRef<InspectStep> path,
     const WorkspaceVarEntry& meta,
     keel::u64 slice_key,
@@ -252,7 +252,7 @@ void renderGridStatusBar(
 
 void renderInlinePlotStub(
     guikit::Context& ui,
-    keel::StringRef root_name,
+    const InspectRoot& root,
     keel::ArrayRef<InspectStep> path,
     const WorkspaceVarEntry& meta,
     MatrixGridState& st
@@ -262,7 +262,7 @@ void triggerSaveAsDialogAndExport(
     guikit::Context& ui,
     EngineSession& session,
     MatrixGridView& view,
-    keel::StringRef root_name,
+    const InspectRoot& root,
     keel::ArrayRef<InspectStep> path,
     const WorkspaceVarEntry& meta,
     MatrixExportFormat fmt

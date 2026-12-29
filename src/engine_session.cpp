@@ -4,6 +4,7 @@
 #include <keel/env.h>
 #include <keel/format.h>
 #include <keel/fs.h>
+#include <keel/hash.h>
 
 namespace numkit::ide {
 
@@ -125,7 +126,59 @@ namespace {
     return keel::String::from(header.substr(pos, end - pos));
 }
 
+void seedDefaultDataFormats(keel::Array<WireDataFormatInfo>& out) {
+    out.clear();
+    struct BuiltinFmt {
+        keel::StringRef ext;
+        keel::StringRef badge;
+        keel::StringRef label;
+        WireDataFormatCategory cat;
+    };
+    static constexpr BuiltinFmt kDefaults[] = {
+        {"mat",  "MAT",  "MAT Data",   WireDataFormatCategory::Container},
+        {"h5",   "H5",   "HDF5 Data",  WireDataFormatCategory::Container},
+        {"hdf5", "H5",   "HDF5 Data",  WireDataFormatCategory::Container},
+        {"nde",  "NDE",  "NDE Data",   WireDataFormatCategory::Container},
+        {"wav",  "WAV",  "WAV Audio",  WireDataFormatCategory::Signal},
+        {"flac", "FLAC", "FLAC Audio", WireDataFormatCategory::Signal},
+        {"mp3",  "MP3",  "MP3 Audio",  WireDataFormatCategory::Signal},
+        {"aiff", "AIFF", "AIFF Audio", WireDataFormatCategory::Signal},
+        {"aif",  "AIFF", "AIFF Audio", WireDataFormatCategory::Signal},
+        {"au",   "AU",   "AU Audio",   WireDataFormatCategory::Signal},
+        {"w64",  "W64",  "W64 Audio",  WireDataFormatCategory::Signal},
+        {"rf64", "RF64", "RF64 Audio", WireDataFormatCategory::Signal},
+    };
+    constexpr keel::usize kCount = sizeof(kDefaults) / sizeof(kDefaults[0]);
+    out.reserve(kCount);
+    for (keel::usize i = 0u; i < kCount; ++i) {
+        out.push_back(WireDataFormatInfo{
+            .extension = keel::String::from(kDefaults[i].ext),
+            .badge = keel::String::from(kDefaults[i].badge),
+            .type_label = keel::String::from(kDefaults[i].label),
+            .category = kDefaults[i].cat
+        });
+    }
+}
+
+[[nodiscard]] keel::StringRef extractExtNoDot(keel::StringRef path_or_ext) noexcept {
+    if (path_or_ext.empty()) {
+        return {};
+    }
+    keel::StringRef ext = keel::path_extension(path_or_ext);
+    if (ext.empty()) {
+        ext = path_or_ext;
+    }
+    if (!ext.empty() && ext[0u] == '.') {
+        ext = ext.substr(1u);
+    }
+    return ext;
+}
+
 } // namespace
+
+EngineSession::EngineSession() {
+    seedDefaultDataFormats(m_dataFormats);
+}
 
 EngineSession::~EngineSession() {
     stop();
@@ -542,8 +595,11 @@ void EngineSession::attachChannel(keel::ipc::IpcChannel channel, WakeFn ui_wake)
     m_connected = m_channel.is_open();
     m_busy = false;
     m_lastError.clear();
-    if (m_connected && m_telemetryEnabled) {
-        sendTelemetrySubscription();
+    if (m_connected) {
+        keel::discard(requestDataFormats());
+        if (m_telemetryEnabled) {
+            sendTelemetrySubscription();
+        }
     }
 }
 
@@ -593,6 +649,9 @@ void EngineSession::stop() noexcept {
     m_pendingFigureExports.clear();
     m_pendingPackagesCatalogs.clear();
     m_pendingPackageOps.clear();
+    m_pendingDataFormats.clear();
+    m_pendingSignalWindows.clear();
+    m_pendingImportNodes.clear();
     m_figures.clear();
     m_pushedFigureViews.clear();
     m_receivedPushSeq = 0u;
@@ -624,6 +683,9 @@ void EngineSession::failAllPendingRequests(keel::StringRef reason) {
     keel::Array<PendingFigureExport> fig_exports = keel::move(m_pendingFigureExports);
     keel::Array<PendingPackagesCatalog> pkg_cats = keel::move(m_pendingPackagesCatalogs);
     keel::Array<PendingPackageOp> pkg_ops = keel::move(m_pendingPackageOps);
+    keel::Array<PendingDataFormats> data_fmts = keel::move(m_pendingDataFormats);
+    keel::Array<PendingSignalWindow> sig_wins = keel::move(m_pendingSignalWindows);
+    keel::Array<PendingImportNode> imp_nodes = keel::move(m_pendingImportNodes);
 
     for (keel::usize i = 0u; i < tiles.size(); ++i) {
         if (tiles[i].cb) tiles[i].cb(tiles[i].req_id, false, VarTileResponse{}, reason);
@@ -690,6 +752,24 @@ void EngineSession::failAllPendingRequests(keel::StringRef reason) {
             por.ok = false;
             por.error_msg = keel::String::from(reason);
             pkg_ops[i].cb(pkg_ops[i].req_id, keel::move(por));
+        }
+    }
+    for (keel::usize i = 0u; i < data_fmts.size(); ++i) {
+        if (data_fmts[i].cb) {
+            data_fmts[i].cb(data_fmts[i].req_id, DataFormatsResponse{});
+        }
+    }
+    for (keel::usize i = 0u; i < sig_wins.size(); ++i) {
+        if (sig_wins[i].cb) {
+            sig_wins[i].cb(sig_wins[i].req_id, false, GetSignalWindowResponse{}, reason);
+        }
+    }
+    for (keel::usize i = 0u; i < imp_nodes.size(); ++i) {
+        if (imp_nodes[i].cb) {
+            ImportInspectedNodeResponse inr;
+            inr.ok = false;
+            inr.error_msg = keel::String::from(reason);
+            imp_nodes[i].cb(imp_nodes[i].req_id, keel::move(inr));
         }
     }
 }
@@ -778,6 +858,7 @@ void EngineSession::syncLocalVfsToWorker(bool include_packages) {
 
 void EngineSession::notifyLocalVfsMutated(bool include_packages) {
     ++m_vfsRev;
+    ++m_dataFileWatchGen;
     syncLocalVfsToWorker(include_packages);
 }
 
@@ -1019,6 +1100,10 @@ keel::u32 EngineSession::resetWorkspace() {
 
 keel::u32 EngineSession::requestTile(const VarTileRequest& req, TileCallback on_done) {
     if (!m_connected) return 0u;
+    if (req.root.isDataFile()) {
+        syncLocalVfsToWorker();
+        if (!m_connected) return 0u;
+    }
     const keel::u32 id = nextReqId();
     auto frame = encode_var_tile_req(id, req);
     if (!frame.is_ok()) return 0u;
@@ -1034,6 +1119,10 @@ keel::u32 EngineSession::requestTile(const VarTileRequest& req, TileCallback on_
 
 keel::u32 EngineSession::requestStats(const VarStatsRequest& req, StatsCallback on_done) {
     if (!m_connected) return 0u;
+    if (req.root.isDataFile()) {
+        syncLocalVfsToWorker();
+        if (!m_connected) return 0u;
+    }
     const keel::u32 id = nextReqId();
     auto frame = encode_var_stats_req(id, req);
     if (!frame.is_ok()) return 0u;
@@ -1049,7 +1138,7 @@ keel::u32 EngineSession::requestStats(const VarStatsRequest& req, StatsCallback 
 
 keel::u32 EngineSession::requestInspect(const InspectPathRequest& req, InspectCallback on_done) {
     if (!m_connected) return 0u;
-    if (isHdf5InspectRoot(req.root_name.as_ref())) {
+    if (req.root.isDataFile()) {
         syncLocalVfsToWorker();
         if (!m_connected) return 0u;
     }
@@ -1743,6 +1832,76 @@ keel::u32 EngineSession::executePackageOp(
     return id;
 }
 
+keel::Optional<const WireDataFormatInfo&> EngineSession::findDataFormatByExtension(keel::StringRef path_or_ext) const noexcept {
+    const keel::StringRef ext = extractExtNoDot(path_or_ext);
+    if (ext.empty()) {
+        return keel::kNullOpt;
+    }
+    for (keel::usize i = 0u; i < m_dataFormats.size(); ++i) {
+        if (keel::ascii_equals_ignore_case(m_dataFormats[i].extension.as_ref(), ext)) {
+            return m_dataFormats[i];
+        }
+    }
+    return keel::kNullOpt;
+}
+
+bool EngineSession::isInspectableDataFile(keel::StringRef path_or_ext) const noexcept {
+    return findDataFormatByExtension(path_or_ext).has_value();
+}
+
+keel::u32 EngineSession::requestDataFormats(DataFormatsCallback on_done) {
+    if (!m_connected) return 0u;
+    const keel::u32 id = nextReqId();
+    auto frame = encode_get_data_formats_req(id);
+    if (!frame.is_ok()) return 0u;
+    if (!m_channel.send(frame.value()).is_ok()) {
+        handleDisconnect("Lost IPC connection");
+        return 0u;
+    }
+    if (on_done) {
+        m_pendingDataFormats.push_back(PendingDataFormats{id, keel::move(on_done)});
+    }
+    return id;
+}
+
+keel::u32 EngineSession::requestSignalWindow(const GetSignalWindowRequest& req, SignalWindowCallback on_done) {
+    if (!m_connected) return 0u;
+    if (req.root.isDataFile()) {
+        syncLocalVfsToWorker();
+        if (!m_connected) return 0u;
+    }
+    const keel::u32 id = nextReqId();
+    auto frame = encode_get_signal_window_req(id, req);
+    if (!frame.is_ok()) return 0u;
+    if (!m_channel.send(frame.value()).is_ok()) {
+        handleDisconnect("Lost IPC connection");
+        return 0u;
+    }
+    if (on_done) {
+        m_pendingSignalWindows.push_back(PendingSignalWindow{id, keel::move(on_done)});
+    }
+    return id;
+}
+
+keel::u32 EngineSession::importInspectedNode(const ImportInspectedNodeRequest& req, ImportNodeCallback on_done) {
+    if (!m_connected) return 0u;
+    if (req.root.isDataFile()) {
+        syncLocalVfsToWorker();
+        if (!m_connected) return 0u;
+    }
+    const keel::u32 id = nextReqId();
+    auto frame = encode_import_inspected_node_req(id, req);
+    if (!frame.is_ok()) return 0u;
+    if (!m_channel.send(frame.value()).is_ok()) {
+        handleDisconnect("Lost IPC connection");
+        return 0u;
+    }
+    if (on_done) {
+        m_pendingImportNodes.push_back(PendingImportNode{id, keel::move(on_done)});
+    }
+    return id;
+}
+
 void EngineSession::sendNkUiEvent(const WireNkUiEvent& ev) {
     if (!m_connected || !m_channel.is_open()) {
         return;
@@ -1932,6 +2091,7 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
             break;
         }
         case IdeMsgType::EvalResp: {
+            ++m_evalDoneGen;
             auto er = decode_eval_resp(frame.bytes());
             if (frame.request_id == m_activeEvalReqId) {
                 m_busy = false;
@@ -1957,6 +2117,7 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
                 const auto summary = m_vfsTracker.applySyncFrame(frame.bytes());
                 if (summary.any_changed) {
                     ++m_vfsRev;
+                    ++m_dataFileWatchGen;
                 }
             }
             break;
@@ -2102,6 +2263,7 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
             break;
         }
         case IdeMsgType::DebugStateResp: {
+            ++m_evalDoneGen;
             const bool was_in_flight = m_debugInFlight;
             auto dr = decode_debug_state_resp(frame.bytes());
             if (dr.is_ok()) {
@@ -2376,6 +2538,65 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
             }
             break;
         }
+        case IdeMsgType::DataFormatsResp: {
+            auto dr = decode_data_formats_resp(frame.bytes());
+            if (dr.is_ok() && !dr.value().formats.empty()) {
+                m_dataFormats.clear();
+                m_dataFormats.reserve(dr.value().formats.size());
+                for (keel::usize fi = 0u; fi < dr.value().formats.size(); ++fi) {
+                    m_dataFormats.push_back(dr.value().formats[fi].clone());
+                }
+                ++m_dataFormatsRev;
+            }
+            for (keel::usize i = 0u; i < m_pendingDataFormats.size(); ++i) {
+                if (m_pendingDataFormats[i].req_id == frame.request_id) {
+                    DataFormatsCallback cb = keel::move(m_pendingDataFormats[i].cb);
+                    m_pendingDataFormats.swap_remove(i);
+                    if (dr.is_ok()) {
+                        cb(frame.request_id, keel::move(dr.value()));
+                    } else {
+                        cb(frame.request_id, DataFormatsResponse{});
+                    }
+                    break;
+                }
+            }
+            break;
+        }
+        case IdeMsgType::GetSignalWindowResp: {
+            for (keel::usize i = 0u; i < m_pendingSignalWindows.size(); ++i) {
+                if (m_pendingSignalWindows[i].req_id == frame.request_id) {
+                    SignalWindowCallback cb = keel::move(m_pendingSignalWindows[i].cb);
+                    m_pendingSignalWindows.swap_remove(i);
+                    auto sw = decode_get_signal_window_resp(frame.bytes());
+                    if (sw.is_ok()) {
+                        cb(frame.request_id, true, keel::move(sw.value()), {});
+                    } else {
+                        cb(frame.request_id, false, GetSignalWindowResponse{}, "Failed to decode signal window");
+                    }
+                    break;
+                }
+            }
+            break;
+        }
+        case IdeMsgType::ImportInspectedNodeResp: {
+            for (keel::usize i = 0u; i < m_pendingImportNodes.size(); ++i) {
+                if (m_pendingImportNodes[i].req_id == frame.request_id) {
+                    ImportNodeCallback cb = keel::move(m_pendingImportNodes[i].cb);
+                    m_pendingImportNodes.swap_remove(i);
+                    auto ir = decode_import_inspected_node_resp(frame.bytes());
+                    if (ir.is_ok()) {
+                        cb(frame.request_id, keel::move(ir.value()));
+                    } else {
+                        ImportInspectedNodeResponse fail;
+                        fail.ok = false;
+                        fail.error_msg = keel::String::from("Failed to decode import response");
+                        cb(frame.request_id, keel::move(fail));
+                    }
+                    break;
+                }
+            }
+            break;
+        }
         case IdeMsgType::ErrorResp: {
             if (m_lastTelemetryReqId != 0u && frame.request_id == m_lastTelemetryReqId) {
                 m_lastTelemetryReqId = 0u;
@@ -2451,6 +2672,25 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
                     return;
                 }
             }
+            for (keel::usize i = 0u; i < m_pendingSignalWindows.size(); ++i) {
+                if (m_pendingSignalWindows[i].req_id == frame.request_id) {
+                    SignalWindowCallback cb = keel::move(m_pendingSignalWindows[i].cb);
+                    m_pendingSignalWindows.swap_remove(i);
+                    cb(frame.request_id, false, GetSignalWindowResponse{}, msg);
+                    return;
+                }
+            }
+            for (keel::usize i = 0u; i < m_pendingImportNodes.size(); ++i) {
+                if (m_pendingImportNodes[i].req_id == frame.request_id) {
+                    ImportNodeCallback cb = keel::move(m_pendingImportNodes[i].cb);
+                    m_pendingImportNodes.swap_remove(i);
+                    ImportInspectedNodeResponse ir;
+                    ir.ok = false;
+                    ir.error_msg = keel::String::from(msg);
+                    cb(frame.request_id, keel::move(ir));
+                    return;
+                }
+            }
             break;
         }
         case IdeMsgType::PongResp:
@@ -2458,6 +2698,103 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
         default:
             break;
     }
+}
+
+keel::String EngineSession::buildDataFormatsWildcardPattern(
+    keel::Optional<WireDataFormatCategory> category
+) const {
+    keel::Array<keel::StringRef> seen;
+    seen.reserve(m_dataFormats.size());
+    keel::String out;
+    for (keel::usize i = 0u; i < m_dataFormats.size(); ++i) {
+        const WireDataFormatInfo& fmt = m_dataFormats[i];
+        if (category.has_value() && fmt.category != *category) {
+            continue;
+        }
+        const keel::StringRef ext = extractExtNoDot(fmt.extension.as_ref());
+        if (ext.empty()) {
+            continue;
+        }
+        bool dup = false;
+        for (keel::usize j = 0u; j < seen.size(); ++j) {
+            if (keel::ascii_equals_ignore_case(seen[j], ext)) {
+                dup = true;
+                break;
+            }
+        }
+        if (dup) {
+            continue;
+        }
+        seen.push_back(ext);
+        if (!out.empty()) {
+            out.push_back(';');
+        }
+        out.append("*.");
+        out.append(ext);
+    }
+    return out;
+}
+
+keel::u64 EngineSession::inspectTargetGeneration(const InspectRoot& root) const {
+    if (!root.isDataFile()) {
+        return m_workspaceGen;
+    }
+    if (root.target.empty()) {
+        return 1u;
+    }
+
+    keel::String resolved = keel::path_normalize(root.target.as_ref());
+    if (!keel::path_is_absolute(resolved.as_ref()) && !m_cwd.empty()) {
+        resolved = keel::path_normalize(keel::path_join(m_cwd.as_ref(), resolved.as_ref()).as_ref());
+    }
+    const keel::u64 probe_token = keel::hash_u64(
+        keel::hash_args(m_evalDoneGen, m_dataFileWatchGen, m_vfsRev)
+    );
+
+    for (keel::usize i = 0u; i < m_dataFileProbes.size(); ++i) {
+        DataFileStatProbeEntry& entry = m_dataFileProbes[i];
+        if (entry.norm_path != resolved) {
+            continue;
+        }
+        if (entry.last_probe_token == probe_token) {
+            return entry.content_gen;
+        }
+        entry.last_probe_token = probe_token;
+        if (const auto st = keel::fs_stat(resolved.as_ref()); st.is_ok()) {
+            const keel::u64 sz = st.value().size;
+            const keel::i64 mt = st.value().mtime_ns;
+            if (!entry.has_stat) {
+                entry.has_stat = true;
+                entry.file_size = sz;
+                entry.mtime_ns = mt;
+            } else if (entry.file_size != sz || entry.mtime_ns != mt) {
+                entry.file_size = sz;
+                entry.mtime_ns = mt;
+                ++entry.content_gen;
+            }
+        } else if (entry.has_stat) {
+            entry.has_stat = false;
+            ++entry.content_gen;
+        } else {
+            ++entry.content_gen;
+        }
+        return entry.content_gen;
+    }
+
+    if (m_dataFileProbes.size() >= 16u) {
+        m_dataFileProbes.erase(0u);
+    }
+    DataFileStatProbeEntry fresh;
+    fresh.norm_path = keel::move(resolved);
+    fresh.last_probe_token = probe_token;
+    fresh.content_gen = 1u;
+    if (const auto st = keel::fs_stat(fresh.norm_path.as_ref()); st.is_ok()) {
+        fresh.has_stat = true;
+        fresh.file_size = st.value().size;
+        fresh.mtime_ns = st.value().mtime_ns;
+    }
+    m_dataFileProbes.push_back(keel::move(fresh));
+    return 1u;
 }
 
 } // namespace numkit::ide

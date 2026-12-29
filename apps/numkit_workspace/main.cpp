@@ -11,12 +11,12 @@
 #include <numkit/ide/ide_companion.hpp>
 #include <numkit/ide/ide_session_state.hpp>
 #include <numkit/ide/value_formatter.hpp>
-#include <numkit/ide/views/widgets/workspace_view.hpp>
+#include <numkit/ide/views/widgets/inspector_view.hpp>
 
 int main(int argc, char* argv[]) {
     keel::String connect_endpoint;
     keel::String ide_endpoint;
-    keel::String initial_var;
+    numkit::ide::InspectRoot initial_root{};
     keel::String initial_path_raw;
     bool light_mode = false;
     keel::Optional<guikit::ThemePreset> theme_preset = keel::kNullOpt;
@@ -34,10 +34,28 @@ int main(int argc, char* argv[]) {
             ide_endpoint = keel::String::from(argv[++i]);
         } else if (arg.starts_with("--ide-connect=")) {
             ide_endpoint = keel::String::from(arg.substr(14u));
+        } else if (arg == "--root-kind" && (i + 1) < arg_count) {
+            const keel::StringRef kv(argv[++i]);
+            initial_root.kind = (kv == "file")
+                ? numkit::ide::InspectRootKind::DataFile
+                : numkit::ide::InspectRootKind::WorkspaceVar;
+        } else if (arg.starts_with("--root-kind=")) {
+            const keel::StringRef kv = arg.substr(12u);
+            initial_root.kind = (kv == "file")
+                ? numkit::ide::InspectRootKind::DataFile
+                : numkit::ide::InspectRootKind::WorkspaceVar;
+        } else if (arg == "--target" && (i + 1) < arg_count) {
+            initial_root.target = keel::String::from(argv[++i]);
+        } else if (arg.starts_with("--target=")) {
+            initial_root.target = keel::String::from(arg.substr(9u));
         } else if (arg == "--var" && (i + 1) < arg_count) {
-            initial_var = keel::String::from(argv[++i]);
+            initial_root = numkit::ide::InspectRoot::workspaceVar(keel::StringRef(argv[++i]));
         } else if (arg.starts_with("--var=")) {
-            initial_var = keel::String::from(arg.substr(6u));
+            initial_root = numkit::ide::InspectRoot::workspaceVar(arg.substr(6u));
+        } else if (arg == "--file" && (i + 1) < arg_count) {
+            initial_root = numkit::ide::InspectRoot::dataFile(keel::StringRef(argv[++i]));
+        } else if (arg.starts_with("--file=")) {
+            initial_root = numkit::ide::InspectRoot::dataFile(arg.substr(7u));
         } else if (arg == "--path" && (i + 1) < arg_count) {
             initial_path_raw = keel::String::from(argv[++i]);
         } else if (arg.starts_with("--path=")) {
@@ -84,9 +102,10 @@ int main(int argc, char* argv[]) {
     const keel::Array<numkit::ide::InspectStep> initial_path =
         numkit::ide::decodeInspectPath(initial_path_raw.as_ref());
 
-    keel::String init_title = initial_var.empty()
+    keel::String init_title = initial_root.empty()
         ? keel::String::from("NumKit Workspace")
-        : keel::format("NumKit — Workspace ({})", numkit::ide::formatInspectTargetTitle(initial_var.as_ref(), initial_path.as_ref()));
+        : keel::format("NumKit \xE2\x80\x94 Inspector ({})",
+                       numkit::ide::formatInspectDisplayTitle(initial_root, initial_path.as_ref()));
 
     keel::f32 active_scale = cli_scale.value_or(has_saved_session ? saved_session.ui_scale : 1.0f);
 
@@ -124,20 +143,21 @@ int main(int argc, char* argv[]) {
         ));
     }
 
-    numkit::ide::WorkspaceView workspace_view;
+    numkit::ide::InspectorView inspector_view;
     if (has_saved_session) {
-        workspace_view.setCopySettings(saved_session.inspector_copy);
-        workspace_view.setStatsSettings(saved_session.inspector_stats);
-        workspace_view.setColumnWidthSettings(saved_session.inspector_col_widths);
-        workspace_view.setCellViewMode(saved_session.inspector_cell_view_mode);
-        workspace_view.setStructViewMode(saved_session.inspector_struct_view_mode);
-        workspace_view.setTableViewMode(saved_session.inspector_table_view_mode);
-        workspace_view.setListColumnsMask(saved_session.inspector_list_columns_mask);
+        inspector_view.setCopySettings(saved_session.inspector_copy);
+        inspector_view.setStatsSettings(saved_session.inspector_stats);
+        inspector_view.setColumnWidthSettings(saved_session.inspector_col_widths);
+        inspector_view.setCellViewMode(saved_session.inspector_cell_view_mode);
+        inspector_view.setStructViewMode(saved_session.inspector_struct_view_mode);
+        inspector_view.setTableViewMode(saved_session.inspector_table_view_mode);
+        inspector_view.setSignalSettings(saved_session.inspector_signal);
+        inspector_view.setListColumnsMask(saved_session.inspector_list_columns_mask);
     }
-    if (!initial_var.empty()) {
-        workspace_view.openVariable(initial_var.as_ref(), initial_path.as_ref());
+    if (!initial_root.empty()) {
+        inspector_view.openTarget(initial_root, initial_path.as_ref());
     } else {
-        workspace_view.openWorkspace();
+        inspector_view.openWorkspace();
     }
 
     const keel::String self_exe = (argc > 0 && argv[0] != nullptr)
@@ -157,7 +177,9 @@ int main(int argc, char* argv[]) {
             owned_args.push_back(keel::String::from("--ide-connect"));
             owned_args.push_back(ide_endpoint.clone());
         }
-        owned_args.push_back(keel::String::from("--var"));
+        owned_args.push_back(keel::String::from("--root-kind"));
+        owned_args.push_back(keel::String::from("workspace"));
+        owned_args.push_back(keel::String::from("--target"));
         owned_args.push_back(keel::String::from(var_name));
         owned_args.push_back(keel::String::from("--theme"));
         owned_args.push_back(keel::format("{}", keel::to_underlying(active_theme)));
@@ -217,21 +239,21 @@ int main(int argc, char* argv[]) {
             .on_focus_window = [&]() {
                 app.Focus();
             },
-            .on_navigate_workspace = [&](keel::StringRef var_name, keel::StringRef encoded_path) {
-                if (var_name.empty()) {
-                    workspace_view.openWorkspace();
+            .on_navigate_workspace = [&](const numkit::ide::InspectRoot& root, keel::StringRef encoded_path) {
+                if (root.empty()) {
+                    inspector_view.openWorkspace();
                 } else {
                     const keel::Array<numkit::ide::InspectStep> decoded =
                         numkit::ide::decodeInspectPath(encoded_path);
-                    workspace_view.openVariable(var_name, decoded.as_ref());
+                    inspector_view.openTarget(root, decoded.as_ref());
                 }
             }
         });
 
-        session.setWorkspaceStatsScope(workspace_view.requiredWorkspaceStatsScope());
+        session.setWorkspaceStatsScope(inspector_view.requiredWorkspaceStatsScope());
         session.poll();
 
-        const keel::String cur_title = workspace_view.buildWindowTitle();
+        const keel::String cur_title = inspector_view.buildWindowTitle();
         if (cur_title != last_title) {
             last_title = cur_title.clone();
             app.SetTitle(last_title.as_ref());
@@ -242,7 +264,7 @@ int main(int argc, char* argv[]) {
         };
 
         const bool use_csd = app.IsCustomTitleBar();
-        numkit::ide::WorkspaceViewOptions opts;
+        numkit::ide::InspectorViewOptions opts;
         opts.show_title_bar = use_csd;
         opts.bind_to_window = use_csd;
         opts.show_var_switcher = true;
@@ -256,7 +278,7 @@ int main(int argc, char* argv[]) {
         if (companion.isConnected()) {
             opts.on_restart_engine = keel::FunctionRef<void()>(on_restart_fn);
         }
-        workspace_view.render(ui, session, opts);
+        inspector_view.render(ui, session, opts);
     });
 
     companion.disconnect();

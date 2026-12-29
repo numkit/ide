@@ -11,7 +11,7 @@ namespace numkit::ide {
 void MatrixGridView::render(
     guikit::Context& ui,
     EngineSession& session,
-    keel::StringRef root_name,
+    const InspectRoot& root,
     keel::ArrayRef<InspectStep> path,
     const WorkspaceVarEntry& meta,
     DrillCallback on_drill,
@@ -22,7 +22,7 @@ void MatrixGridView::render(
     keel::StringRef window_metrics_text
 ) {
     using namespace matrix_grid_detail;
-    prepareFrame(session, root_name, path, meta);
+    prepareFrame(session, root, path, meta);
 
     State& st = m_state;
     refreshMonoCharWidth(ui.GetCanvas(), st);
@@ -33,7 +33,7 @@ void MatrixGridView::render(
     resolveSliceShape(st, meta, total_rows, total_cols, total_slices);
 
     const bool is_drillable = (meta.dtype == WireDType::Cell || meta.dtype == WireDType::Struct);
-    const bool effective_read_only = read_only || is_drillable;
+    const bool effective_read_only = read_only || is_drillable || root.isDataFile();
     const bool is_complex = (meta.dtype == WireDType::Complex64);
     const bool show_numeric_toolbar = !is_drillable && !st.table_mode && isNumericToolbarType(meta.dtype);
 
@@ -51,7 +51,7 @@ void MatrixGridView::render(
                     .align = guikit::Alignment::Center,
                     .width = guikit::SizeMode::Stretch
                 })) {
-                    renderToolbarControls(ui, session, root_name, path, meta, false);
+                    renderToolbarControls(ui, session, root, path, meta, false);
                     guikit::Spacer(ui);
                 }
             }
@@ -91,10 +91,10 @@ void MatrixGridView::render(
             );
             const guikit::UiTheme& theme = ui.GetTheme();
 
-            auto onVisibleRangeFn = [&session, &st, root_name, path, slice_key, page_val, total_rows, total_cols](
+            auto onVisibleRangeFn = [&session, &st, &root, path, slice_key, page_val, total_rows, total_cols](
                 keel::u64 r0, keel::u64 r1, keel::u64 c0, keel::u64 c1
             ) {
-                requestVisibleTiles(session, st, root_name, path, st.slice, slice_key, page_val, r0, r1, c0, c1, total_rows, total_cols);
+                requestVisibleTiles(session, st, root, path, st.slice, slice_key, page_val, r0, r1, c0, c1, total_rows, total_cols);
             };
             auto fmtColHdrFn = [&st](keel::u64 c, keel::Arena& arena) -> guikit::DataGridColHeader {
                 return formatMatrixColHeader(st, c, arena);
@@ -144,7 +144,7 @@ void MatrixGridView::render(
                     ui.RequestRepaint(2);
                 }
             };
-            auto onCommitEditFn = [&session, &st, root_name, path, &meta](
+            auto onCommitEditFn = [&session, &st, &root, path, &meta](
                 keel::u64 edit_row, keel::u64 edit_col, keel::StringRef new_text
             ) {
                 const WireDType edit_dtype = (st.table_mode && edit_col < st.table_columns.size())
@@ -153,16 +153,16 @@ void MatrixGridView::render(
                 const keel::String rhs = formatCellInputToRhs(new_text, edit_dtype);
                 if (!rhs.empty()) {
                     submitCellMutation(
-                        session, st, root_name, path, st.edit_slice, st.edit_page, edit_row, edit_col, rhs.as_ref()
+                        session, st, root, path, st.edit_slice, st.edit_page, edit_row, edit_col, rhs.as_ref()
                     );
                 }
             };
             auto onSelInteractFn = [&st]() {
                 st.mutation_error.clear();
             };
-            auto onCopyFn = [&ui, &session, &st, root_name, path, &meta, slice_key, page_val, total_rows, total_cols]() {
+            auto onCopyFn = [&ui, &session, &st, &root, path, &meta, slice_key, page_val, total_rows, total_cols]() {
                 copyMatrixOrSelection(
-                    ui, session, st, root_name, path, meta.dtype, st.slice, slice_key, page_val, total_rows, total_cols,
+                    ui, session, st, root, path, meta.dtype, st.slice, slice_key, page_val, total_rows, total_cols,
                     st.copy_settings, CopyScope::Selection
                 );
             };
@@ -198,7 +198,7 @@ void MatrixGridView::render(
                     emitGrid();
                 }
                 if (auto right = sv.Second()) {
-                    renderInlinePlotStub(ui, root_name, path, meta, st);
+                    renderInlinePlotStub(ui, root, path, meta, st);
                 }
             }
         } else {
@@ -206,7 +206,7 @@ void MatrixGridView::render(
         }
 
         renderGridContextMenu(
-            ui, session, *this, st, grid_res, root_name, path, meta,
+            ui, session, *this, st, grid_res, root, path, meta,
             slice_key, page_val, total_rows, total_cols,
             is_drillable, effective_read_only, on_drill, table_drill
         );

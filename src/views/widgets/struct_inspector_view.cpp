@@ -50,6 +50,47 @@ namespace {
     return h;
 }
 
+[[nodiscard]] keel::StringRef resolvePrimaryColumnTitle(
+    const InspectRoot& root,
+    const InspectPathResponse& inspect
+) noexcept {
+    switch (inspect.primary_column) {
+        case InspectPrimaryColumn::Variables:
+            return "Variable";
+        case InspectPrimaryColumn::Children:
+            return "Name";
+        case InspectPrimaryColumn::Fields:
+        default:
+            return root.isDataFile() ? "Field" : "Field";
+    }
+}
+
+[[nodiscard]] keel::StringRef formatEntryDisplayName(
+    const WorkspaceVarEntry& entry,
+    keel::Arena& arena
+) {
+    switch (entry.step_kind) {
+        case StepKind::Attribute:
+            return keel::format_arena(arena, "@{}", entry.name);
+        case StepKind::DecodedView:
+            return keel::format_arena(arena, "{} [JSON]", entry.name);
+        case StepKind::Field:
+        case StepKind::ChildNode:
+        case StepKind::StructElem:
+        case StepKind::CellElem:
+        default:
+            return entry.name.as_ref();
+    }
+}
+
+[[nodiscard]] InspectStep buildEntryDrillStep(const WorkspaceVarEntry& entry) {
+    InspectStep st;
+    st.kind = entry.step_kind;
+    st.index = 0u;
+    st.field_name = entry.name.clone();
+    return st;
+}
+
 } // namespace
 
 StructInspectorView::~StructInspectorView() noexcept {
@@ -246,7 +287,7 @@ void StructInspectorView::emitStructArrayColumnsMenuItems(
 
 void StructInspectorView::renderToolbarControls(
     guikit::Context& ui,
-    keel::StringRef root_name,
+    const InspectRoot& root,
     const InspectPathResponse& inspect,
     InspectorColumnWidthSettings& col_widths,
     InspectorArrayViewMode& cell_view_mode,
@@ -258,7 +299,7 @@ void StructInspectorView::renderToolbarControls(
 ) {
     switch (inspect.node_kind) {
         case InspectNodeKind::StructScalar: {
-            const keel::StringRef primary_col_label = isHdf5InspectRoot(root_name) ? "Name" : "Field";
+            const keel::StringRef primary_col_label = resolvePrimaryColumnTitle(root, inspect);
             if (renderVarTableToolbarControls(
                 ui, primary_col_label, list_cols_mask, saved_list_stats_mask, m_sortKey, m_sortAsc, kDefaultInspectorListColMask
             )) {
@@ -372,14 +413,17 @@ void StructInspectorView::renderToolbarControls(
 void StructInspectorView::issueStructMutate(
     EngineSession& session,
     MutateKind kind,
-    keel::StringRef root_name,
+    const InspectRoot& root,
     keel::ArrayRef<InspectStep> path,
     keel::StringRef target_name,
     keel::StringRef new_name
 ) {
+    if (root.isDataFile()) {
+        return;
+    }
     MutateVarRequest req;
     req.kind = kind;
-    req.root_name = keel::String::from(root_name);
+    req.root = root.clone();
     req.path.reserve(path.size());
     for (keel::usize i = 0u; i < path.size(); ++i) {
         req.path.push_back(path[i].clone());
@@ -402,17 +446,19 @@ void StructInspectorView::issueStructMutate(
 void StructInspectorView::renderStructScalar(
     guikit::Context& ui,
     EngineSession& session,
-    keel::StringRef root_name,
+    const InspectRoot& root,
     keel::ArrayRef<InspectStep> path,
     const InspectPathResponse& inspect,
     keel::u32& list_cols_mask,
     const DrillStepCallback& on_drill
 ) {
-    const bool is_h5_root = isHdf5InspectRoot(root_name);
-    // ── Fields / HDF5 Members Table (shared Workspace-style columns, sorting, and header RMB menu) ─
+    const bool is_read_only = inspect.read_only || root.isDataFile();
+    const keel::StringRef primary_col_label = resolvePrimaryColumnTitle(root, inspect);
+    const keel::f32 primary_col_w = (inspect.primary_column == InspectPrimaryColumn::Fields) ? 160.0f : 220.0f;
+    // ── Fields / Container Members Table (shared Workspace-style columns, sorting, and header RMB menu) ─
     VarTableBuiltColumns built{};
     buildVarTableColumns(
-        {.title = is_h5_root ? "Name" : "Field", .width = is_h5_root ? 220.0f : 160.0f, .minWidth = 80.0f, .sortable = true},
+        {.title = primary_col_label, .width = primary_col_w, .minWidth = 80.0f, .sortable = true},
         list_cols_mask,
         true,
         built
@@ -435,7 +481,9 @@ void StructInspectorView::renderStructScalar(
     topts.gridLines = true;
     topts.selectable = false;
     topts.hoverableRows = true;
-    topts.emptyText = "Empty struct";
+    topts.emptyText = (inspect.primary_column == InspectPrimaryColumn::Variables)
+        ? "No variables in file"
+        : ((inspect.primary_column == InspectPrimaryColumn::Children) ? "Empty group" : "Empty struct");
     topts.border = {.width = 0.0f, .radius = 0.0f};
 
     keel::Arena& arena = ui.GetArena();
@@ -464,13 +512,13 @@ void StructInspectorView::renderStructScalar(
                 const keel::usize orig_idx = row_order[row.RowIndex()];
                 const WorkspaceVarEntry& entry = inspect.children[orig_idx];
 
-                tbl.TextCellAt(0u, entry.name.as_ref(), {});
+                tbl.TextCellAt(0u, formatEntryDisplayName(entry, arena), {});
                 for (keel::usize c = 0u; c < built.active_col_indices.size(); ++c) {
                     tbl.TextCellAt(1u + c, formatVarTableCell(entry, built.active_col_indices[c], arena), {});
                 }
 
                 if (row.DoubleClicked() && entry.can_drill) {
-                    pending_drill = InspectStep{StepKind::Field, 0u, entry.name.clone()};
+                    pending_drill = buildEntryDrillStep(entry);
                 }
 
                 const guikit::Response row_res = row.GetResponse();
@@ -479,42 +527,55 @@ void StructInspectorView::renderStructScalar(
                 }
                 if (auto menu = guikit::ContextMenuOnRightClick(ui, row_res, {.size = guikit::UiSize::Sm})) {
                     tbl.HighlightRow(row.RowIndex());
-                    if (is_h5_root) {
-                        if (entry.can_drill && menu.Item("Inspect", {.icon = guikit::Icon::ArrowRight()})) {
-                            pending_drill = InspectStep{StepKind::Field, 0u, entry.name.clone()};
-                        }
+                    if (entry.can_drill && menu.Item(is_read_only ? "Inspect" : "Inspect Field", {.icon = guikit::Icon::ArrowRight()})) {
+                        pending_drill = buildEntryDrillStep(entry);
+                    }
+                    if (inspect.children_can_import) {
                         if (menu.Item("Load into Workspace", {
                             .icon = guikit::Icon::Download(),
                             .disabled = !session.isConnected()
                         })) {
-                            keel::Array<InspectStep> child_path;
-                            child_path.reserve(path.size() + 1u);
+                            ImportInspectedNodeRequest ireq;
+                            ireq.root = root.clone();
+                            ireq.path.reserve(path.size() + 1u);
                             for (keel::usize pi = 0u; pi < path.size(); ++pi) {
-                                child_path.push_back(path[pi].clone());
+                                ireq.path.push_back(path[pi].clone());
                             }
-                            child_path.push_back(InspectStep{StepKind::Field, 0u, entry.name.clone()});
-                            keel::String dest_var;
-                            const keel::String cmd = buildHdf5LoadToWorkspaceCommand(
-                                root_name,
-                                child_path.as_ref(),
-                                dest_var,
-                                entry.class_name == "h5group"
-                            );
-                            if (!cmd.empty()) {
-                                keel::discard(session.eval(cmd.as_ref(), false));
-                                keel::discard(guikit::ShowToast(ui, {
-                                    .title = "Loaded to Workspace",
-                                    .message = ui.Format("Variable '{}' created from HDF5 node", dest_var),
-                                    .variant = guikit::UiVariant::Success,
-                                    .duration = 3.0f
-                                }));
-                                ui.RequestRepaint(2);
-                            }
+                            ireq.path.push_back(buildEntryDrillStep(entry));
+                            keel::Arc<bool> alive = m_alive;
+                            StructInspectorView* self = this;
+                            guikit::Context* ui_ptr = &ui;
+                            keel::discard(session.importInspectedNode(
+                                ireq,
+                                [alive, self, ui_ptr](keel::u32, ImportInspectedNodeResponse ir) {
+                                    if (!*alive) return;
+                                    if (ir.ok) {
+                                        self->m_errorMsg.clear();
+                                        keel::discard(guikit::ShowToast(*ui_ptr, {
+                                            .title = "Loaded to Workspace",
+                                            .message = ui_ptr->AllocString(
+                                                ir.status_msg.empty()
+                                                    ? keel::StringRef("Imported into Workspace")
+                                                    : ir.status_msg.as_ref()
+                                            ),
+                                            .variant = guikit::UiVariant::Success,
+                                            .duration = 3.0f
+                                        }));
+                                    } else {
+                                        self->m_errorMsg = ir.error_msg.clone();
+                                        keel::discard(guikit::ShowToast(*ui_ptr, {
+                                            .title = "Import Failed",
+                                            .message = ui_ptr->AllocString(ir.error_msg.as_ref()),
+                                            .variant = guikit::UiVariant::Danger,
+                                            .duration = 4.0f
+                                        }));
+                                    }
+                                    ui_ptr->RequestRepaint(2);
+                                }
+                            ));
                         }
-                    } else {
-                        if (entry.can_drill && menu.Item("Inspect Field", {.icon = guikit::Icon::ArrowRight()})) {
-                            pending_drill = InspectStep{StepKind::Field, 0u, entry.name.clone()};
-                        }
+                    }
+                    if (!is_read_only) {
                         if (menu.Item("Rename Field...", {.icon = guikit::Icon::Edit()})) {
                             m_renameTargetField = entry.name.clone();
                             m_renameNewField = entry.name.clone();
@@ -537,7 +598,7 @@ void StructInspectorView::renderStructScalar(
 
     if (renderVarTableHeaderContextMenu(
         ui, tbl_id, tbl_rect, kVarTableHeaderHeight, row_right_clicked,
-        is_h5_root ? "Name" : "Field", list_cols_mask, m_sortKey, m_sortAsc, kDefaultInspectorListColMask
+        primary_col_label, list_cols_mask, m_sortKey, m_sortAsc, kDefaultInspectorListColMask
     )) {
         m_tableState.columnOrder.clear();
         ++m_tableResetRev;
@@ -546,9 +607,9 @@ void StructInspectorView::renderStructScalar(
     if (pending_mut.has_value()) {
         if (*pending_mut == MutateKind::StructDuplicateField) {
             const keel::String dup_name = keel::format("{}_copy", pending_target);
-            issueStructMutate(session, *pending_mut, root_name, path, pending_target.as_ref(), dup_name.as_ref());
+            issueStructMutate(session, *pending_mut, root, path, pending_target.as_ref(), dup_name.as_ref());
         } else {
-            issueStructMutate(session, *pending_mut, root_name, path, pending_target.as_ref(), {});
+            issueStructMutate(session, *pending_mut, root, path, pending_target.as_ref(), {});
         }
     }
 
@@ -590,7 +651,7 @@ void StructInspectorView::renderStructScalar(
                     }
                 }
                 if (commit && !m_renameNewField.empty()) {
-                    issueStructMutate(session, MutateKind::StructRenameField, root_name, path,
+                    issueStructMutate(session, MutateKind::StructRenameField, root, path,
                                       m_renameTargetField.as_ref(), m_renameNewField.as_ref());
                     m_renameFieldOpen = false;
                 }
@@ -944,14 +1005,14 @@ void StructInspectorView::renderTableColumnSummary(
 void StructInspectorView::render(
     guikit::Context& ui,
     EngineSession& session,
-    keel::StringRef root_name,
+    const InspectRoot& root,
     keel::ArrayRef<InspectStep> path,
     const InspectPathResponse& inspect,
     const InspectorColumnWidthSettings& col_widths,
     keel::u32& list_cols_mask,
     DrillStepCallback on_drill
 ) {
-    if (auto root = guikit::Column(ui, {
+    if (auto col_root = guikit::Column(ui, {
         .gap = 0.0f,
         .padding = guikit::Padding::All(0.0f),
         .width = guikit::SizeMode::Stretch,
@@ -959,7 +1020,7 @@ void StructInspectorView::render(
     })) {
         switch (inspect.node_kind) {
             case InspectNodeKind::StructScalar:
-                renderStructScalar(ui, session, root_name, path, inspect, list_cols_mask, on_drill);
+                renderStructScalar(ui, session, root, path, inspect, list_cols_mask, on_drill);
                 break;
             case InspectNodeKind::StructArray:
                 renderStructArray(ui, inspect, col_widths, on_drill);

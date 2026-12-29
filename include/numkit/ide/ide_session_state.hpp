@@ -7,6 +7,7 @@
 #include <numkit/ide/value_formatter.hpp>
 #include <numkit/ide/views/chrome/ide_toolbar.hpp>
 #include <numkit/ide/views/widgets/filesystem_tree_widget.hpp>
+#include <numkit/ide/views/widgets/signal_inspector_view.hpp>
 
 namespace numkit::ide {
 
@@ -85,6 +86,7 @@ struct IdeSessionState {
     InspectorArrayViewMode inspector_cell_view_mode = InspectorArrayViewMode::Grid;
     InspectorArrayViewMode inspector_struct_view_mode = InspectorArrayViewMode::List;
     InspectorTableViewMode inspector_table_view_mode = InspectorTableViewMode::Data;
+    SignalInspectorSettings inspector_signal{};
     keel::u32 workspace_columns_mask = kDefaultWorkspaceColMask;
     keel::u32 inspector_list_columns_mask = kDefaultInspectorListColMask;
 

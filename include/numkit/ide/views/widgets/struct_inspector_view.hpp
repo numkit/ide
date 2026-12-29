@@ -32,7 +32,7 @@ public:
     /// Emits node-appropriate toolbar controls inline inside the shared inspector `guikit::Toolbar`.
     void renderToolbarControls(
         guikit::Context& ui,
-        keel::StringRef root_name,
+        const InspectRoot& root,
         const InspectPathResponse& inspect,
         InspectorColumnWidthSettings& col_widths,
         InspectorArrayViewMode& cell_view_mode,
@@ -46,7 +46,7 @@ public:
     void render(
         guikit::Context& ui,
         EngineSession& session,
-        keel::StringRef root_name,
+        const InspectRoot& root,
         keel::ArrayRef<InspectStep> path,
         const InspectPathResponse& inspect,
         const InspectorColumnWidthSettings& col_widths,
@@ -80,7 +80,7 @@ private:
     void issueStructMutate(
         EngineSession& session,
         MutateKind kind,
-        keel::StringRef root_name,
+        const InspectRoot& root,
         keel::ArrayRef<InspectStep> path,
         keel::StringRef target_name,
         keel::StringRef new_name
@@ -89,7 +89,7 @@ private:
     void renderStructScalar(
         guikit::Context& ui,
         EngineSession& session,
-        keel::StringRef root_name,
+        const InspectRoot& root,
         keel::ArrayRef<InspectStep> path,
         const InspectPathResponse& inspect,
         keel::u32& list_cols_mask,

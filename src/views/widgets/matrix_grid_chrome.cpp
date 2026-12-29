@@ -19,6 +19,7 @@
 #include <guikit/surfaces/box.hpp>
 #include <guikit/surfaces/status_bar.hpp>
 #include <keel/format.h>
+#include <keel/fs.h>
 #include <keel/math.h>
 
 namespace numkit::ide {
@@ -31,7 +32,7 @@ void renderGridContextMenu(
     MatrixGridView& view,
     MatrixGridState& st,
     const guikit::Response& grid_res,
-    keel::StringRef root_name,
+    const InspectRoot& root,
     keel::ArrayRef<InspectStep> path,
     const WorkspaceVarEntry& meta,
     keel::u64 slice_key,
@@ -65,7 +66,7 @@ void renderGridContextMenu(
                         col_idx
                     );
                     copyMatrixOrSelection(
-                        ui, session, st, root_name, path, meta.dtype, st.slice, slice_key, page_val, total_rows, total_cols,
+                        ui, session, st, root, path, meta.dtype, st.slice, slice_key, page_val, total_rows, total_cols,
                         st.copy_settings, CopyScope::Selection
                     );
                 }
@@ -106,13 +107,13 @@ void renderGridContextMenu(
                     .disabled = !st.grid.HasSelection()
                 })) {
                     copyMatrixOrSelection(
-                        ui, session, st, root_name, path, meta.dtype, st.slice, slice_key, page_val, total_rows, total_cols,
+                        ui, session, st, root, path, meta.dtype, st.slice, slice_key, page_val, total_rows, total_cols,
                         st.copy_settings, CopyScope::Selection
                     );
                 }
                 if (menu.Item("Copy All", {.icon = guikit::Icon::Copy(), .disabled = (total_rows == 0u || total_cols == 0u)})) {
                     copyMatrixOrSelection(
-                        ui, session, st, root_name, path, meta.dtype, st.slice, slice_key, page_val, total_rows, total_cols,
+                        ui, session, st, root, path, meta.dtype, st.slice, slice_key, page_val, total_rows, total_cols,
                         st.copy_settings, CopyScope::WholeMatrix
                     );
                 }
@@ -149,13 +150,13 @@ void renderGridContextMenu(
             .disabled = !st.grid.HasSelection()
         })) {
             copyMatrixOrSelection(
-                ui, session, st, root_name, path, meta.dtype, st.slice, slice_key, page_val, total_rows, total_cols,
+                ui, session, st, root, path, meta.dtype, st.slice, slice_key, page_val, total_rows, total_cols,
                 st.copy_settings, CopyScope::Selection
             );
         }
         if (menu.Item("Copy All", {.icon = guikit::Icon::Copy(), .disabled = (total_rows == 0u || total_cols == 0u)})) {
             copyMatrixOrSelection(
-                ui, session, st, root_name, path, meta.dtype, st.slice, slice_key, page_val, total_rows, total_cols,
+                ui, session, st, root, path, meta.dtype, st.slice, slice_key, page_val, total_rows, total_cols,
                 st.copy_settings, CopyScope::WholeMatrix
             );
         }
@@ -327,7 +328,7 @@ void renderGridStatusBar(
 
 void renderInlinePlotStub(
     guikit::Context& ui,
-    keel::StringRef root_name,
+    const InspectRoot& root,
     keel::ArrayRef<InspectStep> path,
     const WorkspaceVarEntry& meta,
     MatrixGridState& st
@@ -378,7 +379,7 @@ void renderInlinePlotStub(
             .width = guikit::SizeMode::Stretch,
             .height = guikit::SizeMode::Stretch
         })) {
-            const keel::String target_title = formatInspectTargetTitle(root_name, path);
+            const keel::String target_title = formatInspectDisplayTitle(root, path);
             const keel::StringRef dims_s = formatDims(meta.dims, ui.GetArena());
             guikit::Tag(ui, "Inline Plot", {
                 .icon = guikit::Icon::LineChart(),
@@ -401,7 +402,7 @@ void triggerSaveAsDialogAndExport(
     guikit::Context& ui,
     EngineSession& session,
     MatrixGridView& view,
-    keel::StringRef root_name,
+    const InspectRoot& root,
     keel::ArrayRef<InspectStep> path,
     const WorkspaceVarEntry& meta,
     MatrixExportFormat fmt
@@ -437,7 +438,14 @@ void triggerSaveAsDialogAndExport(
             break;
     }
 
-    const keel::String def_name = keel::format("{}.{}", root_name, ext);
+    const keel::StringRef base_stem = root.isDataFile()
+        ? keel::path_stem(root.target.as_ref())
+        : root.target.as_ref();
+    const keel::String def_name = keel::format(
+        "{}.{}",
+        base_stem.empty() ? keel::StringRef("data") : base_stem,
+        ext
+    );
     const guikit::FileDialogFilter filters[2] = {
         filter,
         {"All Files (*.*)", "*.*"}
@@ -450,7 +458,7 @@ void triggerSaveAsDialogAndExport(
     opts.filters = keel::ArrayRef<guikit::FileDialogFilter>(filters, 2u);
     opts.suggestHostDownload = true;
 
-    keel::String root_copy = keel::String::from(root_name);
+    InspectRoot root_copy = root.clone();
     keel::Array<InspectStep> path_copy;
     path_copy.reserve(path.size());
     for (keel::usize i = 0u; i < path.size(); ++i) {
@@ -472,7 +480,7 @@ void triggerSaveAsDialogAndExport(
             const bool want_dl = sel.downloadToHost;
             keel::discard(view_ptr->requestExportToFile(
                 *sess_ptr,
-                root_copy.as_ref(),
+                root_copy,
                 path_copy.as_ref(),
                 meta_copy,
                 fmt,
@@ -728,7 +736,7 @@ void MatrixGridView::renderSliceControls(
 void MatrixGridView::renderToolbarControls(
     guikit::Context& ui,
     EngineSession& session,
-    keel::StringRef root_name,
+    const InspectRoot& root,
     keel::ArrayRef<InspectStep> path,
     const WorkspaceVarEntry& meta,
     bool compact_labels
@@ -970,7 +978,7 @@ void MatrixGridView::renderToolbarControls(
     }
     if (copy_now) {
         copyMatrixOrSelection(
-            ui, session, st, root_name, path, meta.dtype, st.slice, slice_key, st.current_page, total_rows, total_cols,
+            ui, session, st, root, path, meta.dtype, st.slice, slice_key, st.current_page, total_rows, total_cols,
             st.copy_settings, CopyScope::SelectionOrAll
         );
     }
@@ -984,19 +992,19 @@ void MatrixGridView::renderToolbarControls(
         .style = guikit::ButtonStyle::Ghost
     })) {
         if (emenu.Item("CSV", {.shortcut = "comma-separated"})) {
-            triggerSaveAsDialogAndExport(ui, session, *this, root_name, path, meta, MatrixExportFormat::Csv);
+            triggerSaveAsDialogAndExport(ui, session, *this, root, path, meta, MatrixExportFormat::Csv);
         }
         if (emenu.Item("TSV", {.shortcut = "tab-separated"})) {
-            triggerSaveAsDialogAndExport(ui, session, *this, root_name, path, meta, MatrixExportFormat::Tsv);
+            triggerSaveAsDialogAndExport(ui, session, *this, root, path, meta, MatrixExportFormat::Tsv);
         }
         if (emenu.Item("JSON", {.shortcut = "with metadata"})) {
-            triggerSaveAsDialogAndExport(ui, session, *this, root_name, path, meta, MatrixExportFormat::Json);
+            triggerSaveAsDialogAndExport(ui, session, *this, root, path, meta, MatrixExportFormat::Json);
         }
         if (emenu.Item("Numkit script", {.shortcut = ".m", .disabled = st.table_mode})) {
-            triggerSaveAsDialogAndExport(ui, session, *this, root_name, path, meta, MatrixExportFormat::NumkitScript);
+            triggerSaveAsDialogAndExport(ui, session, *this, root, path, meta, MatrixExportFormat::NumkitScript);
         }
         if (emenu.Item("NumPy .npy", {.shortcut = "float64", .disabled = !show_numeric_toolbar || is_complex})) {
-            triggerSaveAsDialogAndExport(ui, session, *this, root_name, path, meta, MatrixExportFormat::NumpyNpy);
+            triggerSaveAsDialogAndExport(ui, session, *this, root, path, meta, MatrixExportFormat::NumpyNpy);
         }
     }
 }
