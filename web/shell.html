@@ -1,9 +1,19 @@
 <!DOCTYPE html>
+<!-- SPDX-License-Identifier: 0BSD -->
 <html lang="en">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <title>NumKit IDE — Scientific Computing Environment</title>
+    <meta name="theme-color" content="#0b0f17" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="numkit" />
+    <meta name="numkit-build-id" content="__NUMKIT_BUILD_ID__" />
+    <title>numkit — Scientific Computing Environment</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="./icons/icon-192.png" />
     <style>
         * {
             box-sizing: border-box;
@@ -35,63 +45,374 @@
             flex-direction: column;
             align-items: center;
             justify-content: center;
-            gap: 14px;
             background-color: #0b0f17;
             z-index: 10;
-            transition: opacity 0.25s ease;
+            transition: opacity 0.24s ease;
         }
         #loader.hidden {
             opacity: 0;
             pointer-events: none;
         }
-        .spinner {
-            width: 36px;
-            height: 36px;
-            border: 3px solid rgba(99, 102, 241, 0.25);
-            border-top-color: #818cf8;
-            border-radius: 50%;
-            animation: spin 0.8s linear infinite;
+        .loader-card {
+            width: min(360px, calc(100vw - 48px));
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+        .loader-header {
+            display: flex;
+            align-items: baseline;
+            justify-content: space-between;
+            gap: 12px;
+        }
+        .brand {
+            font-size: 20px;
+            font-weight: 700;
+            letter-spacing: -0.02em;
+            color: #f8fafc;
+        }
+        #progress-pct {
+            font-size: 12px;
+            font-variant-numeric: tabular-nums;
+            color: #818cf8;
+            font-weight: 600;
+        }
+        .progress-track {
+            width: 100%;
+            height: 6px;
+            border-radius: 999px;
+            background-color: rgba(148, 163, 184, 0.16);
+            overflow: hidden;
+        }
+        #progress-fill {
+            width: 4%;
+            height: 100%;
+            border-radius: 999px;
+            background: linear-gradient(90deg, #6366f1, #818cf8);
+            transition: width 0.16s ease-out;
         }
         #status {
-            font-size: 13px;
-            letter-spacing: 0.02em;
+            font-size: 12.5px;
+            letter-spacing: 0.01em;
             color: #94a3b8;
-        }
-        @keyframes spin {
-            to { transform: rotate(360deg); }
+            min-height: 18px;
         }
     </style>
 </head>
 <body>
     <div id="loader">
-        <div class="spinner"></div>
-        <div id="status">Loading NumKit IDE (WebAssembly)...</div>
+        <div class="loader-card">
+            <div class="loader-header">
+                <span class="brand">numkit</span>
+                <span id="progress-pct">0%</span>
+            </div>
+            <div class="progress-track">
+                <div id="progress-fill"></div>
+            </div>
+            <div id="status">Initializing WebAssembly runtime...</div>
+        </div>
     </div>
     <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
     <script type="text/javascript">
-        var statusElement = document.getElementById('status');
-        var loaderElement = document.getElementById('loader');
-        var canvasElement = document.getElementById('canvas');
+        (function() {
+            var statusElement = document.getElementById('status');
+            var loaderElement = document.getElementById('loader');
+            var progressFill = document.getElementById('progress-fill');
+            var progressPct = document.getElementById('progress-pct');
+            var canvasElement = document.getElementById('canvas');
+            var currentPct = 0;
+            var loaderDismissed = false;
 
-        var Module = {
-            canvas: (function() {
-                canvasElement.addEventListener("webglcontextlost", function(e) {
-                    alert('WebGL context lost. Please reload the page.');
-                    e.preventDefault();
-                }, false);
-                return canvasElement;
-            })(),
-            setStatus: function(text) {
-                if (!text) {
-                    loaderElement.classList.add('hidden');
-                } else if (statusElement) {
-                    statusElement.textContent = text;
+            function setProgress(label, pct) {
+                if (loaderDismissed) return;
+                if (typeof pct === 'number' && !isNaN(pct)) {
+                    var clamped = Math.max(currentPct, Math.min(100, Math.round(pct)));
+                    currentPct = clamped;
+                    if (progressFill) progressFill.style.width = clamped + '%';
+                    if (progressPct) progressPct.textContent = clamped + '%';
                 }
-            },
-            onRuntimeInitialized: function() {
-                loaderElement.classList.add('hidden');
+                if (label && statusElement) {
+                    statusElement.textContent = label;
+                }
             }
-        };
+
+            function hideLoader() {
+                if (loaderDismissed) return;
+                setProgress('Ready', 100);
+                loaderDismissed = true;
+                if (loaderElement) {
+                    loaderElement.classList.add('hidden');
+                    setTimeout(function() {
+                        if (loaderElement) loaderElement.style.display = 'none';
+                    }, 280);
+                }
+            }
+
+            window.__numkitReportBootPhase = setProgress;
+
+            // Pre-boot Cross-Origin Isolation & versioned Service Worker update handshake:
+            // 1) Ensures SharedArrayBuffer is active BEFORE downloading multi-megabyte WASM payloads.
+            // 2) If a new BUILD_ID was deployed (`index.html` meta != active SW BUILD_ID), activates
+            //    the new Service Worker and performs a single guarded reload BEFORE booting stale WASM.
+            var COI_GUARD_KEY = 'numkit_coi_reloaded';
+            var SW_UPDATE_GUARD_KEY = 'numkit_sw_updated_build';
+            var metaBuildEl = document.querySelector('meta[name="numkit-build-id"]');
+            var pageBuildId = metaBuildEl ? (metaBuildEl.getAttribute('content') || '') : '';
+
+            function queryActiveSwBuildId(controller) {
+                return new Promise(function(resolve) {
+                    if (!controller || typeof MessageChannel === 'undefined') {
+                        resolve('');
+                        return;
+                    }
+                    var done = false;
+                    var timer = setTimeout(function() {
+                        if (!done) { done = true; resolve(''); }
+                    }, 250);
+                    try {
+                        var ch = new MessageChannel();
+                        ch.port1.onmessage = function(ev) {
+                            if (done) return;
+                            done = true;
+                            clearTimeout(timer);
+                            resolve((ev && ev.data && ev.data.buildId) ? String(ev.data.buildId) : '');
+                        };
+                        controller.postMessage({ type: 'NUMKIT_GET_BUILD_ID' }, [ch.port2]);
+                    } catch (_e) {
+                        if (!done) { done = true; clearTimeout(timer); resolve(''); }
+                    }
+                });
+            }
+
+            window.__numkitBootReadyPromise = (function() {
+                if (window.crossOriginIsolated) {
+                    try { sessionStorage.removeItem(COI_GUARD_KEY); } catch (_e) {}
+                    if (!('serviceWorker' in navigator)) {
+                        return Promise.resolve(true);
+                    }
+                    var ctrl = navigator.serviceWorker.controller;
+                    var alreadyUpdatedForBuild = false;
+                    try {
+                        alreadyUpdatedForBuild = Boolean(pageBuildId) && sessionStorage.getItem(SW_UPDATE_GUARD_KEY) === pageBuildId;
+                    } catch (_e) {}
+
+                    if (!ctrl || !pageBuildId || pageBuildId.indexOf('__NUMKIT_') === 0 || alreadyUpdatedForBuild) {
+                        navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(function() {});
+                        return Promise.resolve(true);
+                    }
+
+                    return queryActiveSwBuildId(ctrl).then(function(swBuildId) {
+                        if (!swBuildId || swBuildId === pageBuildId) {
+                            // Active SW matches current index.html BUILD_ID; check updates passively in background.
+                            navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(function() {});
+                            return true;
+                        }
+
+                        // New release detected: activate the updated SW before downloading/compiling cached WASM.
+                        setProgress('Updating NumKit runtime...', 8);
+                        return new Promise(function(resolve) {
+                            var settled = false;
+                            var timer = setTimeout(function() {
+                                if (!settled) { settled = true; resolve(true); }
+                            }, 2500);
+
+                            function reloadForNewBuild() {
+                                if (settled) return;
+                                settled = true;
+                                clearTimeout(timer);
+                                try {
+                                    sessionStorage.setItem(SW_UPDATE_GUARD_KEY, pageBuildId);
+                                } catch (_e) {
+                                    resolve(true);
+                                    return;
+                                }
+                                window.location.reload();
+                            }
+
+                            navigator.serviceWorker.addEventListener('controllerchange', reloadForNewBuild, { once: true });
+
+                            function watchWorkerToSkipWaiting(worker) {
+                                if (!worker) return;
+                                if (worker.state === 'installed') {
+                                    worker.postMessage({ type: 'NUMKIT_SKIP_WAITING' });
+                                    return;
+                                }
+                                worker.addEventListener('statechange', function() {
+                                    if (worker.state === 'installed') {
+                                        worker.postMessage({ type: 'NUMKIT_SKIP_WAITING' });
+                                    }
+                                });
+                            }
+
+                            navigator.serviceWorker.register('./sw.js', { scope: './' }).then(function(reg) {
+                                if (!reg) {
+                                    if (!settled) { settled = true; clearTimeout(timer); resolve(true); }
+                                    return;
+                                }
+                                if (reg.waiting) {
+                                    reg.waiting.postMessage({ type: 'NUMKIT_SKIP_WAITING' });
+                                    return;
+                                }
+                                if (reg.installing) {
+                                    watchWorkerToSkipWaiting(reg.installing);
+                                }
+                                reg.addEventListener('updatefound', function() {
+                                    watchWorkerToSkipWaiting(reg.installing);
+                                });
+                                reg.update().catch(function() {});
+                            }).catch(function() {
+                                if (!settled) { settled = true; clearTimeout(timer); resolve(true); }
+                            });
+                        });
+                    });
+                }
+
+                if (!('serviceWorker' in navigator) || (window.location.protocol !== 'https:' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1')) {
+                    console.warn('[numkit] Service Worker unavailable on this origin; running without SharedArrayBuffer.');
+                    return Promise.resolve(false);
+                }
+
+                var alreadyReloaded = false;
+                try {
+                    alreadyReloaded = sessionStorage.getItem(COI_GUARD_KEY) === '1';
+                } catch (_e) {}
+
+                if (alreadyReloaded) {
+                    console.warn('[numkit] Cross-Origin Isolation remained inactive after Service Worker reload; falling back to non-SAB mode.');
+                    navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(function() {});
+                    return Promise.resolve(false);
+                }
+
+                setProgress('Activating isolated runtime...', 6);
+
+                return new Promise(function(resolve) {
+                    var settled = false;
+                    var fallbackTimer = setTimeout(function() {
+                        if (settled) return;
+                        settled = true;
+                        console.warn('[numkit] Cross-Origin Isolation activation timed out; continuing in fallback mode.');
+                        resolve(false);
+                    }, 2200);
+
+                    function triggerSingleReload() {
+                        if (settled) return;
+                        settled = true;
+                        clearTimeout(fallbackTimer);
+                        try {
+                            sessionStorage.setItem(COI_GUARD_KEY, '1');
+                        } catch (_e) {
+                            resolve(false);
+                            return;
+                        }
+                        window.location.reload();
+                    }
+
+                    navigator.serviceWorker.addEventListener('controllerchange', function() {
+                        triggerSingleReload();
+                    }, { once: true });
+
+                    navigator.serviceWorker.register('./sw.js', { scope: './' }).then(function(reg) {
+                        if (navigator.serviceWorker.controller) {
+                            triggerSingleReload();
+                            return;
+                        }
+                        if (reg && reg.waiting) {
+                            reg.waiting.postMessage({ type: 'NUMKIT_SKIP_WAITING' });
+                        }
+                    }).catch(function(err) {
+                        if (settled) return;
+                        settled = true;
+                        clearTimeout(fallbackTimer);
+                        console.warn('[numkit] Service Worker registration failed:', err);
+                        resolve(false);
+                    });
+                });
+            })();
+
+            function formatMB(bytes) {
+                return (bytes / (1024 * 1024)).toFixed(1);
+            }
+
+            async function instantiateUiWasmWithProgress(imports, receiveInstance) {
+                await window.__numkitBootReadyPromise;
+                setProgress('Downloading NumKit UI...', 10);
+
+                var wasmUrl = './numkit_ide.wasm';
+                var response = await fetch(wasmUrl, { credentials: 'same-origin' });
+                if (!response.ok) {
+                    throw new Error('Failed to fetch ' + wasmUrl + ' (HTTP ' + response.status + ')');
+                }
+
+                var rawLen = response.headers.get('Content-Length');
+                var totalBytes = rawLen ? parseInt(rawLen, 10) : 0;
+                if (isNaN(totalBytes) || totalBytes < 0) totalBytes = 0;
+
+                if (response.body && typeof ReadableStream !== 'undefined' && typeof WebAssembly.instantiateStreaming === 'function') {
+                    var reader = response.body.getReader();
+                    var loadedBytes = 0;
+                    var stream = new ReadableStream({
+                        async pull(controller) {
+                            var chunk = await reader.read();
+                            if (chunk.done) {
+                                controller.close();
+                                return;
+                            }
+                            loadedBytes += chunk.value.byteLength;
+                            var ratio = totalBytes > 0
+                                ? Math.min(1, loadedBytes / totalBytes)
+                                : (1 - Math.exp(-loadedBytes / (5.2 * 1024 * 1024)));
+                            var pct = 10 + ratio * 74;
+                            var label = totalBytes > 0
+                                ? ('Downloading NumKit UI (' + formatMB(loadedBytes) + ' / ' + formatMB(totalBytes) + ' MB)...')
+                                : ('Downloading NumKit UI (' + formatMB(loadedBytes) + ' MB)...');
+                            setProgress(label, pct);
+                            controller.enqueue(chunk.value);
+                        }
+                    });
+                    var trackedRes = new Response(stream, {
+                        status: response.status,
+                        statusText: response.statusText,
+                        headers: { 'Content-Type': 'application/wasm' }
+                    });
+                    var result = await WebAssembly.instantiateStreaming(trackedRes, imports);
+                    setProgress('Compiling WebAssembly UI...', 85);
+                    receiveInstance(result.instance, result.module);
+                    return;
+                }
+
+                var buf = await response.arrayBuffer();
+                setProgress('Compiling WebAssembly UI...', 84);
+                var fallbackRes = await WebAssembly.instantiate(buf, imports);
+                receiveInstance(fallbackRes.instance, fallbackRes.module);
+            }
+
+            window.Module = {
+                canvas: (function() {
+                    canvasElement.addEventListener('webglcontextlost', function(e) {
+                        alert('WebGL context lost. Please reload the page.');
+                        e.preventDefault();
+                    }, false);
+                    return canvasElement;
+                })(),
+                instantiateWasm: function(imports, receiveInstance) {
+                    instantiateUiWasmWithProgress(imports, receiveInstance).catch(function(err) {
+                        console.error('[numkit] WebAssembly startup failed:', err);
+                        setProgress('Failed to load WebAssembly (' + (err && err.message ? err.message : 'network error') + ')', currentPct);
+                    });
+                    return {};
+                },
+                setStatus: function(text) {
+                    if (!text) {
+                        if (currentPct >= 96) hideLoader();
+                    } else {
+                        setProgress(text);
+                    }
+                },
+                onRuntimeInitialized: function() {
+                    hideLoader();
+                }
+            };
+        })();
     </script>
     {{{ SCRIPT }}}
 </body>

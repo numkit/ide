@@ -157,6 +157,8 @@ set(NUMKIT_IDE_CORE_SOURCES
     src/views/modals/workspace_modal.cpp
     src/views/modals/figures_modal.cpp
     src/views/modals/terminal_modal.cpp
+    src/views/modals/examples_gallery_modal.cpp
+    src/views/modals/package_manager_modal.cpp
     src/views/panels/filesystem_panel.cpp
     src/views/panels/workspace_panel.cpp
     src/views/panels/figures_panel.cpp

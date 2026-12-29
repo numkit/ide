@@ -31,6 +31,8 @@ public:
     using FigureHitTestCallback = keel::Function<void(keel::u32 req_id, bool ok, FigureHitTestResponse, keel::StringRef err)>;
     using FigureInteractCallback = keel::Function<void(keel::u32 req_id, FigureInteractResponse)>;
     using FigureExportCallback = keel::Function<void(keel::u32 req_id, FigureExportResponse)>;
+    using PackagesCatalogCallback = keel::Function<void(keel::u32 req_id, PackagesCatalogResponse)>;
+    using PackageOpCallback = keel::Function<void(keel::u32 req_id, PackageOpResponse)>;
     using SearchPathMutateDelegate = keel::Function<bool(keel::StringRef dir, bool is_add, bool include_subfolders)>;
     using TerminalSubmitDelegate = keel::Function<bool(keel::StringRef code, keel::usize echoed_line_count)>;
     using TerminalActionDelegate = keel::Function<bool()>;
@@ -161,6 +163,12 @@ public:
     keel::u32 figureHitTest(const FigureHitTestRequest& req, FigureHitTestCallback on_done);
     keel::u32 figureInteract(const FigureInteractRequest& req, FigureInteractCallback on_done = {});
     keel::u32 figureExport(const FigureExportRequest& req, FigureExportCallback on_done);
+    keel::u32 requestPackagesCatalog(bool include_resources, PackagesCatalogCallback on_done);
+    keel::u32 executePackageOp(
+        const PackageOpRequest& req,
+        PackageOpCallback on_done,
+        bool include_packages_vfs_sync = false
+    );
     void sendNkUiEvent(const WireNkUiEvent& ev);
 
     // ── Session State Queries (UI thread) ───────────────────────────────────
@@ -220,9 +228,9 @@ public:
     /// Enables or disables incremental VFS delta sync over NKIP (primarily for Web Worker or isolated-directory tests).
     void setIsolatedWorkerVfs(bool enabled, keel::StringRef sandbox_root = {});
     /// Captures and pushes any local VFS deltas to the isolated worker immediately.
-    void syncLocalVfsToWorker();
+    void syncLocalVfsToWorker(bool include_packages = false);
     /// Notifies the session that the local VFS tree changed (pushes deltas if connected and bumps `vfsRevision()`).
-    void notifyLocalVfsMutated();
+    void notifyLocalVfsMutated(bool include_packages = false);
     [[nodiscard]] const WireNkUiTree& nkUiTree() const noexcept { return m_nkUiTree; }
     [[nodiscard]] keel::u64 nkUiTreeRevision() const noexcept { return m_nkUiTreeRev; }
     [[nodiscard]] bool isNkUiActive() const noexcept { return m_connected && m_nkUiTree.active; }
@@ -291,6 +299,14 @@ private:
     struct PendingFigureExport {
         keel::u32 req_id = 0u;
         FigureExportCallback cb{};
+    };
+    struct PendingPackagesCatalog {
+        keel::u32 req_id = 0u;
+        PackagesCatalogCallback cb{};
+    };
+    struct PendingPackageOp {
+        keel::u32 req_id = 0u;
+        PackageOpCallback cb{};
     };
 
     keel::ipc::IpcChannel m_channel{};
@@ -369,6 +385,8 @@ private:
     keel::Array<PendingFigureHitTest> m_pendingFigureHitTests{};
     keel::Array<PendingFigureInteract> m_pendingFigureInteracts{};
     keel::Array<PendingFigureExport> m_pendingFigureExports{};
+    keel::Array<PendingPackagesCatalog> m_pendingPackagesCatalogs{};
+    keel::Array<PendingPackageOp> m_pendingPackageOps{};
 };
 
 } // namespace numkit::ide

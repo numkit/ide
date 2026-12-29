@@ -18,8 +18,10 @@
 #include <numkit/ide/views/chrome/ide_status_bar.hpp>
 #include <numkit/ide/views/chrome/ide_toolbar.hpp>
 #include <numkit/ide/views/chrome/title_bar.hpp>
+#include <numkit/ide/views/modals/examples_gallery_modal.hpp>
 #include <numkit/ide/views/modals/figures_modal.hpp>
 #include <numkit/ide/views/modals/filesystem_modal.hpp>
+#include <numkit/ide/views/modals/package_manager_modal.hpp>
 #include <numkit/ide/views/modals/terminal_modal.hpp>
 #include <numkit/ide/views/modals/workspace_modal.hpp>
 #include <numkit/ide/views/panels/figures_panel.hpp>
@@ -406,6 +408,8 @@ private:
     WorkspaceModal m_workspaceModal{};
     FiguresModal m_figuresModal{};
     TerminalModal m_terminalModal{};
+    ExamplesGalleryModal m_examplesGalleryModal{};
+    PackageManagerModal m_packageManagerModal{};
 };
 
 } // namespace numkit::ide

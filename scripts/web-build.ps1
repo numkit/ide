@@ -124,17 +124,44 @@ if ($NeedBuild) {
     if ($LASTEXITCODE -ne 0) { throw "WebAssembly build failed." }
 
     New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-    Copy-Item (Join-Path $BuildDir "numkit_ide.html") (Join-Path $OutDir "index.html") -Force
     foreach ($artifact in @("numkit_ide.js", "numkit_ide.wasm", "numkit_ide.data")) {
         $src = Join-Path $BuildDir $artifact
         if (Test-Path $src) {
             Copy-Item $src (Join-Path $OutDir $artifact) -Force
         }
     }
+
+    $GitRev = "nogit"
+    try {
+        $gitOut = (& git -C $IdeRoot rev-parse --short=8 HEAD 2>$null)
+        if ($LASTEXITCODE -eq 0 -and $gitOut) { $GitRev = $gitOut.Trim() }
+    } catch {}
+    $IdeHash = (Get-FileHash -Algorithm SHA256 (Join-Path $OutDir "numkit_ide.wasm")).Hash.Substring(0, 12).ToLowerInvariant()
+    $BuildId = "$GitRev-$IdeHash"
+
+    $IdeWebDir = Join-Path $IdeRoot "web"
+    $RawIndex = [System.IO.File]::ReadAllText((Join-Path $BuildDir "numkit_ide.html"), [System.Text.Encoding]::UTF8)
+    [System.IO.File]::WriteAllText((Join-Path $OutDir "index.html"), $RawIndex.Replace("__NUMKIT_BUILD_ID__", $BuildId), (New-Object System.Text.UTF8Encoding($false)))
+
+    $SwSrc = Join-Path $IdeWebDir "sw.js"
+    if (Test-Path $SwSrc) {
+        $RawSw = [System.IO.File]::ReadAllText($SwSrc, [System.Text.Encoding]::UTF8)
+        [System.IO.File]::WriteAllText((Join-Path $OutDir "sw.js"), $RawSw.Replace("__NUMKIT_BUILD_ID__", $BuildId), (New-Object System.Text.UTF8Encoding($false)))
+    }
+    $ManifestSrc = Join-Path $IdeWebDir "manifest.webmanifest"
+    if (Test-Path $ManifestSrc) {
+        Copy-Item $ManifestSrc (Join-Path $OutDir "manifest.webmanifest") -Force
+    }
+    $IconsSrc = Join-Path $IdeWebDir "icons"
+    if (Test-Path $IconsSrc) {
+        $IconsDst = Join-Path $OutDir "icons"
+        New-Item -ItemType Directory -Force -Path $IconsDst | Out-Null
+        Copy-Item (Join-Path $IconsSrc "*.png") $IconsDst -Force
+    }
     Set-Content -Path (Join-Path $OutDir ".nojekyll") -Value "" -NoNewline
 
     Write-Host ""
-    Write-Host "[WASM] Standalone WebAssembly bundle ready in: $OutDir" -ForegroundColor Green
+    Write-Host "[WASM] Standalone WebAssembly PWA bundle ready in: $OutDir (BUILD_ID=$BuildId)" -ForegroundColor Green
     Get-ChildItem $OutDir | Select-Object Name, @{Name="SizeKB";Expression={[math]::Round($_.Length / 1KB, 1)}} | Format-Table -AutoSize
 } else {
     Write-Host "[WASM] Using existing WebAssembly bundle in: $OutDir" -ForegroundColor Green

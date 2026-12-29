@@ -1,8 +1,16 @@
+// SPDX-License-Identifier: 0BSD
 // web/ide_vfs_pre.js — Persistent IndexedDB (IDBFS) mounts for NumKit Web IDE.
 // Runs before `main()` via `Module['preRun']` + `addRunDependency` so session state,
-// theme, layout, open tabs, and user files are already restored on frame 0.
+// theme, layout, open tabs, installed `.nkpkg` packages, and user workspace files
+// are restored before frame 0.
 (function() {
     var root = (typeof window !== 'undefined') ? window : (typeof globalThis !== 'undefined' ? globalThis : self);
+
+    function reportPhase(label, pct) {
+        if (root && typeof root.__numkitReportBootPhase === 'function') {
+            root.__numkitReportBootPhase(label, pct);
+        }
+    }
 
     var syncTimer = null;
     var syncInFlight = false;
@@ -37,21 +45,20 @@
         }, 180);
     };
 
+    root.__numkitFlushIdbfsImmediate = function() {
+        if (syncTimer !== null) {
+            clearTimeout(syncTimer);
+            syncTimer = null;
+        }
+        runSyncNow();
+    };
+
     if (typeof window !== 'undefined') {
-        window.addEventListener('pagehide', function() {
-            if (syncTimer !== null) {
-                clearTimeout(syncTimer);
-                syncTimer = null;
-            }
-            runSyncNow();
-        });
+        window.addEventListener('pagehide', root.__numkitFlushIdbfsImmediate);
+        window.addEventListener('beforeunload', root.__numkitFlushIdbfsImmediate);
         document.addEventListener('visibilitychange', function() {
             if (document.visibilityState === 'hidden') {
-                if (syncTimer !== null) {
-                    clearTimeout(syncTimer);
-                    syncTimer = null;
-                }
-                runSyncNow();
+                root.__numkitFlushIdbfsImmediate();
             }
         });
     }
@@ -115,66 +122,51 @@
         try { FS.rmdir(dirPath); } catch (e) {}
     }
 
-    function seedFromBuiltinExamples() {
-        var builtinRoot = '/.builtin_examples';
+    function seedStarterWorkspaceFiles() {
+        var builtinRoot = '/.builtin_workspace';
         var builtinFiles = [];
         snapshotEmbeddedDir(builtinRoot, builtinFiles);
-        if (builtinFiles.length === 0) {
-            removeTree(builtinRoot);
-            return;
-        }
-
-        ensureDir('/examples');
-        ensureDir('/home/web_user/.config/numkit');
-        var markerPath = '/home/web_user/.config/numkit/seeded_examples.json';
-        var seeded = {};
-        try {
-            var raw = FS.readFile(markerPath, { encoding: 'utf8' });
-            var arr = JSON.parse(raw);
-            if (Array.isArray(arr)) {
-                for (var k = 0; k < arr.length; ++k) {
-                    seeded[arr[k]] = true;
-                }
-            }
-        } catch (e) {}
-
-        var needFlush = false;
-        var seededChanged = false;
-        for (var i = 0; i < builtinFiles.length; ++i) {
-            var item = builtinFiles[i];
-            var rel = item.path.substring(builtinRoot.length);
-            var dst = '/examples' + rel;
-            if (seeded[dst]) continue;
-            var exists = false;
+        if (builtinFiles.length > 0) {
+            ensureDir('/workspace');
+            ensureDir('/home/web_user/.config/numkit');
+            var markerPath = '/home/web_user/.config/numkit/seeded_workspace.json';
+            var seeded = {};
             try {
-                FS.stat(dst);
-                exists = true;
-            } catch (e) {}
-            if (!exists) {
-                var slash = dst.lastIndexOf('/');
-                if (slash > 0) {
-                    ensureDir(dst.substring(0, slash));
+                var raw = FS.readFile(markerPath, { encoding: 'utf8' });
+                var arr = JSON.parse(raw);
+                if (Array.isArray(arr)) {
+                    for (var k = 0; k < arr.length; ++k) seeded[arr[k]] = true;
                 }
+            } catch (e) {}
+
+            var needFlush = false;
+            var seededChanged = false;
+            for (var i = 0; i < builtinFiles.length; ++i) {
+                var item = builtinFiles[i];
+                var rel = item.path.substring(builtinRoot.length);
+                var dst = '/workspace' + rel;
+                if (seeded[dst]) continue;
+                var exists = false;
+                try { FS.stat(dst); exists = true; } catch (e) {}
+                if (!exists) {
+                    var slash = dst.lastIndexOf('/');
+                    if (slash > 0) ensureDir(dst.substring(0, slash));
+                    try {
+                        FS.writeFile(dst, item.data);
+                        needFlush = true;
+                    } catch (e) {}
+                }
+                seeded[dst] = true;
+                seededChanged = true;
+            }
+            if (seededChanged) {
                 try {
-                    FS.writeFile(dst, item.data);
+                    FS.writeFile(markerPath, JSON.stringify(Object.keys(seeded).sort(), null, 2));
                     needFlush = true;
                 } catch (e) {}
             }
-            seeded[dst] = true;
-            seededChanged = true;
-        }
-
-        if (seededChanged) {
-            try {
-                var allKeys = Object.keys(seeded).sort();
-                FS.writeFile(markerPath, JSON.stringify(allKeys, null, 2));
-                needFlush = true;
-            } catch (e) {}
-        }
-
-        removeTree(builtinRoot);
-        if (needFlush) {
-            root.__guikitScheduleIdbfsSync();
+            removeTree(builtinRoot);
+            if (needFlush) root.__guikitScheduleIdbfsSync();
         }
     }
 
@@ -185,12 +177,14 @@
                 return;
             }
 
-            ensureDir('/examples');
+            reportPhase('Restoring local workspace...', 88);
+
             ensureDir('/workspace');
+            ensureDir('/packages');
             ensureDir('/home/web_user');
 
-            try { FS.mount(IDBFS, {}, '/examples'); } catch (e) {}
             try { FS.mount(IDBFS, {}, '/workspace'); } catch (e) {}
+            try { FS.mount(IDBFS, {}, '/packages'); } catch (e) {}
             try { FS.mount(IDBFS, {}, '/home/web_user'); } catch (e) {}
 
             if (typeof addRunDependency === 'function') {
@@ -198,11 +192,13 @@
             }
             try {
                 FS.syncfs(true, function(/*err*/) {
+                    reportPhase('Initializing WebGL2...', 96);
                     if (typeof removeRunDependency === 'function') {
                         removeRunDependency('numkit_idbfs_init');
                     }
                 });
             } catch (e) {
+                reportPhase('Initializing WebGL2...', 96);
                 if (typeof removeRunDependency === 'function') {
                     removeRunDependency('numkit_idbfs_init');
                 }
@@ -213,7 +209,7 @@
         Module['onRuntimeInitialized'] = function() {
             try {
                 if (typeof FS !== 'undefined') {
-                    seedFromBuiltinExamples();
+                    seedStarterWorkspaceFiles();
                 }
             } catch (e) {}
             if (typeof prevOnRuntimeInit === 'function') {

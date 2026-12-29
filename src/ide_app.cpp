@@ -2176,17 +2176,18 @@ void IdeApp::importFilesIntoDirectory(guikit::Context& ui, keel::StringRef targe
         dest = keel::path_normalize(target_dir);
     } else if (!m_session.cwd().empty()) {
         dest = keel::path_normalize(m_session.cwd());
-    } else if (keel::fs_is_dir("/examples")) {
-        dest = keel::String::from("/examples");
     } else if (keel::fs_is_dir("/workspace")) {
         dest = keel::String::from("/workspace");
+    } else if (keel::fs_is_dir("/examples")) {
+        dest = keel::String::from("/examples");
     } else {
         dest = keel::String::from("/");
     }
 
-    const guikit::FileDialogFilter filters[5] = {
-        {.name = "NumKit Files", .pattern = "*.m;*.nk;*.mat;*.h5;*.hdf5;*.nde;*.csv;*.txt;*.wav;*.json"},
+    const guikit::FileDialogFilter filters[6] = {
+        {.name = "NumKit Files", .pattern = "*.m;*.nk;*.nkpkg;*.mat;*.h5;*.hdf5;*.nde;*.csv;*.txt;*.wav;*.json"},
         {.name = "Scripts", .pattern = "*.m;*.nk"},
+        {.name = "Packages (.nkpkg)", .pattern = "*.nkpkg"},
         {.name = "Data Files", .pattern = "*.mat;*.h5;*.hdf5;*.nde;*.csv;*.wav"},
         {.name = "Text Files", .pattern = "*.txt;*.md;*.json"},
         {.name = "All Files", .pattern = "*.*"}
@@ -2199,19 +2200,32 @@ void IdeApp::importFilesIntoDirectory(guikit::Context& ui, keel::StringRef targe
     guikit::ImportVirtualFilesAsync(
         ui,
         dest.as_ref(),
-        keel::ArrayRef<guikit::FileDialogFilter>(filters, 5u),
+        keel::ArrayRef<guikit::FileDialogFilter>(filters, 6u),
         true,
         [alive, self, ui_ptr](guikit::FileDialogResult res) {
             if (!*alive || !res.accepted || res.paths.empty()) {
                 return;
             }
-            self->m_session.notifyLocalVfsMutated();
+            bool any_nkpkg = false;
+            for (keel::usize i = 0u; i < res.paths.size(); ++i) {
+                if (keel::ascii_equals_ignore_case(keel::path_extension(res.paths[i].as_ref()), ".nkpkg")) {
+                    any_nkpkg = true;
+                }
+            }
+            self->m_session.notifyLocalVfsMutated(any_nkpkg);
             guikit::SyncVirtualFilesystem(*ui_ptr);
             self->m_filesystem.refresh();
             self->m_filesystemModal.refresh();
-            self->m_filesystem.revealFile(res.paths[0u].as_ref());
-            keel::discard(self->openFile(res.paths[0u].as_ref()));
-            self->syncDocumentTabsToLayout();
+            if (keel::ascii_equals_ignore_case(keel::path_extension(res.paths[0u].as_ref()), ".nkpkg")) {
+                self->m_packageManagerModal.open(self->m_session);
+                self->m_packageManagerModal.installArchiveFromPath(
+                    *ui_ptr, self->m_session, res.paths[0u].as_ref(), /*sync_packages_vfs=*/true
+                );
+            } else {
+                self->m_filesystem.revealFile(res.paths[0u].as_ref());
+                keel::discard(self->openFile(res.paths[0u].as_ref()));
+                self->syncDocumentTabsToLayout();
+            }
             ui_ptr->RequestRepaint(2);
         }
     );
@@ -2235,24 +2249,39 @@ void IdeApp::handleDroppedHostFiles(guikit::Context& ui) {
     if (m_caps.virtual_file_transfer) {
         const keel::String dest_dir = !m_session.cwd().empty()
             ? keel::path_normalize(m_session.cwd())
-            : (keel::fs_is_dir("/examples") ? keel::String::from("/examples") : keel::String::from("/"));
+            : (keel::fs_is_dir("/workspace")
+                ? keel::String::from("/workspace")
+                : (keel::fs_is_dir("/examples") ? keel::String::from("/examples") : keel::String::from("/")));
         keel::discard(keel::fs_create_dirs(dest_dir.as_ref()));
         keel::String first_imported{};
+        keel::String first_nkpkg{};
         for (keel::usize i = 0u; i < dropped.size(); ++i) {
             const keel::StringRef src = dropped[i].as_ref();
             const keel::StringRef base = keel::path_basename(src);
             if (base.empty() || base == "." || base == "..") {
                 continue;
             }
-            const keel::String dst = keel::path_normalize(keel::path_join(dest_dir.as_ref(), base).as_ref());
+            const bool is_nkpkg = keel::ascii_equals_ignore_case(keel::path_extension(base), ".nkpkg");
+            const keel::String target_folder = is_nkpkg ? keel::String::from("/packages/.staging") : dest_dir.clone();
+            keel::discard(keel::fs_create_dirs(target_folder.as_ref()));
+            const keel::String dst = keel::path_normalize(keel::path_join(target_folder.as_ref(), base).as_ref());
             if (keel::fs_copy_file(src, dst.as_ref()).is_ok()) {
-                if (first_imported.empty()) {
+                if (is_nkpkg && first_nkpkg.empty()) {
+                    first_nkpkg = dst.clone();
+                } else if (!is_nkpkg && first_imported.empty()) {
                     first_imported = dst.clone();
                 }
             }
             if (src.starts_with("/tmp/.guikit_drop/")) {
                 keel::discard(keel::fs_remove(src));
             }
+        }
+        if (!first_nkpkg.empty()) {
+            m_session.notifyLocalVfsMutated(/*include_packages=*/true);
+            guikit::SyncVirtualFilesystem(ui);
+            m_packageManagerModal.open(m_session);
+            m_packageManagerModal.installArchiveFromPath(ui, m_session, first_nkpkg.as_ref(), /*sync_packages_vfs=*/true);
+            ui.RequestRepaint(2);
         }
         if (!first_imported.empty()) {
             m_session.notifyLocalVfsMutated();
@@ -2280,7 +2309,12 @@ void IdeApp::handleDroppedHostFiles(guikit::Context& ui) {
 
     for (keel::usize i = 0u; i < dropped.size(); ++i) {
         if (keel::fs_is_file(dropped[i].as_ref())) {
-            keel::discard(openFile(dropped[i].as_ref()));
+            if (keel::ascii_equals_ignore_case(keel::path_extension(dropped[i].as_ref()), ".nkpkg")) {
+                m_packageManagerModal.open(m_session);
+                m_packageManagerModal.installArchiveFromPath(ui, m_session, dropped[i].as_ref(), false);
+            } else {
+                keel::discard(openFile(dropped[i].as_ref()));
+            }
         }
     }
     syncDocumentTabsToLayout();
@@ -2535,6 +2569,8 @@ void IdeApp::render(
         !m_figuresModal.isOpen() &&
         !m_filesystemModal.isOpen() &&
         !m_terminalModal.isOpen() &&
+        !m_examplesGalleryModal.isOpen() &&
+        !m_packageManagerModal.isOpen() &&
         !m_folderPicker.IsOpen() &&
         (!m_layout.HasExpandedPanel() || m_editor.isAnyDocumentExpanded(m_layout)) &&
         !ui.GetOpenPopupId().IsValid()) {
@@ -2621,6 +2657,12 @@ void IdeApp::render(
                 .on_new_script = [this]() {
                     m_editor.newUntitled();
                     syncDocumentTabsToLayout();
+                },
+                .on_open_examples_gallery = [this]() {
+                    m_examplesGalleryModal.open(m_session);
+                },
+                .on_open_package_manager = [this]() {
+                    m_packageManagerModal.open(m_session);
                 },
                 .on_open_script = [this, &ui](keel::StringRef path) {
                     if (openFile(path)) {
@@ -3189,6 +3231,8 @@ void IdeApp::render(
             !m_figuresModal.isOpen() &&
             !m_filesystemModal.isOpen() &&
             !m_terminalModal.isOpen() &&
+            !m_examplesGalleryModal.isOpen() &&
+            !m_packageManagerModal.isOpen() &&
             !m_folderPicker.IsOpen() &&
             (!m_layout.HasExpandedPanel() || m_editor.isAnyDocumentExpanded(m_layout)) &&
             !ui.GetOpenPopupId().IsValid();
@@ -3256,7 +3300,7 @@ void IdeApp::render(
             keel::FunctionRef<void()>(restart_engine_fn)
         );
 
-        // ── 5. Modals (Workspace, Figures, Filesystem & Folder Picker) ──────
+        // ── 5. Modals (Workspace, Examples, Packages, Figures, Filesystem & Folder Picker) ─
         m_workspaceModal.render(
             ui,
             m_session,
@@ -3267,6 +3311,34 @@ void IdeApp::render(
                 : WorkspaceModal::PopOutCallback{},
             [this]() {
                 keel::discard(startEngine());
+            }
+        );
+
+        m_examplesGalleryModal.render(
+            ui,
+            m_session,
+            [this, &ui](keel::StringRef opened_path) {
+                guikit::SyncVirtualFilesystem(ui);
+                m_filesystem.refresh();
+                m_filesystemModal.refresh();
+                if (openFile(opened_path)) {
+                    m_filesystem.revealFile(opened_path);
+                    syncDocumentTabsToLayout();
+                }
+                ui.RequestRepaint(2);
+            }
+        );
+
+        m_packageManagerModal.render(
+            ui,
+            m_session,
+            window,
+            m_caps,
+            [this, &ui]() {
+                guikit::SyncVirtualFilesystem(ui);
+                m_filesystem.refresh();
+                m_filesystemModal.refresh();
+                ui.RequestRepaint(2);
             }
         );
 

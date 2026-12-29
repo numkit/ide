@@ -78,6 +78,8 @@ enum class IdeMsgType : keel::u16 {
     FigureFrameAckReq = 30u,
     VfsSyncReq = 31u,
     NkUiEventReq = 32u,
+    GetPackagesCatalogReq = 33u,
+    PackageOpReq = 34u,
 
     // Responses & Push Events (Engine -> Client)
     PongResp = 101u,
@@ -104,6 +106,8 @@ enum class IdeMsgType : keel::u16 {
     EngineTelemetryEvt = 123u,
     VfsSyncEvt = 124u,
     NkUiTreeEvt = 125u,
+    PackagesCatalogResp = 126u,
+    PackageOpResp = 127u,
     ErrorResp = 199u,
 };
 
@@ -4353,6 +4357,264 @@ struct WireNkUiEvent {
     KEEL_TRY_ASSIGN(ev.w, r.read_f64());
     KEEL_TRY_ASSIGN(ev.h, r.read_f64());
     return ev;
+}
+
+// ── Unified `.nkpkg` Package & Examples Catalog (GetPackagesCatalog / PackageOp) ──
+
+enum class WirePackageOp : keel::u8 {
+    Install = 0u,
+    Load = 1u,
+    Remove = 2u,
+    OpenExample = 3u,
+    InstallAndLoad = 4u,
+};
+
+struct WirePackageItem {
+    keel::String name{};
+    keel::String version{};
+    keel::String installed_version{};
+    keel::String description{};
+    keel::String author{};
+    keel::String license{};
+    keel::String readme{};
+    keel::String platform{};
+    keel::u64 archive_bytes = 0u;
+    bool is_resource = false;
+    bool is_official = false;
+    bool is_installed = false;
+    bool is_loaded = false;
+    bool is_static_builtin = false;
+};
+
+struct WireExampleItem {
+    keel::String package_name{};
+    keel::String domain{};
+    keel::String rel_path{};
+    keel::String title{};
+    keel::u64 archive_bytes = 0u;
+    bool is_installed = false;
+};
+
+struct PackagesCatalogRequest {
+    bool include_resources = false;
+};
+
+struct PackagesCatalogResponse {
+    bool ok = true;
+    keel::String host_platform{};
+    keel::String error_msg{};
+    keel::Array<WirePackageItem> packages{};
+    keel::Array<WireExampleItem> examples{};
+};
+
+struct PackageOpRequest {
+    WirePackageOp op = WirePackageOp::Install;
+    keel::String target{};
+    keel::String secondary_arg{};
+    keel::String workspace_root{};
+};
+
+struct PackageOpResponse {
+    bool ok = true;
+    WirePackageOp op = WirePackageOp::Install;
+    keel::String target{};
+    keel::String opened_file_path{};
+    keel::String status_msg{};
+    keel::String error_msg{};
+};
+
+[[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_get_packages_catalog_req(
+    keel::u32 req_id,
+    const PackagesCatalogRequest& req,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireWriter w(alloc);
+    w.write_bool(req.include_resources);
+    return w.finish_frame(keel::to_underlying(IdeMsgType::GetPackagesCatalogReq), req_id);
+}
+
+[[nodiscard]] inline keel::Result<PackagesCatalogRequest> decode_get_packages_catalog_req(
+    keel::ByteRef payload
+) noexcept {
+    keel::ipc::WireReader r(payload);
+    PackagesCatalogRequest req{};
+    KEEL_TRY_ASSIGN(req.include_resources, r.read_bool());
+    return req;
+}
+
+[[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_packages_catalog_resp(
+    keel::u32 req_id,
+    const PackagesCatalogResponse& resp,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireWriter w(alloc);
+    w.write_bool(resp.ok);
+    w.write_str(resp.host_platform.as_ref());
+    w.write_str(resp.error_msg.as_ref());
+    w.write_u32(keel::as<keel::u32>(resp.packages.size()));
+    for (keel::usize i = 0u; i < resp.packages.size(); ++i) {
+        const WirePackageItem& p = resp.packages[i];
+        w.write_str(p.name.as_ref());
+        w.write_str(p.version.as_ref());
+        w.write_str(p.installed_version.as_ref());
+        w.write_str(p.description.as_ref());
+        w.write_str(p.author.as_ref());
+        w.write_str(p.license.as_ref());
+        w.write_str(p.readme.as_ref());
+        w.write_str(p.platform.as_ref());
+        w.write_u64(p.archive_bytes);
+        w.write_bool(p.is_resource);
+        w.write_bool(p.is_official);
+        w.write_bool(p.is_installed);
+        w.write_bool(p.is_loaded);
+        w.write_bool(p.is_static_builtin);
+    }
+    w.write_u32(keel::as<keel::u32>(resp.examples.size()));
+    for (keel::usize i = 0u; i < resp.examples.size(); ++i) {
+        const WireExampleItem& e = resp.examples[i];
+        w.write_str(e.package_name.as_ref());
+        w.write_str(e.domain.as_ref());
+        w.write_str(e.rel_path.as_ref());
+        w.write_str(e.title.as_ref());
+        w.write_u64(e.archive_bytes);
+        w.write_bool(e.is_installed);
+    }
+    return w.finish_frame(keel::to_underlying(IdeMsgType::PackagesCatalogResp), req_id);
+}
+
+[[nodiscard]] inline keel::Result<PackagesCatalogResponse> decode_packages_catalog_resp(
+    keel::ByteRef payload,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireReader r(payload);
+    PackagesCatalogResponse resp{};
+    KEEL_TRY_ASSIGN(resp.ok, r.read_bool());
+    KEEL_TRY_ASSIGN(const keel::StringRef hp, r.read_str());
+    resp.host_platform = keel::String::from(hp, alloc);
+    KEEL_TRY_ASSIGN(const keel::StringRef em, r.read_str());
+    resp.error_msg = keel::String::from(em, alloc);
+
+    KEEL_TRY_ASSIGN(const keel::u32 npkg, r.read_u32());
+    if (npkg > 16384u) return keel::Error{keel::ErrorCode::InvalidData, 0};
+    resp.packages = keel::Array<WirePackageItem>(alloc);
+    resp.packages.reserve(npkg);
+    for (keel::u32 i = 0u; i < npkg; ++i) {
+        WirePackageItem p;
+        KEEL_TRY_ASSIGN(const keel::StringRef n, r.read_str());
+        p.name = keel::String::from(n, alloc);
+        KEEL_TRY_ASSIGN(const keel::StringRef v, r.read_str());
+        p.version = keel::String::from(v, alloc);
+        KEEL_TRY_ASSIGN(const keel::StringRef iv, r.read_str());
+        p.installed_version = keel::String::from(iv, alloc);
+        KEEL_TRY_ASSIGN(const keel::StringRef d, r.read_str());
+        p.description = keel::String::from(d, alloc);
+        KEEL_TRY_ASSIGN(const keel::StringRef au, r.read_str());
+        p.author = keel::String::from(au, alloc);
+        KEEL_TRY_ASSIGN(const keel::StringRef li, r.read_str());
+        p.license = keel::String::from(li, alloc);
+        KEEL_TRY_ASSIGN(const keel::StringRef rm, r.read_str());
+        p.readme = keel::String::from(rm, alloc);
+        KEEL_TRY_ASSIGN(const keel::StringRef pl, r.read_str());
+        p.platform = keel::String::from(pl, alloc);
+        KEEL_TRY_ASSIGN(p.archive_bytes, r.read_u64());
+        KEEL_TRY_ASSIGN(p.is_resource, r.read_bool());
+        KEEL_TRY_ASSIGN(p.is_official, r.read_bool());
+        KEEL_TRY_ASSIGN(p.is_installed, r.read_bool());
+        KEEL_TRY_ASSIGN(p.is_loaded, r.read_bool());
+        KEEL_TRY_ASSIGN(p.is_static_builtin, r.read_bool());
+        resp.packages.push_back(keel::move(p));
+    }
+
+    KEEL_TRY_ASSIGN(const keel::u32 nex, r.read_u32());
+    if (nex > 32768u) return keel::Error{keel::ErrorCode::InvalidData, 0};
+    resp.examples = keel::Array<WireExampleItem>(alloc);
+    resp.examples.reserve(nex);
+    for (keel::u32 i = 0u; i < nex; ++i) {
+        WireExampleItem e;
+        KEEL_TRY_ASSIGN(const keel::StringRef pn, r.read_str());
+        e.package_name = keel::String::from(pn, alloc);
+        KEEL_TRY_ASSIGN(const keel::StringRef dm, r.read_str());
+        e.domain = keel::String::from(dm, alloc);
+        KEEL_TRY_ASSIGN(const keel::StringRef rp, r.read_str());
+        e.rel_path = keel::String::from(rp, alloc);
+        KEEL_TRY_ASSIGN(const keel::StringRef ti, r.read_str());
+        e.title = keel::String::from(ti, alloc);
+        KEEL_TRY_ASSIGN(e.archive_bytes, r.read_u64());
+        KEEL_TRY_ASSIGN(e.is_installed, r.read_bool());
+        resp.examples.push_back(keel::move(e));
+    }
+    return resp;
+}
+
+[[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_package_op_req(
+    keel::u32 req_id,
+    const PackageOpRequest& req,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireWriter w(alloc);
+    w.write_u8(keel::to_underlying(req.op));
+    w.write_str(req.target.as_ref());
+    w.write_str(req.secondary_arg.as_ref());
+    w.write_str(req.workspace_root.as_ref());
+    return w.finish_frame(keel::to_underlying(IdeMsgType::PackageOpReq), req_id);
+}
+
+[[nodiscard]] inline keel::Result<PackageOpRequest> decode_package_op_req(
+    keel::ByteRef payload,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireReader r(payload);
+    PackageOpRequest req{};
+    KEEL_TRY_ASSIGN(const keel::u8 op_raw, r.read_u8());
+    if (op_raw > keel::to_underlying(WirePackageOp::InstallAndLoad)) {
+        return keel::Error{keel::ErrorCode::InvalidData, 0};
+    }
+    req.op = keel::from_underlying<WirePackageOp>(op_raw);
+    KEEL_TRY_ASSIGN(const keel::StringRef tgt, r.read_str());
+    req.target = keel::String::from(tgt, alloc);
+    KEEL_TRY_ASSIGN(const keel::StringRef sec, r.read_str());
+    req.secondary_arg = keel::String::from(sec, alloc);
+    KEEL_TRY_ASSIGN(const keel::StringRef ws, r.read_str());
+    req.workspace_root = keel::String::from(ws, alloc);
+    return req;
+}
+
+[[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_package_op_resp(
+    keel::u32 req_id,
+    const PackageOpResponse& resp,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireWriter w(alloc);
+    w.write_bool(resp.ok);
+    w.write_u8(keel::to_underlying(resp.op));
+    w.write_str(resp.target.as_ref());
+    w.write_str(resp.opened_file_path.as_ref());
+    w.write_str(resp.status_msg.as_ref());
+    w.write_str(resp.error_msg.as_ref());
+    return w.finish_frame(keel::to_underlying(IdeMsgType::PackageOpResp), req_id);
+}
+
+[[nodiscard]] inline keel::Result<PackageOpResponse> decode_package_op_resp(
+    keel::ByteRef payload,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireReader r(payload);
+    PackageOpResponse resp{};
+    KEEL_TRY_ASSIGN(resp.ok, r.read_bool());
+    KEEL_TRY_ASSIGN(const keel::u8 op_raw, r.read_u8());
+    if (op_raw > keel::to_underlying(WirePackageOp::InstallAndLoad)) {
+        return keel::Error{keel::ErrorCode::InvalidData, 0};
+    }
+    resp.op = keel::from_underlying<WirePackageOp>(op_raw);
+    KEEL_TRY_ASSIGN(const keel::StringRef tgt, r.read_str());
+    resp.target = keel::String::from(tgt, alloc);
+    KEEL_TRY_ASSIGN(const keel::StringRef fp, r.read_str());
+    resp.opened_file_path = keel::String::from(fp, alloc);
+    KEEL_TRY_ASSIGN(const keel::StringRef sm, r.read_str());
+    resp.status_msg = keel::String::from(sm, alloc);
+    KEEL_TRY_ASSIGN(const keel::StringRef em, r.read_str());
+    resp.error_msg = keel::String::from(em, alloc);
+    return resp;
 }
 
 } // namespace numkit::ide

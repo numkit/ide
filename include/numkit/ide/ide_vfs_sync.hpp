@@ -52,22 +52,25 @@ public:
         m_known.clear();
     }
 
-    void seedBaselineFromDisk() {
+    void seedBaselineFromDisk(bool include_packages = true) {
         keel::Array<EntryMeta> scanned;
-        scanTree(scanned);
+        scanTree(scanned, include_packages);
         m_known = keel::move(scanned);
     }
 
     /// Scans the sandbox tree, diffs against the last known snapshot, emits
     /// `Remove` / `Mkdir` / chunked `WriteBegin`+`WriteChunk` IPC frames,
     /// and updates the baseline snapshot.
+    /// When `include_packages` is false (default per-eval fast path on root "/"),
+    /// `/packages` is preserved from the cached baseline without filesystem `stat()` I/O.
     bool captureDeltaFrames(
         IdeMsgType msg_type,
         keel::u32 req_id,
-        keel::Array<keel::ipc::Frame>& out_frames
+        keel::Array<keel::ipc::Frame>& out_frames,
+        bool include_packages = false
     ) {
         keel::Array<EntryMeta> current;
-        scanTree(current);
+        scanTree(current, include_packages);
 
         WireVfsSyncBatch batch;
         keel::usize batch_bytes = 0u;
@@ -386,7 +389,8 @@ private:
             vpath == "/proc" || vpath.starts_with("/proc/") ||
             vpath == "/tmp" || vpath.starts_with("/tmp/") ||
             vpath == "/home" || vpath.starts_with("/home/") ||
-            vpath == "/.builtin_examples" || vpath.starts_with("/.builtin_examples/")) {
+            vpath == "/.builtin_examples" || vpath.starts_with("/.builtin_examples/") ||
+            vpath == "/.builtin_workspace" || vpath.starts_with("/.builtin_workspace/")) {
             return true;
         }
         return false;
@@ -631,27 +635,66 @@ private:
         }
     }
 
-    void scanTree(keel::Array<EntryMeta>& out) const {
+    [[nodiscard]] static bool isPackagesSubtreePath(keel::StringRef vpath) noexcept {
+        return vpath == "/packages" || isStrictChildPath("/packages", vpath);
+    }
+
+    [[nodiscard]] static EntryMeta cloneEntryMeta(const EntryMeta& src) {
+        return EntryMeta{
+            .vpath = src.vpath.clone(),
+            .is_dir = src.is_dir,
+            .size = src.size,
+            .mtime_ns = src.mtime_ns,
+            .small_hash = src.small_hash,
+            .has_small_hash = src.has_small_hash
+        };
+    }
+
+    void scanTree(keel::Array<EntryMeta>& out, bool include_packages) const {
         out.clear();
         const keel::String root_local = m_sandboxRoot.clone();
         if (root_local.as_ref() == "/") {
-            // Only sync user-facing VFS roots on real WASM root to avoid sweeping virtual system mounts.
-            static constexpr keel::StringRef kRoots[] = {"/examples", "/workspace"};
+            // Sync user workspace on every pass; scan `/packages` only when requested by package events.
+            static constexpr keel::StringRef kFastRoots[] = {"/workspace", "/examples"};
             for (keel::usize r = 0u; r < 2u; ++r) {
-                if (keel::fs_is_dir(kRoots[r])) {
+                if (keel::fs_is_dir(kFastRoots[r])) {
                     keel::i64 mt = 0;
-                    if (auto st = keel::fs_stat(kRoots[r]); st.is_ok()) {
+                    if (auto st = keel::fs_stat(kFastRoots[r]); st.is_ok()) {
                         mt = st.value().mtime_ns;
                     }
                     out.push_back(EntryMeta{
-                        .vpath = keel::String::from(kRoots[r]),
+                        .vpath = keel::String::from(kFastRoots[r]),
                         .is_dir = true,
                         .size = 0u,
                         .mtime_ns = mt,
                         .small_hash = 0u,
                         .has_small_hash = false
                     });
-                    scanDirRecursive(kRoots[r], kRoots[r], out);
+                    scanDirRecursive(kFastRoots[r], kFastRoots[r], out);
+                }
+            }
+            if (include_packages) {
+                static constexpr keel::StringRef kPkgRoot = "/packages";
+                if (keel::fs_is_dir(kPkgRoot)) {
+                    keel::i64 mt = 0;
+                    if (auto st = keel::fs_stat(kPkgRoot); st.is_ok()) {
+                        mt = st.value().mtime_ns;
+                    }
+                    out.push_back(EntryMeta{
+                        .vpath = keel::String::from(kPkgRoot),
+                        .is_dir = true,
+                        .size = 0u,
+                        .mtime_ns = mt,
+                        .small_hash = 0u,
+                        .has_small_hash = false
+                    });
+                    scanDirRecursive(kPkgRoot, kPkgRoot, out);
+                }
+            } else {
+                for (keel::usize i = 0u; i < m_known.size(); ++i) {
+                    if (isPackagesSubtreePath(m_known[i].vpath.as_ref())) {
+                        out.push_back(cloneEntryMeta(m_known[i]));
+                    }
                 }
             }
         } else {

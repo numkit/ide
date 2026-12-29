@@ -45,6 +45,11 @@ void IdeToolbar::render(
                         cb.on_new_script();
                     }
                 }
+                if (file.Item("Examples Gallery...", {.icon = guikit::Icon::LineChart()})) {
+                    if (cb.on_open_examples_gallery) {
+                        cb.on_open_examples_gallery();
+                    }
+                }
                 if (host_caps.native_file_dialogs) {
                     if (file.Item("Open...", {.action = guikit::KeyAction::Open, .icon = guikit::Icon::Edit()})) {
                         const guikit::FileDialogFilter filters[5] = {
@@ -301,6 +306,12 @@ void IdeToolbar::render(
                     }
                     if (engine_toggles.terminal_auto_execute_paste != nullptr) {
                         eng.Checkbox("Auto-Execute Terminal Paste", *engine_toggles.terminal_auto_execute_paste, {.keepOpen = true});
+                    }
+                }
+                eng.Separator();
+                if (eng.Item("Package Manager...", {.icon = guikit::Icon::Settings(), .disabled = !connected})) {
+                    if (cb.on_open_package_manager) {
+                        cb.on_open_package_manager();
                     }
                 }
                 eng.Separator();

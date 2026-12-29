@@ -52,6 +52,8 @@ struct IdeEngineToggles {
 /// Action callbacks dispatched by `IdeToolbar` menus and embedded control widgets.
 struct IdeToolbarCallbacks {
     keel::Function<void()> on_new_script{};
+    keel::Function<void()> on_open_examples_gallery{};
+    keel::Function<void()> on_open_package_manager{};
     keel::Function<void(keel::StringRef path)> on_open_script{};
     keel::Function<void()> on_import_files{};
     keel::Function<void()> on_download_active_script{};

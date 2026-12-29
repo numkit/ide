@@ -330,13 +330,18 @@ keel::Result<void> EngineSession::start(keel::StringRef numkit_exe_path, WakeFn 
             m_isolatedWorkerVfs = true;
             m_vfsTracker.setSandboxRoot("/");
             m_vfsTracker.reset();
-            syncLocalVfsToWorker();
+            syncLocalVfsToWorker(true);
             if (is_restart) {
                 m_console.AppendInfo("Engine restarted and connected (Web Worker).");
             }
-            if (m_cwd.empty() && keel::fs_is_dir("/examples")) {
-                m_cwd = keel::String::from("/examples");
-                ++m_cwdRev;
+            if (m_cwd.empty()) {
+                if (keel::fs_is_dir("/workspace")) {
+                    m_cwd = keel::String::from("/workspace");
+                    ++m_cwdRev;
+                } else if (keel::fs_is_dir("/examples")) {
+                    m_cwd = keel::String::from("/examples");
+                    ++m_cwdRev;
+                }
             }
             if (!m_cwd.empty() && keel::fs_is_dir(m_cwd.as_ref())) {
                 keel::discard(setCwd(m_cwd.as_ref()));
@@ -586,6 +591,8 @@ void EngineSession::stop() noexcept {
     m_pendingFigureHitTests.clear();
     m_pendingFigureInteracts.clear();
     m_pendingFigureExports.clear();
+    m_pendingPackagesCatalogs.clear();
+    m_pendingPackageOps.clear();
     m_figures.clear();
     m_pushedFigureViews.clear();
     m_receivedPushSeq = 0u;
@@ -615,6 +622,8 @@ void EngineSession::failAllPendingRequests(keel::StringRef reason) {
     keel::Array<PendingFigureHitTest> fig_hits = keel::move(m_pendingFigureHitTests);
     keel::Array<PendingFigureInteract> fig_interacts = keel::move(m_pendingFigureInteracts);
     keel::Array<PendingFigureExport> fig_exports = keel::move(m_pendingFigureExports);
+    keel::Array<PendingPackagesCatalog> pkg_cats = keel::move(m_pendingPackagesCatalogs);
+    keel::Array<PendingPackageOp> pkg_ops = keel::move(m_pendingPackageOps);
 
     for (keel::usize i = 0u; i < tiles.size(); ++i) {
         if (tiles[i].cb) tiles[i].cb(tiles[i].req_id, false, VarTileResponse{}, reason);
@@ -665,6 +674,22 @@ void EngineSession::failAllPendingRequests(keel::StringRef reason) {
             fer.ok = false;
             fer.error_msg = keel::String::from(reason);
             fig_exports[i].cb(fig_exports[i].req_id, keel::move(fer));
+        }
+    }
+    for (keel::usize i = 0u; i < pkg_cats.size(); ++i) {
+        if (pkg_cats[i].cb) {
+            PackagesCatalogResponse pcr;
+            pcr.ok = false;
+            pcr.error_msg = keel::String::from(reason);
+            pkg_cats[i].cb(pkg_cats[i].req_id, keel::move(pcr));
+        }
+    }
+    for (keel::usize i = 0u; i < pkg_ops.size(); ++i) {
+        if (pkg_ops[i].cb) {
+            PackageOpResponse por;
+            por.ok = false;
+            por.error_msg = keel::String::from(reason);
+            pkg_ops[i].cb(pkg_ops[i].req_id, keel::move(por));
         }
     }
 }
@@ -731,16 +756,16 @@ void EngineSession::setIsolatedWorkerVfs(bool enabled, keel::StringRef sandbox_r
     }
     m_vfsTracker.reset();
     if (enabled && m_connected) {
-        syncLocalVfsToWorker();
+        syncLocalVfsToWorker(true);
     }
 }
 
-void EngineSession::syncLocalVfsToWorker() {
+void EngineSession::syncLocalVfsToWorker(bool include_packages) {
     if (!m_isolatedWorkerVfs || !m_connected || !m_channel.is_open()) {
         return;
     }
     keel::Array<keel::ipc::Frame> frames;
-    if (!m_vfsTracker.captureDeltaFrames(IdeMsgType::VfsSyncReq, 0u, frames)) {
+    if (!m_vfsTracker.captureDeltaFrames(IdeMsgType::VfsSyncReq, 0u, frames, include_packages)) {
         return;
     }
     for (keel::usize i = 0u; i < frames.size(); ++i) {
@@ -751,9 +776,9 @@ void EngineSession::syncLocalVfsToWorker() {
     }
 }
 
-void EngineSession::notifyLocalVfsMutated() {
+void EngineSession::notifyLocalVfsMutated(bool include_packages) {
     ++m_vfsRev;
-    syncLocalVfsToWorker();
+    syncLocalVfsToWorker(include_packages);
 }
 
 void EngineSession::appendTranscriptLine(keel::StringRef line) {
@@ -1678,6 +1703,46 @@ keel::u32 EngineSession::figureExport(const FigureExportRequest& req, FigureExpo
     return id;
 }
 
+keel::u32 EngineSession::requestPackagesCatalog(bool include_resources, PackagesCatalogCallback on_done) {
+    if (!m_connected) return 0u;
+    syncLocalVfsToWorker();
+    if (!m_connected) return 0u;
+    PackagesCatalogRequest req;
+    req.include_resources = include_resources;
+    const keel::u32 id = nextReqId();
+    auto frame = encode_get_packages_catalog_req(id, req);
+    if (!frame.is_ok()) return 0u;
+    if (!m_channel.send(frame.value()).is_ok()) {
+        handleDisconnect("Lost IPC connection");
+        return 0u;
+    }
+    if (on_done) {
+        m_pendingPackagesCatalogs.push_back(PendingPackagesCatalog{id, keel::move(on_done)});
+    }
+    return id;
+}
+
+keel::u32 EngineSession::executePackageOp(
+    const PackageOpRequest& req,
+    PackageOpCallback on_done,
+    bool include_packages_vfs_sync
+) {
+    if (!m_connected) return 0u;
+    syncLocalVfsToWorker(include_packages_vfs_sync);
+    if (!m_connected) return 0u;
+    const keel::u32 id = nextReqId();
+    auto frame = encode_package_op_req(id, req);
+    if (!frame.is_ok()) return 0u;
+    if (!m_channel.send(frame.value()).is_ok()) {
+        handleDisconnect("Lost IPC connection");
+        return 0u;
+    }
+    if (on_done) {
+        m_pendingPackageOps.push_back(PendingPackageOp{id, keel::move(on_done)});
+    }
+    return id;
+}
+
 void EngineSession::sendNkUiEvent(const WireNkUiEvent& ev) {
     if (!m_connected || !m_channel.is_open()) {
         return;
@@ -2273,6 +2338,44 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
             }
             break;
         }
+        case IdeMsgType::PackagesCatalogResp: {
+            for (keel::usize i = 0u; i < m_pendingPackagesCatalogs.size(); ++i) {
+                if (m_pendingPackagesCatalogs[i].req_id == frame.request_id) {
+                    PackagesCatalogCallback cb = keel::move(m_pendingPackagesCatalogs[i].cb);
+                    m_pendingPackagesCatalogs.swap_remove(i);
+                    auto cr = decode_packages_catalog_resp(frame.bytes());
+                    if (cr.is_ok()) {
+                        cb(frame.request_id, keel::move(cr.value()));
+                    } else {
+                        PackagesCatalogResponse err_resp;
+                        err_resp.ok = false;
+                        err_resp.error_msg = keel::String::from("Malformed PackagesCatalogResp");
+                        cb(frame.request_id, keel::move(err_resp));
+                    }
+                    break;
+                }
+            }
+            break;
+        }
+        case IdeMsgType::PackageOpResp: {
+            for (keel::usize i = 0u; i < m_pendingPackageOps.size(); ++i) {
+                if (m_pendingPackageOps[i].req_id == frame.request_id) {
+                    PackageOpCallback cb = keel::move(m_pendingPackageOps[i].cb);
+                    m_pendingPackageOps.swap_remove(i);
+                    auto pr = decode_package_op_resp(frame.bytes());
+                    if (pr.is_ok()) {
+                        cb(frame.request_id, keel::move(pr.value()));
+                    } else {
+                        PackageOpResponse err_resp;
+                        err_resp.ok = false;
+                        err_resp.error_msg = keel::String::from("Malformed PackageOpResp");
+                        cb(frame.request_id, keel::move(err_resp));
+                    }
+                    break;
+                }
+            }
+            break;
+        }
         case IdeMsgType::ErrorResp: {
             if (m_lastTelemetryReqId != 0u && frame.request_id == m_lastTelemetryReqId) {
                 m_lastTelemetryReqId = 0u;
@@ -2323,6 +2426,28 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
                     DefinitionCallback cb = keel::move(m_pendingDefinitions[i].cb);
                     m_pendingDefinitions.swap_remove(i);
                     cb(frame.request_id, ResolveDefinitionResponse{});
+                    return;
+                }
+            }
+            for (keel::usize i = 0u; i < m_pendingPackagesCatalogs.size(); ++i) {
+                if (m_pendingPackagesCatalogs[i].req_id == frame.request_id) {
+                    PackagesCatalogCallback cb = keel::move(m_pendingPackagesCatalogs[i].cb);
+                    m_pendingPackagesCatalogs.swap_remove(i);
+                    PackagesCatalogResponse cr;
+                    cr.ok = false;
+                    cr.error_msg = keel::String::from(msg);
+                    cb(frame.request_id, keel::move(cr));
+                    return;
+                }
+            }
+            for (keel::usize i = 0u; i < m_pendingPackageOps.size(); ++i) {
+                if (m_pendingPackageOps[i].req_id == frame.request_id) {
+                    PackageOpCallback cb = keel::move(m_pendingPackageOps[i].cb);
+                    m_pendingPackageOps.swap_remove(i);
+                    PackageOpResponse pr;
+                    pr.ok = false;
+                    pr.error_msg = keel::String::from(msg);
+                    cb(frame.request_id, keel::move(pr));
                     return;
                 }
             }
