@@ -1,4 +1,5 @@
 #include <guikit/native.hpp>
+#include <guikit/webview.hpp>
 #include <keel/core.h>
 #include <keel/number.h>
 #include <keel/optional.h>
@@ -80,6 +81,16 @@ int main(int argc, char* argv[]) {
     win_cfg.iconAsset = numkit::ide::appIconAssetPath();
 
     guikit::MainWindow app(keel::move(win_cfg));
+    auto html_provider = guikit::webview::CreateHtmlSurfaceProvider();
+    if (html_provider) {
+        if (app.GetPlatformWindow() != nullptr) {
+            html_provider->BindHostWindow(app.GetPlatformWindow()->GetNativeWindowHandle());
+        }
+        html_provider->SetWakeCallback([&app]() {
+            app.WakeUp();
+        });
+    }
+    guikit::SetDefaultHtmlSurfaceProvider(html_provider.get());
     if (has_saved_session && saved_session.syntax_preset != guikit::SyntaxPreset::Auto) {
         app.SetShellSyntaxPreset(saved_session.syntax_preset);
     }
@@ -105,9 +116,24 @@ int main(int argc, char* argv[]) {
         app.WakeUp();
     }));
 
+    bool html_host_bound = (html_provider && app.GetPlatformWindow() != nullptr);
     const keel::i32 exit_code = app.Run([&](guikit::Context& ui) {
+        if (html_provider) {
+            if (!html_host_bound && app.GetPlatformWindow() != nullptr) {
+                html_provider->BindHostWindow(app.GetPlatformWindow()->GetNativeWindowHandle());
+                html_host_bound = true;
+            }
+            html_provider->Tick();
+            if (html_provider->HasPendingFrames()) {
+                ui.RequestRepaint(2);
+            }
+        }
         ide.render(ui, &app);
     });
+    if (html_provider) {
+        html_provider->SetWakeCallback({});
+    }
+    guikit::SetDefaultHtmlSurfaceProvider(nullptr);
     keel::discard(ide.saveSessionState(&app));
     return exit_code;
 }

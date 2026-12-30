@@ -8,6 +8,7 @@
 #include <keel/string.h>
 #include <numkit/ide/engine_session.hpp>
 #include <numkit/ide/ide_protocol.hpp>
+#include <numkit/ide/views/widgets/figure/html_fallback_server.hpp>
 
 namespace numkit::ide {
 
@@ -160,6 +161,7 @@ private:
     bool m_hasCompletedHit = false;
     guikit::plot::HitTestResult m_completedHit{};
     keel::String m_statusBanner{};
+    HtmlFallbackServer m_htmlFallback{};
 };
 
 } // namespace numkit::ide

@@ -2503,6 +2503,20 @@ void IdeApp::render(
     }
     syncWorkspaceStatsScope();
     m_session.poll();
+    m_session.servicePendingHostFileDialogs(ui);
+    {
+        keel::String editor_req_path;
+        bool opened_any = false;
+        while (m_session.consumePendingEditorOpenFile(editor_req_path)) {
+            if (openFile(editor_req_path.as_ref())) {
+                opened_any = true;
+            }
+        }
+        if (opened_any) {
+            syncDocumentTabsToLayout();
+            ui.RequestRepaint(2);
+        }
+    }
     if (m_session.pushedFigureViewRevision() != m_lastObservedFigPushRev ||
         m_session.figureSceneGeneration() != m_lastObservedFigSceneGen) {
         m_lastObservedFigPushRev = m_session.pushedFigureViewRevision();

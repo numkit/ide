@@ -1,6 +1,7 @@
 #include <numkit/ide/views/widgets/figure/engine_figure_host.hpp>
 #include <numkit/ide/wire_figure_projector.hpp>
 
+#include <guikit/backend/i_html_surface_provider.hpp>
 #include <keel/format.h>
 
 namespace numkit::ide {
@@ -28,6 +29,9 @@ void EngineFigureHost::bindSession(EngineSession* session) noexcept {
 }
 
 void EngineFigureHost::clearCache() noexcept {
+    if (guikit::IHtmlSurfaceProvider* hp = guikit::GetDefaultHtmlSurfaceProvider()) {
+        hp->ReleaseSurface(0u);
+    }
     m_entries.clear();
     m_hoverHitPending = false;
     m_hasCompletedHit = false;
@@ -116,6 +120,12 @@ void EngineFigureHost::pruneClosedEntries() {
             }
         }
         if (!alive) {
+            const keel::i32 closed_id = m_entries[idx]->fig_node_id;
+            if (closed_id > 0) {
+                if (guikit::IHtmlSurfaceProvider* hp = guikit::GetDefaultHtmlSurfaceProvider()) {
+                    hp->ReleaseFigureSurfaces(keel::as<keel::u32>(closed_id));
+                }
+            }
             m_entries.swap_remove(idx);
         } else {
             ++idx;
@@ -234,7 +244,17 @@ bool EngineFigureHost::IsFigureListReady() const noexcept {
 }
 
 keel::u64 EngineFigureHost::SceneGeneration() const noexcept {
-    return (m_session != nullptr) ? m_session->figureSceneGeneration() : 0u;
+    if (m_session == nullptr) return 0u;
+    if (m_autoRefreshSuspended) {
+        keel::u64 maxSynced = 0u;
+        for (keel::usize i = 0u; i < m_entries.size(); ++i) {
+            if (m_entries[i]->has_data && m_entries[i]->synced_scene_gen > maxSynced) {
+                maxSynced = m_entries[i]->synced_scene_gen;
+            }
+        }
+        if (maxSynced > 0u) return maxSynced;
+    }
+    return m_session->figureSceneGeneration();
 }
 
 keel::usize EngineFigureHost::FigureCount() const noexcept {
@@ -250,6 +270,11 @@ guikit::plot::FigureSummary EngineFigureHost::FigureSummaryAt(keel::usize index)
     out.nodeId = wf.node_id;
     out.number = wf.number;
     out.generation = wf.generation;
+    if (m_autoRefreshSuspended) {
+        if (const CachedFigureEntry* ce = findEntry(wf.node_id); ce != nullptr && ce->has_data) {
+            out.generation = ce->synced_fig_gen;
+        }
+    }
     out.visible = wf.visible;
     out.numberTitle = wf.number_title;
     out.axesCount = wf.axes_count;
@@ -276,18 +301,20 @@ bool EngineFigureHost::TryGetFigureScene(
         return false;
     }
     CachedFigureEntry* e = findOrCreateEntry(figId);
-    if (const EngineSession::PushedFigureViewEntry* pushed = m_session->findPushedFigureView(figId);
-        pushed != nullptr && pushed->view && e->in_flight_interacts == 0u) {
-        if (pushed->push_seq != e->adopted_push_seq && pushed->view->scene_generation >= e->synced_scene_gen &&
-            !(e->actively_moving && e->has_data)) {
-            e->has_staged_wire = false;
-            e->staged_wire_data = FigureViewResponse{};
-            e->shared_wire_data = pushed->view;
-            e->wire_data = FigureViewResponse{};
-            e->adopted_push_seq = pushed->push_seq;
-            e->has_data = true;
-            e->synced_scene_gen = pushed->view->scene_generation;
-            e->synced_fig_gen = (pushed->fig_generation > 0u) ? pushed->fig_generation : expectedGen;
+    if (!(m_autoRefreshSuspended && e->has_data)) {
+        if (const EngineSession::PushedFigureViewEntry* pushed = m_session->findPushedFigureView(figId);
+            pushed != nullptr && pushed->view && e->in_flight_interacts == 0u) {
+            if (pushed->push_seq != e->adopted_push_seq && pushed->view->scene_generation >= e->synced_scene_gen &&
+                !(e->actively_moving && e->has_data)) {
+                e->has_staged_wire = false;
+                e->staged_wire_data = FigureViewResponse{};
+                e->shared_wire_data = pushed->view;
+                e->wire_data = FigureViewResponse{};
+                e->adopted_push_seq = pushed->push_seq;
+                e->has_data = true;
+                e->synced_scene_gen = pushed->view->scene_generation;
+                e->synced_fig_gen = (pushed->fig_generation > 0u) ? pushed->fig_generation : expectedGen;
+            }
         }
     }
     const keel::u64 curSceneGen = m_session->figureSceneGeneration();
@@ -301,6 +328,15 @@ bool EngineFigureHost::TryGetFigureScene(
         return false;
     }
     outScene = projectWireFigure(*wire, arena);
+    const guikit::IHtmlSurfaceProvider* html_prov = guikit::GetDefaultHtmlSurfaceProvider();
+    if (html_prov == nullptr || !html_prov->IsAvailable()) {
+        m_htmlFallback.syncSceneAndInjectUrls(*wire, outScene, arena);
+        keel::Array<guikit::plot::UiEventPayload> fb_events;
+        m_htmlFallback.drainIncomingEvents(fb_events);
+        for (keel::usize i = 0u; i < fb_events.size(); ++i) {
+            DispatchUiEvent(fb_events[i]);
+        }
+    }
     return true;
 }
 
@@ -487,6 +523,7 @@ void EngineFigureHost::DispatchUiEvent(const guikit::plot::UiEventPayload& ev) {
     wire.scalar_val = ev.scalarVal;
     wire.scalar_val2 = ev.scalarVal2;
     wire.text_val = ev.textVal.clone();
+    wire.json_val = ev.jsonVal.clone();
     wire.multi_indices1.reserve(ev.multiIndices1.size());
     for (keel::usize i = 0u; i < ev.multiIndices1.size(); ++i) {
         wire.multi_indices1.push_back(ev.multiIndices1[i]);
@@ -517,6 +554,11 @@ void EngineFigureHost::ClearFigure(keel::i32 figId) {
 }
 
 void EngineFigureHost::CloseFigure(keel::i32 figId) {
+    if (figId > 0) {
+        if (guikit::IHtmlSurfaceProvider* hp = guikit::GetDefaultHtmlSurfaceProvider()) {
+            hp->ReleaseFigureSurfaces(keel::as<keel::u32>(figId));
+        }
+    }
     FigureInteractRequest req;
     req.kind = FigureInteractKind::CloseFigure;
     req.fig_node_id = figId;

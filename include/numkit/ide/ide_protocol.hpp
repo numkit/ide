@@ -108,6 +108,7 @@ enum class IdeMsgType : keel::u16 {
     GetSignalWindowReq = 36u,
     ImportInspectedNodeReq = 37u,
     UiWidgetEventReq = 38u,
+    HostFileDialogRespReq = 39u,
 
     // Responses & Push Events (Engine -> Client)
     PongResp = 101u,
@@ -139,6 +140,8 @@ enum class IdeMsgType : keel::u16 {
     DataFormatsResp = 128u,
     GetSignalWindowResp = 129u,
     ImportInspectedNodeResp = 130u,
+    OpenEditorFileEvt = 131u,
+    HostFileDialogEvt = 132u,
     ErrorResp = 199u,
 };
 
@@ -2453,6 +2456,7 @@ struct WireSeriesData {
     bool quiver_autoscale = true;
     bool font_bold = false;
     bool font_italic = false;
+    bool font_monospace = false;
     bool text_clip = false;
     bool text_box = false;
     keel::u8 halign = 0u;
@@ -2498,6 +2502,22 @@ struct WireSeriesData {
     keel::f32 font_size = 10.0f;
     keel::f32 text_rotation = 0.0f;
     keel::f32 text_margin = 3.0f;
+    bool face_lighting_none = false;
+    bool face_lighting_gouraud = false;
+    keel::f32 ambient_strength = 0.3f;
+    keel::f32 diffuse_strength = 0.6f;
+    keel::f32 specular_strength = 0.9f;
+    keel::f32 specular_exponent = 10.0f;
+};
+
+struct WireLight3D {
+    keel::f64 dir_x = 0.0;
+    keel::f64 dir_y = 0.0;
+    keel::f64 dir_z = 1.0;
+    keel::f64 r = 1.0;
+    keel::f64 g = 1.0;
+    keel::f64 b = 1.0;
+    bool infinite = true;
 };
 
 struct WireLegendEntry {
@@ -2558,6 +2578,7 @@ struct WireAxesData {
     bool legend_box_on = true;
     bool font_bold = false;
     bool font_italic = false;
+    bool font_monospace = false;
     bool cell_label_visible = true;
     bool link_x = false;
     bool link_y = false;
@@ -2603,6 +2624,13 @@ struct WireAxesData {
     keel::f64 view_az = 0.0;
     keel::f64 view_el = 90.0;
     keel::f64 r_axis_deg = 80.0;
+    bool has_explicit_camera = false;
+    bool clip_3d = true;
+    bool perspective = false;
+    keel::f64 cam_pos[3] = {0.0, 0.0, 1.0};
+    keel::f64 cam_target[3] = {0.0, 0.0, 0.0};
+    keel::f64 cam_up[3] = {0.0, 1.0, 0.0};
+    keel::f64 cam_va = 6.6086;
 
     WireRgb y_left_color{38u, 38u, 38u};
     WireRgb y_right_color{217u, 83u, 25u};
@@ -2635,6 +2663,7 @@ struct WireAxesData {
     keel::Array<keel::String> theta_tick_labels{};
 
     keel::Array<WireRgb> colormap_lut{};
+    keel::Array<WireLight3D> lights{};
     keel::Array<WireLegendEntry> legend_entries{};
     keel::Array<WireSeriesData> series{};
 };
@@ -2656,6 +2685,7 @@ struct WireAnnotationData {
     keel::f32 font_size = 10.0f;
     bool font_bold = false;
     bool font_italic = false;
+    bool font_monospace = false;
 };
 
 struct WireUiTrackSpec {
@@ -2678,6 +2708,12 @@ struct WireUiDialogData {
     keel::String cancel_text{};
 };
 
+struct WireUiHtmlEvent {
+    keel::u64 seq = 0u;
+    keel::String name{};
+    keel::String data_json{};
+};
+
 struct WireUiNodeData {
     keel::i32 node_id = -1;
     keel::i32 parent_id = -1;
@@ -2695,6 +2731,7 @@ struct WireUiNodeData {
     bool separator_before = false;
     bool font_bold = false;
     bool font_italic = false;
+    bool font_monospace = false;
     bool has_bg_color = false;
     bool has_fg_color = false;
     bool normalized_units = false;
@@ -2760,6 +2797,10 @@ struct WireUiNodeData {
     keel::u32 image_height = 0u;
     keel::u8 image_scale_method = 0u;
     keel::Array<keel::u32> image_abgr_pixels{};
+
+    keel::String html_source{};
+    keel::String html_data_json{};
+    keel::Array<WireUiHtmlEvent> html_events{};
 };
 
 struct WireUiWidgetEvent {
@@ -2774,12 +2815,14 @@ struct WireUiWidgetEvent {
     keel::f64 scalar_val = 0.0;
     keel::f64 scalar_val2 = 0.0;
     keel::String text_val{};
+    keel::String json_val{};
     keel::Array<keel::i32> multi_indices1{};
 };
 
 struct FigureViewResponse {
     bool ok = true;
     bool is_ui_figure = false;
+    bool has_window_mouse_callbacks = false;
     keel::String error_msg{};
     keel::i32 fig_node_id = -1;
     keel::i32 fig_number = 1;
@@ -3030,6 +3073,12 @@ inline void write_series(keel::ipc::WireWriter& w, const WireSeriesData& s) {
     w.write_f32(s.font_size);
     w.write_f32(s.text_rotation);
     w.write_f32(s.text_margin);
+    w.write_bool(s.face_lighting_none);
+    w.write_bool(s.face_lighting_gouraud);
+    w.write_f32(s.ambient_strength);
+    w.write_f32(s.diffuse_strength);
+    w.write_f32(s.specular_strength);
+    w.write_f32(s.specular_exponent);
 }
 
 [[nodiscard]] inline keel::Result<WireSeriesData> read_series(
@@ -3137,6 +3186,12 @@ inline void write_series(keel::ipc::WireWriter& w, const WireSeriesData& s) {
     KEEL_TRY_ASSIGN(s.font_size, r.read_f32());
     KEEL_TRY_ASSIGN(s.text_rotation, r.read_f32());
     KEEL_TRY_ASSIGN(s.text_margin, r.read_f32());
+    KEEL_TRY_ASSIGN(s.face_lighting_none, r.read_bool());
+    KEEL_TRY_ASSIGN(s.face_lighting_gouraud, r.read_bool());
+    KEEL_TRY_ASSIGN(s.ambient_strength, r.read_f32());
+    KEEL_TRY_ASSIGN(s.diffuse_strength, r.read_f32());
+    KEEL_TRY_ASSIGN(s.specular_strength, r.read_f32());
+    KEEL_TRY_ASSIGN(s.specular_exponent, r.read_f32());
     return s;
 }
 
@@ -3284,6 +3339,26 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
     w.write_u32(keel::as<keel::u32>(ax.series.size()));
     for (keel::usize i = 0u; i < ax.series.size(); ++i) {
         write_series(w, ax.series[i]);
+    }
+    w.write_bool(ax.has_explicit_camera);
+    w.write_bool(ax.clip_3d);
+    w.write_bool(ax.perspective);
+    if (ax.has_explicit_camera) {
+        for (keel::usize k = 0u; k < 3u; ++k) w.write_f64(ax.cam_pos[k]);
+        for (keel::usize k = 0u; k < 3u; ++k) w.write_f64(ax.cam_target[k]);
+        for (keel::usize k = 0u; k < 3u; ++k) w.write_f64(ax.cam_up[k]);
+        w.write_f64(ax.cam_va);
+    }
+    w.write_u32(keel::as<keel::u32>(ax.lights.size()));
+    for (keel::usize i = 0u; i < ax.lights.size(); ++i) {
+        const WireLight3D& lt = ax.lights[i];
+        w.write_f64(lt.dir_x);
+        w.write_f64(lt.dir_y);
+        w.write_f64(lt.dir_z);
+        w.write_f64(lt.r);
+        w.write_f64(lt.g);
+        w.write_f64(lt.b);
+        w.write_bool(lt.infinite);
     }
 }
 
@@ -3470,6 +3545,32 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
     for (keel::u32 i = 0u; i < n_ser; ++i) {
         KEEL_TRY_ASSIGN(WireSeriesData sd, read_series(r, alloc));
         ax.series.push_back(keel::move(sd));
+    }
+    KEEL_TRY_ASSIGN(ax.has_explicit_camera, r.read_bool());
+    KEEL_TRY_ASSIGN(ax.clip_3d, r.read_bool());
+    KEEL_TRY_ASSIGN(ax.perspective, r.read_bool());
+    if (ax.has_explicit_camera) {
+        for (keel::usize k = 0u; k < 3u; ++k) { KEEL_TRY_ASSIGN(ax.cam_pos[k], r.read_f64()); }
+        for (keel::usize k = 0u; k < 3u; ++k) { KEEL_TRY_ASSIGN(ax.cam_target[k], r.read_f64()); }
+        for (keel::usize k = 0u; k < 3u; ++k) { KEEL_TRY_ASSIGN(ax.cam_up[k], r.read_f64()); }
+        KEEL_TRY_ASSIGN(ax.cam_va, r.read_f64());
+    }
+    KEEL_TRY_ASSIGN(const keel::u32 n_lt, r.read_u32());
+    if (n_lt > 256u) {
+        return keel::Error{keel::ErrorCode::InvalidData, 0};
+    }
+    ax.lights = keel::Array<WireLight3D>(alloc);
+    ax.lights.reserve(n_lt);
+    for (keel::u32 i = 0u; i < n_lt; ++i) {
+        WireLight3D lt;
+        KEEL_TRY_ASSIGN(lt.dir_x, r.read_f64());
+        KEEL_TRY_ASSIGN(lt.dir_y, r.read_f64());
+        KEEL_TRY_ASSIGN(lt.dir_z, r.read_f64());
+        KEEL_TRY_ASSIGN(lt.r, r.read_f64());
+        KEEL_TRY_ASSIGN(lt.g, r.read_f64());
+        KEEL_TRY_ASSIGN(lt.b, r.read_f64());
+        KEEL_TRY_ASSIGN(lt.infinite, r.read_bool());
+        ax.lights.push_back(lt);
     }
     return ax;
 }
@@ -3703,7 +3804,8 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
                 (u.normalized_units ? (1u << 15u) : 0u) |
                 (u.table_row_numbered ? (1u << 16u) : 0u) |
                 (u.table_column_sortable ? (1u << 17u) : 0u) |
-                (u.table_striped ? (1u << 18u) : 0u);
+                (u.table_striped ? (1u << 18u) : 0u) |
+                (u.font_monospace ? (1u << 19u) : 0u);
             w.write_u32(bflags);
             w.write_u8(u.halign);
             w.write_u8(u.valign);
@@ -3798,6 +3900,31 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
             w.write_bool(d.indeterminate);
             w.write_bool(d.cancelable);
             w.write_str(d.cancel_text.as_ref());
+        }
+
+        w.write_bool(resp.has_window_mouse_callbacks);
+        keel::u32 html_ext_count = 0u;
+        for (keel::usize i = 0u; i < resp.ui_nodes.size(); ++i) {
+            const WireUiNodeData& u = resp.ui_nodes[i];
+            if (!u.html_source.empty() || !u.html_data_json.empty() || !u.html_events.empty()) {
+                ++html_ext_count;
+            }
+        }
+        w.write_u32(html_ext_count);
+        for (keel::usize i = 0u; i < resp.ui_nodes.size(); ++i) {
+            const WireUiNodeData& u = resp.ui_nodes[i];
+            if (u.html_source.empty() && u.html_data_json.empty() && u.html_events.empty()) {
+                continue;
+            }
+            w.write_u32(keel::as<keel::u32>(i));
+            w.write_str(u.html_source.as_ref());
+            w.write_str(u.html_data_json.as_ref());
+            w.write_u32(keel::as<keel::u32>(u.html_events.size()));
+            for (keel::usize k = 0u; k < u.html_events.size(); ++k) {
+                w.write_u64(u.html_events[k].seq);
+                w.write_str(u.html_events[k].name.as_ref());
+                w.write_str(u.html_events[k].data_json.as_ref());
+            }
         }
     }
     return w.finish_frame(keel::to_underlying(IdeMsgType::FigureViewResp), req_id);
@@ -3913,6 +4040,7 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
             u.table_row_numbered = (bflags & (1u << 16u)) != 0u;
             u.table_column_sortable = (bflags & (1u << 17u)) != 0u;
             u.table_striped = (bflags & (1u << 18u)) != 0u;
+            u.font_monospace = (bflags & (1u << 19u)) != 0u;
 
             KEEL_TRY_ASSIGN(u.halign, r.read_u8());
             KEEL_TRY_ASSIGN(u.valign, r.read_u8());
@@ -4033,6 +4161,36 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
                 resp.ui_dialogs.push_back(keel::move(d));
             }
         }
+        if (!r.eof()) {
+            KEEL_TRY_ASSIGN(resp.has_window_mouse_callbacks, r.read_bool());
+            if (!r.eof()) {
+                KEEL_TRY_ASSIGN(const keel::u32 html_ext_count, r.read_u32());
+                if (html_ext_count > 4096u) return keel::Error{keel::ErrorCode::InvalidData, 0};
+                for (keel::u32 hi = 0u; hi < html_ext_count; ++hi) {
+                    KEEL_TRY_ASSIGN(const keel::u32 node_idx, r.read_u32());
+                    keel::String hs;
+                    keel::String hd;
+                    KEEL_TRY(read_s(hs));
+                    KEEL_TRY(read_s(hd));
+                    KEEL_TRY_ASSIGN(const keel::u32 n_hev, r.read_u32());
+                    if (n_hev > 4096u) return keel::Error{keel::ErrorCode::InvalidData, 0};
+                    keel::Array<WireUiHtmlEvent> hevs(alloc);
+                    hevs.reserve(n_hev);
+                    for (keel::u32 k = 0u; k < n_hev; ++k) {
+                        WireUiHtmlEvent he;
+                        KEEL_TRY_ASSIGN(he.seq, r.read_u64());
+                        KEEL_TRY(read_s(he.name));
+                        KEEL_TRY(read_s(he.data_json));
+                        hevs.push_back(keel::move(he));
+                    }
+                    if (node_idx < resp.ui_nodes.size()) {
+                        resp.ui_nodes[node_idx].html_source = keel::move(hs);
+                        resp.ui_nodes[node_idx].html_data_json = keel::move(hd);
+                        resp.ui_nodes[node_idx].html_events = keel::move(hevs);
+                    }
+                }
+            }
+        }
     }
     return resp;
 }
@@ -4059,6 +4217,9 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
     w.write_u32(keel::as<keel::u32>(ev.multi_indices1.size()));
     for (keel::usize i = 0u; i < ev.multi_indices1.size(); ++i) {
         w.write_i32(ev.multi_indices1[i]);
+    }
+    if (!ev.json_val.empty()) {
+        w.write_str(ev.json_val.as_ref());
     }
     return w.finish_frame(keel::to_underlying(IdeMsgType::UiWidgetEventReq), req_id);
 }
@@ -4088,6 +4249,10 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
     for (keel::u32 i = 0u; i < nm; ++i) {
         KEEL_TRY_ASSIGN(const keel::i32 idx, r.read_i32());
         ev.multi_indices1.push_back(idx);
+    }
+    if (!r.eof()) {
+        KEEL_TRY_ASSIGN(const keel::StringRef jv, r.read_str());
+        ev.json_val = keel::String::from(jv, alloc);
     }
     return ev;
 }
@@ -5501,6 +5666,106 @@ struct ImportInspectedNodeResponse {
     KEEL_TRY_ASSIGN(const keel::StringRef em, r.read_str());
     resp.status_msg = keel::String::from(sm, alloc);
     resp.error_msg = keel::String::from(em, alloc);
+    return resp;
+}
+
+// ── OpenEditorFileEvt & HostFileDialogEvt / HostFileDialogRespReq ────────────
+
+struct OpenEditorFileEvent {
+    keel::String file_path{};
+};
+
+struct HostFileDialogEvent {
+    keel::u64 dialog_token = 0u;
+    keel::u8 mode = 0u; // 0 = OpenFile, 1 = SaveFile, 2 = SelectDirectory
+    bool multi_select = false;
+    keel::String title{};
+    keel::String default_path{};
+    keel::Array<keel::String> filter_labels{};
+    keel::Array<keel::String> filter_patterns{};
+};
+
+struct HostFileDialogResponse {
+    keel::u64 dialog_token = 0u;
+    bool accepted = false;
+    keel::i32 filter_index1 = 1;
+    keel::Array<keel::String> paths{};
+};
+
+[[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_open_editor_file_evt(
+    keel::StringRef file_path,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireWriter w(alloc);
+    w.write_str(file_path);
+    return w.finish_frame(keel::to_underlying(IdeMsgType::OpenEditorFileEvt), 0u);
+}
+
+[[nodiscard]] inline keel::Result<OpenEditorFileEvent> decode_open_editor_file_evt(
+    keel::ByteRef payload,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireReader r(payload);
+    KEEL_TRY_ASSIGN(const keel::StringRef fp, r.read_str());
+    return OpenEditorFileEvent{keel::String::from(fp, alloc)};
+}
+
+[[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_host_file_dialog_evt(
+    const HostFileDialogEvent& evt,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireWriter w(alloc);
+    w.write_u64(evt.dialog_token);
+    w.write_u8(evt.mode);
+    w.write_bool(evt.multi_select);
+    w.write_str(evt.title.as_ref());
+    w.write_str(evt.default_path.as_ref());
+    detail::write_str_vec(w, evt.filter_labels.as_ref());
+    detail::write_str_vec(w, evt.filter_patterns.as_ref());
+    return w.finish_frame(keel::to_underlying(IdeMsgType::HostFileDialogEvt), 0u);
+}
+
+[[nodiscard]] inline keel::Result<HostFileDialogEvent> decode_host_file_dialog_evt(
+    keel::ByteRef payload,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireReader r(payload);
+    HostFileDialogEvent evt{};
+    KEEL_TRY_ASSIGN(evt.dialog_token, r.read_u64());
+    KEEL_TRY_ASSIGN(evt.mode, r.read_u8());
+    KEEL_TRY_ASSIGN(evt.multi_select, r.read_bool());
+    KEEL_TRY_ASSIGN(const keel::StringRef tt, r.read_str());
+    KEEL_TRY_ASSIGN(const keel::StringRef dp, r.read_str());
+    evt.title = keel::String::from(tt, alloc);
+    evt.default_path = keel::String::from(dp, alloc);
+    KEEL_TRY_ASSIGN(evt.filter_labels, detail::read_str_vec(r, alloc));
+    KEEL_TRY_ASSIGN(evt.filter_patterns, detail::read_str_vec(r, alloc));
+    return evt;
+}
+
+[[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_host_file_dialog_resp_req(
+    keel::u32 req_id,
+    const HostFileDialogResponse& resp,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireWriter w(alloc);
+    w.write_u64(resp.dialog_token);
+    w.write_bool(resp.accepted);
+    w.write_i32(resp.filter_index1);
+    detail::write_str_vec(w, resp.paths.as_ref());
+    return w.finish_frame(keel::to_underlying(IdeMsgType::HostFileDialogRespReq), req_id);
+}
+
+[[nodiscard]] inline keel::Result<HostFileDialogResponse> decode_host_file_dialog_resp_req(
+    keel::ByteRef payload,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireReader r(payload);
+    HostFileDialogResponse resp{};
+    KEEL_TRY_ASSIGN(resp.dialog_token, r.read_u64());
+    KEEL_TRY_ASSIGN(resp.accepted, r.read_bool());
+    KEEL_TRY_ASSIGN(resp.filter_index1, r.read_i32());
+    KEEL_TRY_ASSIGN(resp.paths, detail::read_str_vec(r, alloc));
     return resp;
 }
 

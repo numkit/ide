@@ -13,6 +13,10 @@
 #include <numkit/ide/ide_protocol.hpp>
 #include <numkit/ide/ide_vfs_sync.hpp>
 
+namespace guikit {
+class Context;
+} // namespace guikit
+
 namespace numkit::ide {
 
 /// Out-of-process binary IPC client managing `numkit --ide-connect` lifecycle and async frame dispatch.
@@ -186,6 +190,9 @@ public:
     keel::u32 importInspectedNode(const ImportInspectedNodeRequest& req, ImportNodeCallback on_done = {});
     void sendNkUiEvent(const WireNkUiEvent& ev);
     void sendUiWidgetEvent(const WireUiWidgetEvent& ev);
+    void sendHostFileDialogResponse(const HostFileDialogResponse& resp);
+    [[nodiscard]] bool consumePendingEditorOpenFile(keel::String& out_path);
+    void servicePendingHostFileDialogs(guikit::Context& ui);
 
     // ── Session State Queries (UI thread) ───────────────────────────────────
     [[nodiscard]] bool isConnected() const noexcept { return m_connected; }
@@ -438,6 +445,9 @@ private:
     keel::Array<PendingDataFormats> m_pendingDataFormats{};
     keel::Array<PendingSignalWindow> m_pendingSignalWindows{};
     keel::Array<PendingImportNode> m_pendingImportNodes{};
+    keel::Array<keel::String> m_pendingEditorOpenFiles{};
+    keel::Array<HostFileDialogEvent> m_pendingHostFileDialogs{};
+    bool m_hostFileDialogActive = false;
 };
 
 } // namespace numkit::ide

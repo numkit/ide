@@ -1,5 +1,7 @@
 #include <numkit/ide/engine_session.hpp>
 
+#include <guikit/backend/system_dialogs.hpp>
+
 #include <keel/algo.h>
 #include <keel/env.h>
 #include <keel/format.h>
@@ -1928,6 +1930,90 @@ void EngineSession::sendUiWidgetEvent(const WireUiWidgetEvent& ev) {
     }
 }
 
+void EngineSession::sendHostFileDialogResponse(const HostFileDialogResponse& resp) {
+    if (!m_connected || !m_channel.is_open()) {
+        return;
+    }
+    auto frame = encode_host_file_dialog_resp_req(nextReqId(), resp);
+    if (!frame.is_ok()) {
+        return;
+    }
+    if (!m_channel.send(frame.value()).is_ok()) {
+        handleDisconnect("Lost IPC connection");
+    }
+}
+
+bool EngineSession::consumePendingEditorOpenFile(keel::String& out_path) {
+    if (m_pendingEditorOpenFiles.empty()) {
+        return false;
+    }
+    out_path = keel::move(m_pendingEditorOpenFiles[0u]);
+    m_pendingEditorOpenFiles.erase(0u);
+    return true;
+}
+
+void EngineSession::servicePendingHostFileDialogs(guikit::Context& ui) {
+    if (m_hostFileDialogActive || m_pendingHostFileDialogs.empty()) {
+        return;
+    }
+    HostFileDialogEvent evt = keel::move(m_pendingHostFileDialogs[0u]);
+    m_pendingHostFileDialogs.erase(0u);
+
+    guikit::FileDialogOptions opts{};
+    if (evt.mode == 2u) {
+        opts.kind = guikit::FileDialogKind::SelectFolder;
+    } else if (evt.mode == 1u) {
+        opts.kind = guikit::FileDialogKind::SaveFile;
+    } else {
+        opts.kind = evt.multi_select ? guikit::FileDialogKind::OpenFiles : guikit::FileDialogKind::OpenFile;
+    }
+    opts.title = evt.title.as_ref();
+
+    keel::String resolved_dir;
+    keel::String resolved_name;
+    if (!evt.default_path.empty()) {
+        if (evt.mode == 2u || keel::fs_is_dir(evt.default_path.as_ref())) {
+            resolved_dir = evt.default_path.clone();
+        } else {
+            const keel::StringRef dir_part = keel::path_dirname(evt.default_path.as_ref());
+            const keel::StringRef base_part = keel::path_basename(evt.default_path.as_ref());
+            resolved_dir = (dir_part.empty() || dir_part == ".") ? m_cwd.clone() : keel::String::from(dir_part);
+            resolved_name = keel::String::from(base_part);
+        }
+    } else {
+        resolved_dir = m_cwd.clone();
+    }
+    opts.defaultPath = resolved_dir.as_ref();
+    opts.defaultName = resolved_name.as_ref();
+
+    const keel::usize n_filters = keel::min(evt.filter_labels.size(), evt.filter_patterns.size());
+    keel::Array<guikit::FileDialogFilter> filters;
+    filters.reserve(n_filters);
+    for (keel::usize i = 0u; i < n_filters; ++i) {
+        filters.push_back(guikit::FileDialogFilter{
+            .name = evt.filter_labels[i].as_ref(),
+            .pattern = evt.filter_patterns[i].as_ref()
+        });
+    }
+    opts.filters = filters.as_ref();
+
+    m_hostFileDialogActive = true;
+    const keel::u64 tok = evt.dialog_token;
+    guikit::ShowFileDialogAsync(
+        ui,
+        opts,
+        [this, tok](guikit::FileDialogResult res) {
+            m_hostFileDialogActive = false;
+            HostFileDialogResponse resp;
+            resp.dialog_token = tok;
+            resp.accepted = res.accepted && !res.paths.empty();
+            resp.filter_index1 = 1;
+            resp.paths = keel::move(res.paths);
+            sendHostFileDialogResponse(resp);
+        }
+    );
+}
+
 void EngineSession::poll() {
     if (!m_connected) {
         return;
@@ -2607,6 +2693,20 @@ void EngineSession::handleFrame(const keel::ipc::Frame& frame) {
                     }
                     break;
                 }
+            }
+            break;
+        }
+        case IdeMsgType::OpenEditorFileEvt: {
+            auto oe = decode_open_editor_file_evt(frame.bytes());
+            if (oe.is_ok() && !oe.value().file_path.empty()) {
+                m_pendingEditorOpenFiles.push_back(keel::move(oe.value().file_path));
+            }
+            break;
+        }
+        case IdeMsgType::HostFileDialogEvt: {
+            auto hd = decode_host_file_dialog_evt(frame.bytes());
+            if (hd.is_ok() && hd.value().dialog_token != 0u) {
+                m_pendingHostFileDialogs.push_back(keel::move(hd.value()));
             }
             break;
         }

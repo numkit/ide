@@ -1,4 +1,5 @@
 #include <guikit/native.hpp>
+#include <guikit/webview.hpp>
 #include <keel/array.h>
 #include <keel/core.h>
 #include <keel/format.h>
@@ -110,6 +111,16 @@ int main(int argc, char* argv[]) {
         .initialThemePreset = theme_preset,
         .iconAsset = numkit::ide::appIconAssetPath()
     });
+    auto html_provider = guikit::webview::CreateHtmlSurfaceProvider();
+    if (html_provider) {
+        if (app.GetPlatformWindow() != nullptr) {
+            html_provider->BindHostWindow(app.GetPlatformWindow()->GetNativeWindowHandle());
+        }
+        html_provider->SetWakeCallback([&app]() {
+            app.WakeUp();
+        });
+    }
+    guikit::SetDefaultHtmlSurfaceProvider(html_provider.get());
 
     numkit::ide::EngineSession session;
     keel::String active_engine_ep = connect_endpoint.clone();
@@ -240,6 +251,16 @@ int main(int argc, char* argv[]) {
         });
 
         session.poll();
+        session.servicePendingHostFileDialogs(ui);
+        if (html_provider) {
+            if (app.GetPlatformWindow() != nullptr) {
+                html_provider->BindHostWindow(app.GetPlatformWindow()->GetNativeWindowHandle());
+            }
+            html_provider->Tick();
+            if (html_provider->HasPendingFrames()) {
+                ui.RequestRepaint(2);
+            }
+        }
         if (session.pushedFigureViewRevision() != last_fig_push_rev ||
             session.figureSceneGeneration() != last_fig_scene_gen) {
             last_fig_push_rev = session.pushedFigureViewRevision();
@@ -273,6 +294,10 @@ int main(int argc, char* argv[]) {
         }
         fig_view.render(ui, session, opts);
     });
+    if (html_provider) {
+        html_provider->SetWakeCallback({});
+    }
+    guikit::SetDefaultHtmlSurfaceProvider(nullptr);
 
     companion.disconnect();
     session.stop();

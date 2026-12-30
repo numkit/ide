@@ -37,6 +37,9 @@ set(KEEL_COMPRESS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(KEEL_IMAGEFILE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(KEEL_FONT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(KEEL_IPC_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(KEEL_JSON_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(KEEL_HTTP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(KEEL_NET_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(GUIKIT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(GUIKIT_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(GUIKIT_PLOT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -48,14 +51,18 @@ set(GUIKIT_TEXT_USE_FREETYPE OFF CACHE BOOL "" FORCE)
 set(GUIKIT_NATIVE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(GUIKIT_NATIVE_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(GUIKIT_NATIVE_INSTALL OFF CACHE BOOL "" FORCE)
+set(GUIKIT_WEBVIEW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(GUIKIT_WEBVIEW_INSTALL OFF CACHE BOOL "" FORCE)
 
 # ── 1. Keel Foundation & IPC (zero engine dependencies) ─────────────────────
 foreach(_dep_spec IN ITEMS
-    "keel|keel::keel|../../../keelcpp/keel|../../keelcpp/keel|https://github.com/keelcpp/keel.git|19b733d1cd3353813be18d1e2e939bca2d0250e6"
+    "keel|keel::keel|../../../keelcpp/keel|../../keelcpp/keel|https://github.com/keelcpp/keel.git|9a80ccd58a325f34098f501b5f8a45ed5cf779ee"
     "keel_compress|keel::compress|../../../keelcpp/compress|../../keelcpp/compress|https://github.com/keelcpp/compress.git|619ccd21306d6fb985cdc589a97aceb82b5df918"
     "keel_imagefile|keel::imagefile|../../../keelcpp/imagefile|../../keelcpp/imagefile|https://github.com/keelcpp/imagefile.git|50cc68bb790aba973f76ee252686eafb17b3e8a4"
     "keel_font|keel::font|../../../keelcpp/font|../../keelcpp/font|https://github.com/keelcpp/font.git|d3b246e863739a7c8dcea6bb0ecfa7b18c457582"
     "keel_ipc|keel::ipc|../../../keelcpp/ipc|../../keelcpp/ipc|https://github.com/keelcpp/ipc.git|ce9cdc8b7196b876b23e6cdb056ecf454462f252"
+    "keel_json|keel::json|../../../keelcpp/json|../../keelcpp/json|https://github.com/keelcpp/json.git|main"
+    "keel_http|keel::http|../../../keelcpp/http|../../keelcpp/http|https://github.com/keelcpp/http.git|main"
 )
     string(REPLACE "|" ";" _parts "${_dep_spec}")
     list(GET _parts 0 _name)
@@ -83,12 +90,13 @@ endforeach()
 
 # ── 2. GuiKit Core, Text & Native Backends (text must precede native!) ──────
 foreach(_gk_spec IN ITEMS
-    "guikit|guikit::core|../../../guikit/bundle/guikit|../../guikit/bundle/guikit|../../guikit/guikit|https://github.com/guikit/guikit.git|f04eb6508362be5b69edfff2318a940fedeb3d4a"
+    "guikit|guikit::core|../../../guikit/bundle/guikit|../../guikit/bundle/guikit|../../guikit/guikit|https://github.com/guikit/guikit.git|3b44c3116e8f547ac742320bef49dbc1ed452fd0"
     "guikit_text|guikit::text|../../../guikit/bundle/text|../../guikit/bundle/text|../../guikit/text|https://github.com/guikit/text.git|71d75663344fefc41d72f0576abc63491c8d6676"
-    "guikit_plot|guikit::plot|../../../guikit/bundle/plot|../../guikit/bundle/plot|../../guikit/plot|https://github.com/guikit/plot.git|b12513022386a3a93124a5e26ba088d305d39b4e"
+    "guikit_plot|guikit::plot|../../../guikit/bundle/plot|../../guikit/bundle/plot|../../guikit/plot|https://github.com/guikit/plot.git|d57041cc8adbf221a89225fbc3c125b44f742e4c"
     "guikit_signal|guikit::signal|../../../guikit/bundle/signal|../../guikit/bundle/signal|../../guikit/signal|https://github.com/guikit/signal.git|b530e2296ffba94aff6efb2073242fb1bbf611f5"
     "guikit_gl|guikit::gl|../../../guikit/bundle/gl|../../guikit/bundle/gl|../../guikit/gl|https://github.com/guikit/gl.git|58d229061d1336456378fa03b5988af058cf96b3"
-    "guikit_native|guikit::native|../../../guikit/bundle/native|../../guikit/bundle/native|../../guikit/native|https://github.com/guikit/native.git|a8f2a2d26be87ab81308de17efa7fce7a35e6f85"
+    "guikit_native|guikit::native|../../../guikit/bundle/native|../../guikit/bundle/native|../../guikit/native|https://github.com/guikit/native.git|ba74b906592fb3498abab40dfa9235f20536fc1b"
+    "guikit_webview|guikit::webview|../../../guikit/bundle/webview|../../guikit/bundle/webview|../../guikit/webview|https://github.com/guikit/webview.git|9ce8f2839afff4f7eb683d8bff47054e39f15551"
 )
     string(REPLACE "|" ";" _parts "${_gk_spec}")
     list(GET _parts 0 _name)
@@ -152,6 +160,7 @@ set(NUMKIT_IDE_CORE_SOURCES
     src/views/widgets/struct_inspector_view.cpp
     src/views/widgets/signal_inspector_view.cpp
     src/views/widgets/inspector_view.cpp
+    src/views/widgets/figure/html_fallback_server.cpp
     src/views/widgets/figure/engine_figure_host.cpp
     src/views/widgets/figure/figures_gallery_widget.cpp
     src/views/widgets/figure/figures_view.cpp
@@ -199,7 +208,10 @@ target_link_libraries(numkit_ide_core
         guikit::plot
         guikit::signal
         keel::ipc
+        keel::json
         keel::keel
+    PRIVATE
+        keel::http
 )
 
 guikit_enforce_guidelines(numkit_ide_core
@@ -264,6 +276,7 @@ if(NUMKIT_IDE_BUILD_APP)
             numkit_ide_core
             guikit::native
             guikit::text
+            guikit::webview
     )
     if(EMSCRIPTEN)
         file(TO_CMAKE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/web/shell.html" _NUMKIT_IDE_SHELL_HTML)
@@ -355,6 +368,7 @@ if(NUMKIT_IDE_BUILD_APP)
             numkit_ide_core
             guikit::native
             guikit::text
+            guikit::webview
     )
     guikit_enforce_guidelines(numkit_figures
         SCOPE ALL
@@ -440,6 +454,7 @@ if(NUMKIT_IDE_BUILD_TESTS AND NOT EMSCRIPTEN)
         PRIVATE
             numkit_ide_core
             guikit::core
+            keel::http
             keel::ipc
     )
     guikit_enforce_guidelines(test_ide

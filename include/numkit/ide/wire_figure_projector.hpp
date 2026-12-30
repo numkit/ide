@@ -46,6 +46,7 @@ inline void projectUiNodesAndDialogs(
     guikit::plot::FigureSceneView& out
 ) {
     out.isUiFigure = wire.is_ui_figure;
+    out.hasWindowMouseCallbacks = wire.has_window_mouse_callbacks;
     if (!wire.ui_nodes.empty()) {
         auto uis = arena.alloc_slice<guikit::plot::UiNodeView>(wire.ui_nodes.size());
         for (keel::usize i = 0u; i < wire.ui_nodes.size(); ++i) {
@@ -67,6 +68,7 @@ inline void projectUiNodesAndDialogs(
             u.separatorBefore = wu.separator_before;
             u.fontBold = wu.font_bold;
             u.fontItalic = wu.font_italic;
+            u.fontMonospace = wu.font_monospace;
             u.hasBgColor = wu.has_bg_color;
             u.hasFgColor = wu.has_fg_color;
             u.normalizedUnits = wu.normalized_units;
@@ -150,6 +152,20 @@ inline void projectUiNodesAndDialogs(
             u.imageHeight = wu.image_height;
             u.imageScaleMethod = wu.image_scale_method;
             u.imageAbgrPixels = wu.image_abgr_pixels.as_ref();
+
+            u.htmlSource = wu.html_source.as_ref();
+            u.htmlDataJson = wu.html_data_json.as_ref();
+            if (!wu.html_events.empty()) {
+                auto hev = arena.alloc_slice<guikit::plot::UiHtmlEventView>(wu.html_events.size());
+                for (keel::usize k = 0u; k < wu.html_events.size(); ++k) {
+                    hev[k] = guikit::plot::UiHtmlEventView{
+                        wu.html_events[k].seq,
+                        wu.html_events[k].name.as_ref(),
+                        wu.html_events[k].data_json.as_ref()
+                    };
+                }
+                u.htmlEvents = keel::ArrayRef<guikit::plot::UiHtmlEventView>(hev.data(), hev.size());
+            }
 
             uis[i] = u;
         }
@@ -285,6 +301,15 @@ inline void projectUiNodesAndDialogs(
             ax.viewAz = wa.view_az;
             ax.viewEl = wa.view_el;
             ax.rAxisDeg = wa.r_axis_deg;
+            ax.hasExplicitCamera = wa.has_explicit_camera;
+            ax.clip3D = wa.clip_3d;
+            ax.perspective = wa.perspective;
+            for (keel::usize k = 0u; k < 3u; ++k) {
+                ax.camPos[k] = wa.cam_pos[k];
+                ax.camTarget[k] = wa.cam_target[k];
+                ax.camUp[k] = wa.cam_up[k];
+            }
+            ax.camViewAngle = wa.cam_va;
             ax.yLeftColor = toGuiColor(wa.y_left_color);
             ax.yRightColor = toGuiColor(wa.y_right_color);
             ax.fontSize = wa.font_size;
@@ -320,6 +345,18 @@ inline void projectUiNodesAndDialogs(
                     lut[k] = toGuiColor(wa.colormap_lut[k]);
                 }
                 ax.colormapLut = keel::ArrayRef<guikit::Color>(lut.data(), lut.size());
+            }
+            if (!wa.lights.empty()) {
+                auto lts = arena.alloc_slice<guikit::plot::Light3DView>(wa.lights.size());
+                for (keel::usize k = 0u; k < wa.lights.size(); ++k) {
+                    const WireLight3D& wl = wa.lights[k];
+                    guikit::plot::Light3DView lv;
+                    lv.dir[0] = wl.dir_x; lv.dir[1] = wl.dir_y; lv.dir[2] = wl.dir_z;
+                    lv.color[0] = wl.r; lv.color[1] = wl.g; lv.color[2] = wl.b;
+                    lv.infinite = wl.infinite;
+                    lts[k] = lv;
+                }
+                ax.lights = keel::ArrayRef<guikit::plot::Light3DView>(lts.data(), lts.size());
             }
 
             if (!wa.legend_entries.empty()) {
@@ -417,6 +454,12 @@ inline void projectUiNodesAndDialogs(
                     s.fontSize = ws.font_size;
                     s.textRotation = ws.text_rotation;
                     s.textMargin = ws.text_margin;
+                    s.faceLightingNone = ws.face_lighting_none;
+                    s.faceLightingGouraud = ws.face_lighting_gouraud;
+                    s.ambientStrength = ws.ambient_strength;
+                    s.diffuseStrength = ws.diffuse_strength;
+                    s.specularStrength = ws.specular_strength;
+                    s.specularExponent = ws.specular_exponent;
                     ser[j] = s;
                 }
                 ax.series = keel::ArrayRef<guikit::plot::SeriesSceneView>(ser.data(), ser.size());

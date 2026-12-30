@@ -1,3 +1,4 @@
+#include <guikit/backend/i_html_surface_provider.hpp>
 #include <guikit/backend/null_canvas.hpp>
 #include <guikit/backend/system_dialogs.hpp>
 #include <guikit/core/assets.hpp>
@@ -8,6 +9,7 @@
 #include <keel/core.h>
 #include <keel/env.h>
 #include <keel/fs.h>
+#include <keel/http.h>
 #include <keel/io.h>
 #include <keel/json.h>
 #include <keel/memory.h>
@@ -21,6 +23,7 @@
 #include <numkit/ide/views/modals/modal_surface_host.hpp>
 #include <guikit/plot.hpp>
 #include <numkit/ide/views/widgets/figure/figures_view.hpp>
+#include <numkit/ide/views/widgets/figure/html_fallback_server.hpp>
 
 using namespace numkit::ide;
 
@@ -11207,11 +11210,234 @@ int main() {
         ui_sess.stop();
     }
 
+    // 56. edit(file) OpenEditorFileEvt in IdeApp + HtmlFallbackServer 127.0.0.1:0 token-scoped HTTP bridge
+    {
+        if (auto tmp_res = keel::fs_create_temp_dir("nk_edit_fb_"); tmp_res.is_ok()) {
+            const keel::String tmp_dir = keel::path_normalize(tmp_res.value());
+            const keel::String m_path = keel::path_normalize(keel::path_join(tmp_dir.as_ref(), "edit_target_test.m"));
+            CHECK(keel::fs_write_text(m_path.as_ref(), "function z = edit_target_test(a)\nz = a * 3;\nend\n").is_ok());
+
+            IdeApp ed_app;
+            guikit::TestDriver ed_drv({1280.0f, 760.0f});
+            ed_drv.Mount([&](guikit::Context& ui) {
+                ed_app.render(ui, nullptr);
+            }, 2u);
+            CHECK(ed_app.startEngine(numkit_exe.as_ref()));
+            CHECK(pumpUntil(ed_drv, ed_app, [&]() { return ed_app.session().isConnected(); }));
+            keel::discard(ed_app.session().setCwd(tmp_dir.as_ref()));
+            CHECK(pumpUntil(ed_drv, ed_app, [&]() { return ed_app.session().cwd() == tmp_dir.as_ref(); }));
+
+            keel::discard(ed_app.session().eval("edit('edit_target_test.m');", true));
+            CHECK(pumpUntil(ed_drv, ed_app, [&]() {
+                const ScriptDocument* doc = ed_app.editorPanel().activeDocument();
+                return doc != nullptr && doc->title.as_ref() == "edit_target_test.m";
+            }));
+            ed_app.session().stop();
+
+            // Verify HtmlFallbackServer serves injected bridge HTML, rejects wrong tokens (403), and bridges /api/out + /api/in
+            const keel::String html_path = keel::path_normalize(keel::path_join(tmp_dir.as_ref(), "fb_panel.html"));
+            CHECK(keel::fs_write_text(
+                html_path.as_ref(),
+                "<!doctype html><html><head><title>FB</title></head><body><h1>FallbackUI</h1></body></html>"
+            ).is_ok());
+
+            FigureViewResponse wire{};
+            wire.ok = true;
+            wire.fig_node_id = 11;
+            wire.is_ui_figure = true;
+            wire.fig_width = 640.0;
+            wire.fig_height = 480.0;
+            WireUiNodeData wn{};
+            wn.node_id = 22;
+            wn.parent_id = 11;
+            wn.kind = 25u;
+            wn.visible = true;
+            wn.enabled = true;
+            wn.html_source = html_path.clone();
+            wn.html_data_json = keel::String::from("{\"level\":5}");
+            wn.html_events.push_back(WireUiHtmlEvent{1u, keel::String::from("State"), keel::String::from("{\"ok\":true}")});
+            wire.ui_nodes.push_back(keel::move(wn));
+
+            keel::Arena fb_arena(64u * 1024u);
+            guikit::plot::FigureSceneView scene = EngineFigureHost::projectWireFigure(wire, fb_arena);
+            HtmlFallbackServer fb_srv;
+            fb_srv.syncSceneAndInjectUrls(wire, scene, fb_arena);
+            CHECK(scene.uiNodes.size() == 1u);
+            const keel::StringRef page_url = scene.uiNodes[0u].url;
+            CHECK(page_url.starts_with("http://127.0.0.1:"));
+
+            keel::http::HttpClient http_cli;
+            const auto page_res = http_cli.execute(keel::http::HttpRequestView{.url = page_url});
+            CHECK(page_res.is_ok());
+            if (page_res.is_ok()) {
+                CHECK(page_res.value().status_code == 200);
+                CHECK(page_res.value().body_as_text().contains("__guikitHtmlComponent"));
+                CHECK(page_res.value().body_as_text().contains("FallbackUI"));
+            }
+
+            const auto parsed = keel::http::parse_url(page_url);
+            CHECK(parsed.is_ok());
+            if (parsed.is_ok()) {
+                const keel::String bad_url = keel::format("http://127.0.0.1:{}/badtoken/api/out", parsed.value().port);
+                const auto bad_res = http_cli.execute(keel::http::HttpRequestView{.url = bad_url.as_ref()});
+                CHECK(bad_res.is_ok() && bad_res.value().status_code == 403);
+
+                // Extract token from `/<token>/s/<sid>/...`
+                const keel::StringRef pq = parsed.value().path_and_query.as_ref();
+                const keel::usize second_slash = (pq.size() > 1u) ? pq.substr(1u).find('/') : keel::kInvalidIndex;
+                CHECK(second_slash != keel::kInvalidIndex);
+                if (second_slash != keel::kInvalidIndex) {
+                    const keel::StringRef tok = pq.substr(1u, second_slash);
+                    const keel::u64 sid = (keel::as<keel::u64>(11u) << 32u) | 22u;
+                    const keel::String out_url = keel::format(
+                        "http://127.0.0.1:{}/{}/api/out?sid={}&after=0",
+                        parsed.value().port, tok, sid
+                    );
+                    const auto out_res = http_cli.execute(keel::http::HttpRequestView{.url = out_url.as_ref()});
+                    CHECK(out_res.is_ok() && out_res.value().status_code == 200);
+                    if (out_res.is_ok()) {
+                        CHECK(out_res.value().body_as_text().contains("\"hasData\":true"));
+                        CHECK(out_res.value().body_as_text().contains("\"State\""));
+                    }
+
+                    const keel::String in_url = keel::format(
+                        "http://127.0.0.1:{}/{}/api/in?sid={}",
+                        parsed.value().port, tok, sid
+                    );
+                    constexpr keel::StringRef kPostBody = "{\"kind\":\"event\",\"name\":\"FromBrowser\",\"data\":{\"k\":99}}";
+                    const keel::http::HttpHeaderRef hdrs[1] = {{"Content-Type", "application/json"}};
+                    const auto in_res = http_cli.execute(keel::http::HttpRequestView{
+                        .url = in_url.as_ref(),
+                        .method = keel::http::HttpMethod::Post,
+                        .headers = keel::ArrayRef<keel::http::HttpHeaderRef>(hdrs, 1u),
+                        .body = keel::ByteRef(reinterpret_cast<const keel::u8*>(kPostBody.data()), kPostBody.size())
+                    });
+                    CHECK(in_res.is_ok() && in_res.value().status_code == 200);
+
+                    keel::Array<guikit::plot::UiEventPayload> fb_evs;
+                    fb_srv.drainIncomingEvents(fb_evs);
+                    CHECK(fb_evs.size() == 1u);
+                    if (!fb_evs.empty()) {
+                        CHECK(fb_evs[0u].kind == guikit::plot::UiEventKind::HtmlEvent);
+                        CHECK(fb_evs[0u].figNodeId == 11);
+                        CHECK(fb_evs[0u].nodeId == 22);
+                        CHECK(fb_evs[0u].textVal.as_ref() == "FromBrowser");
+                        CHECK(fb_evs[0u].jsonVal.as_ref().contains("99"));
+                    }
+                }
+            }
+
+            // Regression check: background thumbnail PaintOffscreen must NEVER resize an active interactive uihtml surface,
+            // and pointer dragging inside uihtml must NEVER emit FigureMouseDown/FigureMouseMove!
+            {
+                struct MockHtmlProvider final : public guikit::IHtmlSurfaceProvider {
+                    keel::u32 lastW = 0u;
+                    keel::u32 lastH = 0u;
+                    keel::f32 lastScale = 0.0f;
+                    keel::u32 syncCalls = 0u;
+                    keel::u32 pointerDownCalls = 0u;
+                    keel::u32 pointerMoveCalls = 0u;
+                    keel::u32 dummyPixel = 0xFF336699u;
+                    [[nodiscard]] bool IsAvailable() const noexcept override { return true; }
+                    void SyncSurface(keel::u64, keel::StringRef, keel::u32 w, keel::u32 h, keel::f32 s) override {
+                        lastW = w;
+                        lastH = h;
+                        lastScale = s;
+                        ++syncCalls;
+                    }
+                    void SetDataJson(keel::u64, keel::StringRef) override {}
+                    void PostEventToHtml(keel::u64, keel::u64, keel::StringRef, keel::StringRef) override {}
+                    void SendPointer(keel::u64, guikit::HtmlPointerAction a, guikit::Vec2, guikit::MouseButton) override {
+                        if (a == guikit::HtmlPointerAction::Down) ++pointerDownCalls;
+                        else if (a == guikit::HtmlPointerAction::Move) ++pointerMoveCalls;
+                    }
+                    void SendWheel(keel::u64, guikit::Vec2, guikit::Vec2) override {}
+                    void SendKey(keel::u64, guikit::Key, guikit::KeyModifiers, bool) override {}
+                    void SendText(keel::u64, keel::StringRef) override {}
+                    void DrainIncomingEvents(keel::u64, keel::Array<guikit::HtmlIncomingEvent>& out) override { out.clear(); }
+                    [[nodiscard]] bool ReadPixelsAbgr(keel::u64, guikit::PixelRef& outPx, keel::u64& outGen) const noexcept override {
+                        outPx = guikit::PixelRef(keel::ArrayRef<keel::u32>(&dummyPixel, 1u), 1u, 1u);
+                        outGen = 3u;
+                        return true;
+                    }
+                    void ReleaseSurface(keel::u64) noexcept override {}
+                } mockHtml;
+
+                struct CountingUiHost final : public guikit::plot::IFigureHost {
+                    keel::u32 figMouseEvents = 0u;
+                    [[nodiscard]] bool IsConnected() const noexcept override { return true; }
+                    [[nodiscard]] bool IsFigureListReady() const noexcept override { return true; }
+                    [[nodiscard]] keel::u64 SceneGeneration() const noexcept override { return 1u; }
+                    [[nodiscard]] keel::usize FigureCount() const noexcept override { return 1u; }
+                    [[nodiscard]] guikit::plot::FigureSummary FigureSummaryAt(keel::usize) const override { return {}; }
+                    [[nodiscard]] keel::i32 ActiveFigureId() const noexcept override { return 11; }
+                    bool TryGetFigureScene(keel::i32, keel::u64, keel::Arena&, guikit::plot::FigureSceneView&) override { return false; }
+                    bool TryGetCachedPreviewScene(keel::i32, keel::Arena&, guikit::plot::FigureSceneView&) override { return false; }
+                    void DispatchUiEvent(const guikit::plot::UiEventPayload& ev) override {
+                        if (ev.kind == guikit::plot::UiEventKind::FigureMouseDown ||
+                            ev.kind == guikit::plot::UiEventKind::FigureMouseMove ||
+                            ev.kind == guikit::plot::UiEventKind::FigureMouseUp) {
+                            ++figMouseEvents;
+                        }
+                    }
+                } countingHost;
+
+                guikit::IHtmlSurfaceProvider* prevProv = guikit::GetDefaultHtmlSurfaceProvider();
+                guikit::SetDefaultHtmlSurfaceProvider(&mockHtml);
+
+                wire.has_window_mouse_callbacks = true;
+                wire.fig_width = 1600.0;
+                wire.fig_height = 820.0;
+                wire.ui_nodes[0u].pos_left = 0.0f;
+                wire.ui_nodes[0u].pos_bottom = 0.0f;
+                wire.ui_nodes[0u].pos_width = 330.0f;
+                wire.ui_nodes[0u].pos_height = 820.0f;
+                keel::Arena p_arena(64u * 1024u);
+                const guikit::plot::FigureSceneView p_scene = EngineFigureHost::projectWireFigure(wire, p_arena);
+
+                guikit::plot::UiFigurePresenter livePres;
+                guikit::TestDriver htmlDrv({1000.0f, 700.0f}, 1.25f);
+                htmlDrv.Mount([&](guikit::Context& ui) {
+                    guikit::plot::UiFigurePresenterOptions popts;
+                    popts.host = countingHost;
+                    livePres.Render(ui, p_scene, popts);
+                }, 2u);
+
+                const keel::u32 liveW = mockHtml.lastW;
+                const keel::u32 liveH = mockHtml.lastH;
+                const keel::f32 liveScale = mockHtml.lastScale;
+                const keel::u32 syncAfterLive = mockHtml.syncCalls;
+                CHECK(liveW > 350u && keel::abs(liveScale - 1.25f) < 0.01f);
+
+                // Background gallery preview PaintOffscreen(allowUpscale=false) must NOT call SyncSurface!
+                guikit::NullCanvas thumbCanvas;
+                guikit::plot::UiFigurePresenter::PaintOffscreen(
+                    thumbCanvas,
+                    guikit::Rect(0.0f, 0.0f, 320.0f, 180.0f),
+                    p_scene,
+                    false
+                );
+                CHECK(mockHtml.syncCalls == syncAfterLive);
+                CHECK(mockHtml.lastW == liveW && mockHtml.lastH == liveH);
+                CHECK(keel::abs(mockHtml.lastScale - liveScale) < 0.01f);
+
+                // Dragging inside the uihtml region forwards Down + Move to WebView and dispatches 0 FigureMouse* events!
+                htmlDrv.Drag({120.0f, 200.0f}, {220.0f, 200.0f}, 4u);
+                CHECK(mockHtml.pointerDownCalls >= 1u);
+                CHECK(mockHtml.pointerMoveCalls >= 2u);
+                CHECK(countingHost.figMouseEvents == 0u);
+
+                guikit::SetDefaultHtmlSurfaceProvider(prevProv);
+            }
+            keel::discard(keel::fs_remove_all(tmp_dir.as_ref()));
+        }
+    }
+
     CHECK(keel::validate_heap());
     CHECK(keel::memory_stats().violation_count == 0u);
 
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 55 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 56 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);
