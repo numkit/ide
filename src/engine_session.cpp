@@ -1915,6 +1915,19 @@ void EngineSession::sendNkUiEvent(const WireNkUiEvent& ev) {
     }
 }
 
+void EngineSession::sendUiWidgetEvent(const WireUiWidgetEvent& ev) {
+    if (!m_connected || !m_channel.is_open()) {
+        return;
+    }
+    auto frame = encode_ui_widget_event_req(nextReqId(), ev);
+    if (!frame.is_ok()) {
+        return;
+    }
+    if (!m_channel.send(frame.value()).is_ok()) {
+        handleDisconnect("Lost IPC connection");
+    }
+}
+
 void EngineSession::poll() {
     if (!m_connected) {
         return;

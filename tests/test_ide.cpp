@@ -11144,11 +11144,74 @@ int main() {
         compact_sess.stop();
     }
 
+    // 55. Programmatic App Designer uifigure + uigridlayout + uibutton + uiaxes hosted inside FiguresView
+    {
+        EngineSession ui_sess;
+        CHECK(ui_sess.start(numkit_exe.as_ref()));
+        FiguresView figs_view;
+        guikit::TestDriver u_drv({960.0f, 620.0f});
+        u_drv.Mount([&](guikit::Context& ui) {
+            figs_view.render(ui, ui_sess, {.show_title_bar = false});
+        }, 2u);
+
+        auto pumpUiFig = [&](auto&& pred) -> bool {
+            const keel::u64 deadline = keel::monotonic_ms() + 6000ULL;
+            for (;;) {
+                ui_sess.poll();
+                u_drv.StepFrame();
+                if (pred()) {
+                    u_drv.Settle(2u);
+                    return true;
+                }
+                if (keel::monotonic_ms() >= deadline) {
+                    return false;
+                }
+                keel::sleep_ms(2ULL);
+            }
+        };
+
+        CHECK(pumpUiFig([&]() { return ui_sess.isConnected(); }));
+        keel::discard(ui_sess.eval(
+            "u_cnt = 0;\n"
+            "u_fig = uifigure(Name='Live UI App', Position=[60 60 720 460]);\n"
+            "u_gl = uigridlayout(u_fig, [2 2], RowHeight={36, '1x'}, ColumnWidth={180, '1x'});\n"
+            "u_btn = uibutton(u_gl, Text='Trigger Pulse', "
+            "    ButtonPushedFcn=@(s,e) evalin('base', 'u_cnt = u_cnt + 1; u_lbl.Text = sprintf(''Pulses: %d'', u_cnt);'));\n"
+            "u_lbl = uilabel(u_gl, Text='Pulses: 0');\n"
+            "u_ax = uiaxes(u_gl); u_ax.Layout.Row = 2; u_ax.Layout.Column = [1 2];\n"
+            "plot(u_ax, 1:8, sin(1:8));\n",
+            true
+        ));
+        CHECK(pumpUiFig([&]() {
+            return !ui_sess.isBusy() && !ui_sess.figures().empty();
+        }));
+
+        // Overview gallery thumbnail scales the entire uifigure proportionally without cropping right-hand columns
+        figs_view.openOverview();
+        CHECK(pumpUiFig([&]() {
+            return figs_view.isOverview() && u_drv.Exists("Trigger Pulse") && u_drv.ContainsText("Pulses: 0");
+        }));
+
+        // Opening the figure mounts the live interactive UiFigurePresenter
+        figs_view.openFigure(ui_sess.figures()[0].node_id);
+        CHECK(pumpUiFig([&]() {
+            return !figs_view.isOverview() && u_drv.ContainsText("UI App Ready") &&
+                   u_drv.Exists("Trigger Pulse") && u_drv.ContainsText("Pulses: 0");
+        }));
+
+        CHECK(u_drv.Click("Trigger Pulse"));
+        CHECK(pumpUiFig([&]() {
+            return u_drv.ContainsText("Pulses: 1");
+        }));
+
+        ui_sess.stop();
+    }
+
     CHECK(keel::validate_heap());
     CHECK(keel::memory_stats().violation_count == 0u);
 
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 54 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 55 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

@@ -185,6 +185,7 @@ public:
     keel::u32 requestSignalWindow(const GetSignalWindowRequest& req, SignalWindowCallback on_done);
     keel::u32 importInspectedNode(const ImportInspectedNodeRequest& req, ImportNodeCallback on_done = {});
     void sendNkUiEvent(const WireNkUiEvent& ev);
+    void sendUiWidgetEvent(const WireUiWidgetEvent& ev);
 
     // ── Session State Queries (UI thread) ───────────────────────────────────
     [[nodiscard]] bool isConnected() const noexcept { return m_connected; }

@@ -85,6 +85,7 @@ public:
     void ToggleSeriesVisible(keel::i32 figId, keel::i32 axesId, keel::i32 seriesId) override;
     void SetFigureColormap(keel::i32 figId, keel::i32 axesId, keel::StringRef cmapName) override;
     void ApplyStylePatch(keel::i32 figId, keel::i32 targetAxesId, const guikit::plot::FigureStylePatch& patch) override;
+    void DispatchUiEvent(const guikit::plot::UiEventPayload& ev) override;
     void SetActiveFigure(keel::i32 figId) override;
     void CreateFigure() override;
     void ClearFigure(keel::i32 figId) override;

@@ -107,6 +107,7 @@ enum class IdeMsgType : keel::u16 {
     GetDataFormatsReq = 35u,
     GetSignalWindowReq = 36u,
     ImportInspectedNodeReq = 37u,
+    UiWidgetEventReq = 38u,
 
     // Responses & Push Events (Engine -> Client)
     PongResp = 101u,
@@ -2657,8 +2658,128 @@ struct WireAnnotationData {
     bool font_italic = false;
 };
 
+struct WireUiTrackSpec {
+    keel::u8 mode = 2u; // 0 = Fit, 1 = FixedPx, 2 = Weighted
+    keel::f32 value = 1.0f;
+};
+
+struct WireUiDialogData {
+    keel::u64 dialog_id = 0u;
+    keel::u8 kind = 0u; // 0 = Alert, 1 = Confirm, 2 = Progress
+    keel::String title{};
+    keel::String message{};
+    keel::String icon{};
+    keel::Array<keel::String> options{};
+    keel::i32 default_option = 1;
+    keel::i32 cancel_option = 2;
+    keel::f64 progress_value = 0.0;
+    bool indeterminate = false;
+    bool cancelable = false;
+    keel::String cancel_text{};
+};
+
+struct WireUiNodeData {
+    keel::i32 node_id = -1;
+    keel::i32 parent_id = -1;
+    keel::u8 kind = 1u;
+    bool visible = true;
+    bool enabled = true;
+    bool editable = true;
+    bool border_on = true;
+    bool scrollable = false;
+    bool multiselect = false;
+    bool word_wrap = true;
+    bool bool_val = false;
+    bool expanded = false;
+    bool checked = false;
+    bool separator_before = false;
+    bool font_bold = false;
+    bool font_italic = false;
+    bool has_bg_color = false;
+    bool has_fg_color = false;
+    bool normalized_units = false;
+    keel::u8 halign = 0u;
+    keel::u8 valign = 1u;
+    keel::u8 orientation = 0u;
+    keel::u8 title_position = 0u;
+
+    keel::f32 pos_left = 0.0f;
+    keel::f32 pos_bottom = 0.0f;
+    keel::f32 pos_width = 100.0f;
+    keel::f32 pos_height = 22.0f;
+
+    keel::i32 grid_row_start = 1;
+    keel::i32 grid_row_end = 1;
+    keel::i32 grid_col_start = 1;
+    keel::i32 grid_col_end = 1;
+    keel::f32 row_spacing = 10.0f;
+    keel::f32 col_spacing = 10.0f;
+    keel::f32 pad_left = 10.0f;
+    keel::f32 pad_bottom = 10.0f;
+    keel::f32 pad_right = 10.0f;
+    keel::f32 pad_top = 10.0f;
+
+    keel::f32 font_size = 12.0f;
+    keel::f64 scalar_val = 0.0;
+    keel::f64 scalar_val2 = 100.0;
+    keel::f64 min_val = 0.0;
+    keel::f64 max_val = 100.0;
+    keel::f64 step_val = 1.0;
+    keel::i32 selected_index1 = 1;
+    keel::i32 selected_node_id = -1;
+    keel::i32 context_menu_id = -1;
+
+    WireRgb bg_color{240u, 240u, 240u};
+    WireRgb fg_color{38u, 38u, 38u};
+
+    keel::String text{};
+    keel::String title{};
+    keel::String placeholder{};
+    keel::String tooltip{};
+    keel::String value_format{};
+    keel::String url{};
+    keel::String accelerator{};
+
+    keel::Array<WireUiTrackSpec> row_tracks{};
+    keel::Array<WireUiTrackSpec> col_tracks{};
+    keel::Array<keel::String> items{};
+    keel::Array<keel::i32> selected_indices1{};
+
+    keel::u32 table_rows = 0u;
+    keel::u32 table_cols = 0u;
+    bool table_row_numbered = true;
+    bool table_column_sortable = false;
+    bool table_striped = true;
+    keel::Array<keel::String> table_col_names{};
+    keel::Array<keel::String> table_row_names{};
+    keel::Array<keel::f32> table_col_widths{};
+    keel::Array<keel::u8> table_col_editable{};
+    keel::Array<keel::String> table_cells{};
+
+    keel::u32 image_width = 0u;
+    keel::u32 image_height = 0u;
+    keel::u8 image_scale_method = 0u;
+    keel::Array<keel::u32> image_abgr_pixels{};
+};
+
+struct WireUiWidgetEvent {
+    keel::u8 kind = 0u;
+    keel::i32 fig_node_id = -1;
+    keel::i32 node_id = -1;
+    keel::u64 dialog_id = 0u;
+    bool bool_val = false;
+    keel::i32 index1 = 1;
+    keel::i32 row1 = 1;
+    keel::i32 col1 = 1;
+    keel::f64 scalar_val = 0.0;
+    keel::f64 scalar_val2 = 0.0;
+    keel::String text_val{};
+    keel::Array<keel::i32> multi_indices1{};
+};
+
 struct FigureViewResponse {
     bool ok = true;
+    bool is_ui_figure = false;
     keel::String error_msg{};
     keel::i32 fig_node_id = -1;
     keel::i32 fig_number = 1;
@@ -2678,6 +2799,8 @@ struct FigureViewResponse {
     bool has_custom_series_palette = false;
     keel::Array<WireAxesData> axes{};
     keel::Array<WireAnnotationData> annotations{};
+    keel::Array<WireUiNodeData> ui_nodes{};
+    keel::Array<WireUiDialogData> ui_dialogs{};
 };
 
 struct FigureHitTestRequest {
@@ -3552,6 +3675,131 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
         w.write_bool(an.font_bold);
         w.write_bool(an.font_italic);
     }
+
+    if (resp.is_ui_figure || !resp.ui_nodes.empty() || !resp.ui_dialogs.empty()) {
+        w.write_bool(resp.is_ui_figure);
+        w.write_u32(keel::as<keel::u32>(resp.ui_nodes.size()));
+        for (keel::usize i = 0u; i < resp.ui_nodes.size(); ++i) {
+            const WireUiNodeData& u = resp.ui_nodes[i];
+            w.write_i32(u.node_id);
+            w.write_i32(u.parent_id);
+            w.write_u8(u.kind);
+            const keel::u32 bflags =
+                (u.visible ? (1u << 0u) : 0u) |
+                (u.enabled ? (1u << 1u) : 0u) |
+                (u.editable ? (1u << 2u) : 0u) |
+                (u.border_on ? (1u << 3u) : 0u) |
+                (u.scrollable ? (1u << 4u) : 0u) |
+                (u.multiselect ? (1u << 5u) : 0u) |
+                (u.word_wrap ? (1u << 6u) : 0u) |
+                (u.bool_val ? (1u << 7u) : 0u) |
+                (u.expanded ? (1u << 8u) : 0u) |
+                (u.checked ? (1u << 9u) : 0u) |
+                (u.separator_before ? (1u << 10u) : 0u) |
+                (u.font_bold ? (1u << 11u) : 0u) |
+                (u.font_italic ? (1u << 12u) : 0u) |
+                (u.has_bg_color ? (1u << 13u) : 0u) |
+                (u.has_fg_color ? (1u << 14u) : 0u) |
+                (u.normalized_units ? (1u << 15u) : 0u) |
+                (u.table_row_numbered ? (1u << 16u) : 0u) |
+                (u.table_column_sortable ? (1u << 17u) : 0u) |
+                (u.table_striped ? (1u << 18u) : 0u);
+            w.write_u32(bflags);
+            w.write_u8(u.halign);
+            w.write_u8(u.valign);
+            w.write_u8(u.orientation);
+            w.write_u8(u.title_position);
+            w.write_f32(u.pos_left);
+            w.write_f32(u.pos_bottom);
+            w.write_f32(u.pos_width);
+            w.write_f32(u.pos_height);
+            w.write_i32(u.grid_row_start);
+            w.write_i32(u.grid_row_end);
+            w.write_i32(u.grid_col_start);
+            w.write_i32(u.grid_col_end);
+            w.write_f32(u.row_spacing);
+            w.write_f32(u.col_spacing);
+            w.write_f32(u.pad_left);
+            w.write_f32(u.pad_bottom);
+            w.write_f32(u.pad_right);
+            w.write_f32(u.pad_top);
+            w.write_f32(u.font_size);
+            w.write_f64(u.scalar_val);
+            w.write_f64(u.scalar_val2);
+            w.write_f64(u.min_val);
+            w.write_f64(u.max_val);
+            w.write_f64(u.step_val);
+            w.write_i32(u.selected_index1);
+            w.write_i32(u.selected_node_id);
+            w.write_i32(u.context_menu_id);
+            detail::write_rgb(w, u.bg_color);
+            detail::write_rgb(w, u.fg_color);
+            w.write_str(u.text.as_ref());
+            w.write_str(u.title.as_ref());
+            w.write_str(u.placeholder.as_ref());
+            w.write_str(u.tooltip.as_ref());
+            w.write_str(u.value_format.as_ref());
+            w.write_str(u.url.as_ref());
+            w.write_str(u.accelerator.as_ref());
+
+            w.write_u32(keel::as<keel::u32>(u.row_tracks.size()));
+            for (keel::usize k = 0u; k < u.row_tracks.size(); ++k) {
+                w.write_u8(u.row_tracks[k].mode);
+                w.write_f32(u.row_tracks[k].value);
+            }
+            w.write_u32(keel::as<keel::u32>(u.col_tracks.size()));
+            for (keel::usize k = 0u; k < u.col_tracks.size(); ++k) {
+                w.write_u8(u.col_tracks[k].mode);
+                w.write_f32(u.col_tracks[k].value);
+            }
+            detail::write_str_vec(w, u.items.as_ref());
+            w.write_u32(keel::as<keel::u32>(u.selected_indices1.size()));
+            for (keel::usize k = 0u; k < u.selected_indices1.size(); ++k) {
+                w.write_i32(u.selected_indices1[k]);
+            }
+
+            w.write_u32(u.table_rows);
+            w.write_u32(u.table_cols);
+            detail::write_str_vec(w, u.table_col_names.as_ref());
+            detail::write_str_vec(w, u.table_row_names.as_ref());
+            w.write_u32(keel::as<keel::u32>(u.table_col_widths.size()));
+            for (keel::usize k = 0u; k < u.table_col_widths.size(); ++k) {
+                w.write_f32(u.table_col_widths[k]);
+            }
+            w.write_blob(u.table_col_editable.as_ref());
+            detail::write_str_vec(w, u.table_cells.as_ref());
+
+            w.write_u32(u.image_width);
+            w.write_u32(u.image_height);
+            w.write_u8(u.image_scale_method);
+            w.write_u32(keel::as<keel::u32>(u.image_abgr_pixels.size()));
+            if (!u.image_abgr_pixels.empty()) {
+                w.write_blob(keel::ByteRef(
+                    reinterpret_cast<const keel::u8*>(u.image_abgr_pixels.data()),
+                    u.image_abgr_pixels.size() * sizeof(keel::u32)
+                ));
+            } else {
+                w.write_blob(keel::ByteRef{});
+            }
+        }
+
+        w.write_u32(keel::as<keel::u32>(resp.ui_dialogs.size()));
+        for (keel::usize i = 0u; i < resp.ui_dialogs.size(); ++i) {
+            const WireUiDialogData& d = resp.ui_dialogs[i];
+            w.write_u64(d.dialog_id);
+            w.write_u8(d.kind);
+            w.write_str(d.title.as_ref());
+            w.write_str(d.message.as_ref());
+            w.write_str(d.icon.as_ref());
+            detail::write_str_vec(w, d.options.as_ref());
+            w.write_i32(d.default_option);
+            w.write_i32(d.cancel_option);
+            w.write_f64(d.progress_value);
+            w.write_bool(d.indeterminate);
+            w.write_bool(d.cancelable);
+            w.write_str(d.cancel_text.as_ref());
+        }
+    }
     return w.finish_frame(keel::to_underlying(IdeMsgType::FigureViewResp), req_id);
 }
 
@@ -3626,7 +3874,222 @@ inline void write_axes(keel::ipc::WireWriter& w, const WireAxesData& ax) {
         KEEL_TRY_ASSIGN(an.font_italic, r.read_bool());
         resp.annotations.push_back(keel::move(an));
     }
+
+    if (!r.eof()) {
+        KEEL_TRY_ASSIGN(resp.is_ui_figure, r.read_bool());
+        KEEL_TRY_ASSIGN(const keel::u32 n_ui, r.read_u32());
+        if (n_ui > 32768u) {
+            return keel::Error{keel::ErrorCode::InvalidData, 0};
+        }
+        resp.ui_nodes = keel::Array<WireUiNodeData>(alloc);
+        resp.ui_nodes.reserve(n_ui);
+        auto read_s = [&](keel::String& dst) -> keel::Result<void> {
+            KEEL_TRY_ASSIGN(const keel::StringRef sr, r.read_str());
+            dst = keel::String::from(sr, alloc);
+            return {};
+        };
+        for (keel::u32 i = 0u; i < n_ui; ++i) {
+            WireUiNodeData u;
+            KEEL_TRY_ASSIGN(u.node_id, r.read_i32());
+            KEEL_TRY_ASSIGN(u.parent_id, r.read_i32());
+            KEEL_TRY_ASSIGN(u.kind, r.read_u8());
+            KEEL_TRY_ASSIGN(const keel::u32 bflags, r.read_u32());
+            u.visible = (bflags & (1u << 0u)) != 0u;
+            u.enabled = (bflags & (1u << 1u)) != 0u;
+            u.editable = (bflags & (1u << 2u)) != 0u;
+            u.border_on = (bflags & (1u << 3u)) != 0u;
+            u.scrollable = (bflags & (1u << 4u)) != 0u;
+            u.multiselect = (bflags & (1u << 5u)) != 0u;
+            u.word_wrap = (bflags & (1u << 6u)) != 0u;
+            u.bool_val = (bflags & (1u << 7u)) != 0u;
+            u.expanded = (bflags & (1u << 8u)) != 0u;
+            u.checked = (bflags & (1u << 9u)) != 0u;
+            u.separator_before = (bflags & (1u << 10u)) != 0u;
+            u.font_bold = (bflags & (1u << 11u)) != 0u;
+            u.font_italic = (bflags & (1u << 12u)) != 0u;
+            u.has_bg_color = (bflags & (1u << 13u)) != 0u;
+            u.has_fg_color = (bflags & (1u << 14u)) != 0u;
+            u.normalized_units = (bflags & (1u << 15u)) != 0u;
+            u.table_row_numbered = (bflags & (1u << 16u)) != 0u;
+            u.table_column_sortable = (bflags & (1u << 17u)) != 0u;
+            u.table_striped = (bflags & (1u << 18u)) != 0u;
+
+            KEEL_TRY_ASSIGN(u.halign, r.read_u8());
+            KEEL_TRY_ASSIGN(u.valign, r.read_u8());
+            KEEL_TRY_ASSIGN(u.orientation, r.read_u8());
+            KEEL_TRY_ASSIGN(u.title_position, r.read_u8());
+            KEEL_TRY_ASSIGN(u.pos_left, r.read_f32());
+            KEEL_TRY_ASSIGN(u.pos_bottom, r.read_f32());
+            KEEL_TRY_ASSIGN(u.pos_width, r.read_f32());
+            KEEL_TRY_ASSIGN(u.pos_height, r.read_f32());
+            KEEL_TRY_ASSIGN(u.grid_row_start, r.read_i32());
+            KEEL_TRY_ASSIGN(u.grid_row_end, r.read_i32());
+            KEEL_TRY_ASSIGN(u.grid_col_start, r.read_i32());
+            KEEL_TRY_ASSIGN(u.grid_col_end, r.read_i32());
+            KEEL_TRY_ASSIGN(u.row_spacing, r.read_f32());
+            KEEL_TRY_ASSIGN(u.col_spacing, r.read_f32());
+            KEEL_TRY_ASSIGN(u.pad_left, r.read_f32());
+            KEEL_TRY_ASSIGN(u.pad_bottom, r.read_f32());
+            KEEL_TRY_ASSIGN(u.pad_right, r.read_f32());
+            KEEL_TRY_ASSIGN(u.pad_top, r.read_f32());
+            KEEL_TRY_ASSIGN(u.font_size, r.read_f32());
+            KEEL_TRY_ASSIGN(u.scalar_val, r.read_f64());
+            KEEL_TRY_ASSIGN(u.scalar_val2, r.read_f64());
+            KEEL_TRY_ASSIGN(u.min_val, r.read_f64());
+            KEEL_TRY_ASSIGN(u.max_val, r.read_f64());
+            KEEL_TRY_ASSIGN(u.step_val, r.read_f64());
+            KEEL_TRY_ASSIGN(u.selected_index1, r.read_i32());
+            KEEL_TRY_ASSIGN(u.selected_node_id, r.read_i32());
+            KEEL_TRY_ASSIGN(u.context_menu_id, r.read_i32());
+            KEEL_TRY_ASSIGN(u.bg_color, detail::read_rgb(r));
+            KEEL_TRY_ASSIGN(u.fg_color, detail::read_rgb(r));
+            KEEL_TRY(read_s(u.text));
+            KEEL_TRY(read_s(u.title));
+            KEEL_TRY(read_s(u.placeholder));
+            KEEL_TRY(read_s(u.tooltip));
+            KEEL_TRY(read_s(u.value_format));
+            KEEL_TRY(read_s(u.url));
+            KEEL_TRY(read_s(u.accelerator));
+
+            KEEL_TRY_ASSIGN(const keel::u32 n_rt, r.read_u32());
+            if (n_rt > 4096u) return keel::Error{keel::ErrorCode::InvalidData, 0};
+            u.row_tracks = keel::Array<WireUiTrackSpec>(alloc);
+            u.row_tracks.reserve(n_rt);
+            for (keel::u32 k = 0u; k < n_rt; ++k) {
+                WireUiTrackSpec ts;
+                KEEL_TRY_ASSIGN(ts.mode, r.read_u8());
+                KEEL_TRY_ASSIGN(ts.value, r.read_f32());
+                u.row_tracks.push_back(ts);
+            }
+            KEEL_TRY_ASSIGN(const keel::u32 n_ct, r.read_u32());
+            if (n_ct > 4096u) return keel::Error{keel::ErrorCode::InvalidData, 0};
+            u.col_tracks = keel::Array<WireUiTrackSpec>(alloc);
+            u.col_tracks.reserve(n_ct);
+            for (keel::u32 k = 0u; k < n_ct; ++k) {
+                WireUiTrackSpec ts;
+                KEEL_TRY_ASSIGN(ts.mode, r.read_u8());
+                KEEL_TRY_ASSIGN(ts.value, r.read_f32());
+                u.col_tracks.push_back(ts);
+            }
+            KEEL_TRY_ASSIGN(u.items, detail::read_str_vec(r, alloc));
+            KEEL_TRY_ASSIGN(const keel::u32 n_si, r.read_u32());
+            if (n_si > 32768u) return keel::Error{keel::ErrorCode::InvalidData, 0};
+            u.selected_indices1 = keel::Array<keel::i32>(alloc);
+            u.selected_indices1.reserve(n_si);
+            for (keel::u32 k = 0u; k < n_si; ++k) {
+                KEEL_TRY_ASSIGN(const keel::i32 iv, r.read_i32());
+                u.selected_indices1.push_back(iv);
+            }
+
+            KEEL_TRY_ASSIGN(u.table_rows, r.read_u32());
+            KEEL_TRY_ASSIGN(u.table_cols, r.read_u32());
+            KEEL_TRY_ASSIGN(u.table_col_names, detail::read_str_vec(r, alloc));
+            KEEL_TRY_ASSIGN(u.table_row_names, detail::read_str_vec(r, alloc));
+            KEEL_TRY_ASSIGN(const keel::u32 n_tcw, r.read_u32());
+            if (n_tcw > 4096u) return keel::Error{keel::ErrorCode::InvalidData, 0};
+            u.table_col_widths = keel::Array<keel::f32>(alloc);
+            u.table_col_widths.reserve(n_tcw);
+            for (keel::u32 k = 0u; k < n_tcw; ++k) {
+                KEEL_TRY_ASSIGN(const keel::f32 fw, r.read_f32());
+                u.table_col_widths.push_back(fw);
+            }
+            KEEL_TRY_ASSIGN(const keel::ByteRef tce_blob, r.read_blob());
+            u.table_col_editable = keel::Array<keel::u8>(alloc);
+            if (!tce_blob.empty()) u.table_col_editable.append(tce_blob);
+            KEEL_TRY_ASSIGN(u.table_cells, detail::read_str_vec(r, alloc));
+
+            KEEL_TRY_ASSIGN(u.image_width, r.read_u32());
+            KEEL_TRY_ASSIGN(u.image_height, r.read_u32());
+            KEEL_TRY_ASSIGN(u.image_scale_method, r.read_u8());
+            KEEL_TRY_ASSIGN(const keel::u32 n_ipx, r.read_u32());
+            KEEL_TRY_ASSIGN(const keel::ByteRef ipx_blob, r.read_blob());
+            if (n_ipx > 0u && ipx_blob.size() == keel::as<keel::usize>(n_ipx) * sizeof(keel::u32)) {
+                u.image_abgr_pixels = keel::Array<keel::u32>(alloc);
+                u.image_abgr_pixels.resize(n_ipx, 0u);
+                keel::mem_copy(u.image_abgr_pixels.data(), ipx_blob.data(), ipx_blob.size());
+            }
+            resp.ui_nodes.push_back(keel::move(u));
+        }
+
+        if (!r.eof()) {
+            KEEL_TRY_ASSIGN(const keel::u32 n_dlgs, r.read_u32());
+            if (n_dlgs > 256u) return keel::Error{keel::ErrorCode::InvalidData, 0};
+            resp.ui_dialogs = keel::Array<WireUiDialogData>(alloc);
+            resp.ui_dialogs.reserve(n_dlgs);
+            for (keel::u32 i = 0u; i < n_dlgs; ++i) {
+                WireUiDialogData d;
+                KEEL_TRY_ASSIGN(d.dialog_id, r.read_u64());
+                KEEL_TRY_ASSIGN(d.kind, r.read_u8());
+                KEEL_TRY(read_s(d.title));
+                KEEL_TRY(read_s(d.message));
+                KEEL_TRY(read_s(d.icon));
+                KEEL_TRY_ASSIGN(d.options, detail::read_str_vec(r, alloc));
+                KEEL_TRY_ASSIGN(d.default_option, r.read_i32());
+                KEEL_TRY_ASSIGN(d.cancel_option, r.read_i32());
+                KEEL_TRY_ASSIGN(d.progress_value, r.read_f64());
+                KEEL_TRY_ASSIGN(d.indeterminate, r.read_bool());
+                KEEL_TRY_ASSIGN(d.cancelable, r.read_bool());
+                KEEL_TRY(read_s(d.cancel_text));
+                resp.ui_dialogs.push_back(keel::move(d));
+            }
+        }
+    }
     return resp;
+}
+
+// ── UiWidgetEventReq ─────────────────────────────────────────────────────────
+
+[[nodiscard]] inline keel::Result<keel::ipc::Frame> encode_ui_widget_event_req(
+    keel::u32 req_id,
+    const WireUiWidgetEvent& ev,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireWriter w(alloc);
+    w.write_u8(ev.kind);
+    w.write_i32(ev.fig_node_id);
+    w.write_i32(ev.node_id);
+    w.write_u64(ev.dialog_id);
+    w.write_bool(ev.bool_val);
+    w.write_i32(ev.index1);
+    w.write_i32(ev.row1);
+    w.write_i32(ev.col1);
+    w.write_f64(ev.scalar_val);
+    w.write_f64(ev.scalar_val2);
+    w.write_str(ev.text_val.as_ref());
+    w.write_u32(keel::as<keel::u32>(ev.multi_indices1.size()));
+    for (keel::usize i = 0u; i < ev.multi_indices1.size(); ++i) {
+        w.write_i32(ev.multi_indices1[i]);
+    }
+    return w.finish_frame(keel::to_underlying(IdeMsgType::UiWidgetEventReq), req_id);
+}
+
+[[nodiscard]] inline keel::Result<WireUiWidgetEvent> decode_ui_widget_event_req(
+    keel::ByteRef payload,
+    keel::Allocator* alloc = nullptr
+) {
+    keel::ipc::WireReader r(payload);
+    WireUiWidgetEvent ev;
+    KEEL_TRY_ASSIGN(ev.kind, r.read_u8());
+    KEEL_TRY_ASSIGN(ev.fig_node_id, r.read_i32());
+    KEEL_TRY_ASSIGN(ev.node_id, r.read_i32());
+    KEEL_TRY_ASSIGN(ev.dialog_id, r.read_u64());
+    KEEL_TRY_ASSIGN(ev.bool_val, r.read_bool());
+    KEEL_TRY_ASSIGN(ev.index1, r.read_i32());
+    KEEL_TRY_ASSIGN(ev.row1, r.read_i32());
+    KEEL_TRY_ASSIGN(ev.col1, r.read_i32());
+    KEEL_TRY_ASSIGN(ev.scalar_val, r.read_f64());
+    KEEL_TRY_ASSIGN(ev.scalar_val2, r.read_f64());
+    KEEL_TRY_ASSIGN(const keel::StringRef tv, r.read_str());
+    ev.text_val = keel::String::from(tv, alloc);
+    KEEL_TRY_ASSIGN(const keel::u32 nm, r.read_u32());
+    if (nm > 65536u) return keel::Error{keel::ErrorCode::InvalidData, 0};
+    ev.multi_indices1 = keel::Array<keel::i32>(alloc);
+    ev.multi_indices1.reserve(nm);
+    for (keel::u32 i = 0u; i < nm; ++i) {
+        KEEL_TRY_ASSIGN(const keel::i32 idx, r.read_i32());
+        ev.multi_indices1.push_back(idx);
+    }
+    return ev;
 }
 
 // ── FigureHitTestReq / FigureHitTestResp ─────────────────────────────────────
