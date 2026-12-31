@@ -46,6 +46,11 @@ set(GUIKIT_PLOT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(GUIKIT_PLOT_INSTALL OFF CACHE BOOL "" FORCE)
 set(GUIKIT_SIGNAL_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(GUIKIT_SIGNAL_INSTALL OFF CACHE BOOL "" FORCE)
+set(GUIKIT_INSPECTOR_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(GUIKIT_INSPECTOR_INSTALL OFF CACHE BOOL "" FORCE)
+if(EMSCRIPTEN)
+    set(GUIKIT_INSPECTOR_WITH_AUDIODEVICE OFF CACHE BOOL "" FORCE)
+endif()
 set(GUIKIT_TEXT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(GUIKIT_TEXT_USE_FREETYPE OFF CACHE BOOL "" FORCE)
 set(GUIKIT_NATIVE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -94,6 +99,7 @@ set(_NUMKIT_IDE_GK_SPECS
     "guikit_text|guikit::text|../../../guikit/bundle/text|../../guikit/bundle/text|../../guikit/text|https://github.com/guikit/text.git|71d75663344fefc41d72f0576abc63491c8d6676"
     "guikit_plot|guikit::plot|../../../guikit/bundle/plot|../../guikit/bundle/plot|../../guikit/plot|https://github.com/guikit/plot.git|d57041cc8adbf221a89225fbc3c125b44f742e4c"
     "guikit_signal|guikit::signal|../../../guikit/bundle/signal|../../guikit/bundle/signal|../../guikit/signal|https://github.com/guikit/signal.git|b530e2296ffba94aff6efb2073242fb1bbf611f5"
+    "guikit_inspector|guikit::inspector|../../../guikit/bundle/inspector|../../guikit/bundle/inspector|../../guikit/inspector|https://github.com/guikit/inspector.git|main"
 )
 if(NUMKIT_IDE_BUILD_APP)
     list(APPEND _NUMKIT_IDE_GK_SPECS
@@ -148,6 +154,7 @@ set(NUMKIT_IDE_CORE_SOURCES
     src/matrix_serializer.cpp
     src/tile_cache.cpp
     src/engine_session.cpp
+    src/engine_inspect_source.cpp
     src/ide_companion.cpp
     src/ide_host_capabilities.cpp
     src/ide_session_state.cpp
@@ -213,12 +220,17 @@ target_link_libraries(numkit_ide_core
         guikit::core
         guikit::plot
         guikit::signal
+        guikit::inspector
         keel::ipc
         keel::json
         keel::keel
     PRIVATE
         keel::http
 )
+if (TARGET keel::audiodevice AND NOT EMSCRIPTEN)
+    target_link_libraries(numkit_ide_core PRIVATE keel::audiodevice)
+    target_compile_definitions(numkit_ide_core PRIVATE NUMKIT_IDE_HAS_AUDIODEVICE=1)
+endif()
 
 guikit_enforce_guidelines(numkit_ide_core
     SCOPE ALL

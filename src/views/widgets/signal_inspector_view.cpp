@@ -16,9 +16,14 @@
 #include <guikit/style/state_color.hpp>
 #include <guikit/surfaces/box.hpp>
 #include <guikit/surfaces/status_bar.hpp>
+#include <keel/atomic.h>
 #include <keel/format.h>
 #include <keel/math.h>
 #include <numkit/ide/value_formatter.hpp>
+
+#if defined(NUMKIT_IDE_HAS_AUDIODEVICE)
+#include <keel/audiodevice.h>
+#endif
 
 namespace numkit::ide {
 
@@ -90,10 +95,196 @@ inline constexpr keel::StringRef kColormapLabels[6] = {
 
 } // namespace
 
+struct SignalInspectorView::AudioPlayerState {
+    struct SharedClip {
+        keel::Array<keel::f32> planar{};
+        keel::u32 channels = 0u;
+        keel::u32 windowFrames = 0u;
+        keel::u32 endFrame = 0u;
+        keel::f64 clipSampleRate = 48000.0;
+        keel::u64 globalOffsetFrames = 0u;
+        keel::Atomic<keel::u64> playCursorMilliFrames{0u};
+        keel::Atomic<keel::u32> active{0u};
+    };
+
+    keel::Arc<SharedClip> clip{};
+#if defined(NUMKIT_IDE_HAS_AUDIODEVICE)
+    keel::audiodevice::AudioContext audioCtx{};
+    keel::audiodevice::AudioStream stream{};
+#endif
+};
+
+SignalInspectorView::SignalInspectorView()
+    : m_player(keel::make_unique<AudioPlayerState>()) {}
+
 SignalInspectorView::~SignalInspectorView() noexcept {
+    stopPlayback();
     if (m_alive) {
         *m_alive = false;
     }
+}
+
+void SignalInspectorView::stopPlayback() noexcept {
+    if (!m_player) {
+        return;
+    }
+    if (m_player->clip) {
+        m_player->clip->active.store(0u);
+    }
+#if defined(NUMKIT_IDE_HAS_AUDIODEVICE)
+    if (m_player->stream.is_open()) {
+        keel::discard(m_player->stream.stop());
+        m_player->stream.close();
+    }
+#endif
+}
+
+bool SignalInspectorView::isPlaying() const noexcept {
+    if (!m_player || !m_player->clip) {
+        return false;
+    }
+#if defined(NUMKIT_IDE_HAS_AUDIODEVICE)
+    return m_player->clip->active.load() != 0u && m_player->stream.is_running();
+#else
+    return false;
+#endif
+}
+
+void SignalInspectorView::startOrTogglePlayback(const WireSignalMeta& meta) {
+    if (isPlaying()) {
+        stopPlayback();
+        return;
+    }
+    stopPlayback();
+#if defined(NUMKIT_IDE_HAS_AUDIODEVICE)
+    if (!m_hasWindow || m_windowFrames == 0u || m_windowChannels == 0u || m_planarSamples.empty()) {
+        return;
+    }
+    if (!m_player->audioCtx.is_valid()) {
+        auto ctxRes = keel::audiodevice::AudioContext::create();
+        if (!ctxRes) {
+            return;
+        }
+        m_player->audioCtx = keel::move(ctxRes.value());
+    }
+
+    auto devRes = m_player->audioCtx.default_output_device();
+    if (!devRes || devRes.value().output_channels == 0u) {
+        return;
+    }
+    const keel::u32 hwOutCh = devRes.value().output_channels < 2u ? 1u : 2u;
+    const keel::u32 hwRate = devRes.value().preferred_sample_rate > 0u
+        ? devRes.value().preferred_sample_rate
+        : 48000u;
+
+    const keel::f64 fs = meta.sample_rate_hz > 1.0 ? meta.sample_rate_hz : 48000.0;
+    keel::u32 subStart = 0u;
+    keel::u32 subEnd = m_windowFrames;
+    if (m_selection.active && m_selection.DurationSec() > 0.005) {
+        const keel::u64 selStartGlobal = keel::as<keel::u64>(
+            keel::max(0.0, m_selection.MinTimeSec() * fs)
+        );
+        const keel::u64 selEndGlobal = keel::as<keel::u64>(
+            keel::max(0.0, m_selection.MaxTimeSec() * fs)
+        );
+        if (selEndGlobal > m_windowStartFrame &&
+            selStartGlobal < m_windowStartFrame + m_windowFrames) {
+            const keel::u64 rel0 = selStartGlobal > m_windowStartFrame ? (selStartGlobal - m_windowStartFrame) : 0u;
+            const keel::u64 rel1 = selEndGlobal - m_windowStartFrame;
+            subStart = keel::as<keel::u32>(rel0 < m_windowFrames ? rel0 : 0u);
+            subEnd = keel::as<keel::u32>(rel1 <= m_windowFrames ? rel1 : m_windowFrames);
+        }
+    }
+    if (subEnd <= subStart) {
+        return;
+    }
+
+    auto shared = keel::make_arc<AudioPlayerState::SharedClip>();
+    shared->channels = m_windowChannels;
+    shared->windowFrames = m_windowFrames;
+    shared->endFrame = subEnd;
+    shared->clipSampleRate = fs;
+    shared->globalOffsetFrames = m_windowStartFrame;
+    shared->planar = m_planarSamples.clone();
+    shared->playCursorMilliFrames.store(keel::as<keel::u64>(subStart) * 1000ULL);
+    shared->active.store(1u);
+
+    keel::audiodevice::StreamConfig cfg{};
+    cfg.output.channels = hwOutCh;
+    cfg.sample_rate = hwRate;
+    cfg.buffer_frames = 512u;
+    cfg.format = keel::audiodevice::SampleFormat::F32;
+    cfg.layout = keel::audiodevice::ChannelLayout::Planar;
+    cfg.detect_rt_allocations = true;
+
+    const keel::i32 targetCh = (m_windowRequestedChannel >= 0) ? 0 : m_selectedChannel;
+    keel::Arc<AudioPlayerState::SharedClip> cbClip = shared;
+    auto streamRes = m_player->audioCtx.open_stream(
+        cfg,
+        [cbClip, targetCh](keel::audiodevice::ProcessContext& pctx) noexcept -> keel::audiodevice::CallbackResult {
+            for (keel::u32 oc = 0u; oc < pctx.output_channels; ++oc) {
+                auto dst = pctx.out_channel<keel::f32>(oc);
+                for (keel::u32 f = 0u; f < pctx.frame_count; ++f) {
+                    dst[f] = 0.0f;
+                }
+            }
+            if (!cbClip || cbClip->active.load() == 0u || cbClip->endFrame == 0u || cbClip->windowFrames == 0u) {
+                return keel::audiodevice::CallbackResult::Stop;
+            }
+
+            const keel::u64 stepMilli = keel::as<keel::u64>(
+                (cbClip->clipSampleRate * 1000.0) / keel::as<keel::f64>(pctx.sample_rate > 0u ? pctx.sample_rate : 48000u)
+            );
+            keel::u64 curMilli = cbClip->playCursorMilliFrames.load();
+            const keel::u64 endMilli = keel::as<keel::u64>(cbClip->endFrame) * 1000ULL;
+            if (curMilli >= endMilli) {
+                cbClip->active.store(0u);
+                return keel::audiodevice::CallbackResult::Stop;
+            }
+
+            for (keel::u32 f = 0u; f < pctx.frame_count; ++f) {
+                if (curMilli >= endMilli) {
+                    cbClip->playCursorMilliFrames.store(endMilli);
+                    cbClip->active.store(0u);
+                    return keel::audiodevice::CallbackResult::Stop;
+                }
+                const keel::u32 idx0 = keel::as<keel::u32>(curMilli / 1000ULL);
+                const keel::u32 idx1 = (idx0 + 1u < cbClip->endFrame) ? (idx0 + 1u) : idx0;
+                const keel::f32 frac = keel::as<keel::f32>(curMilli % 1000ULL) * 0.001f;
+
+                for (keel::u32 oc = 0u; oc < pctx.output_channels; ++oc) {
+                    keel::u32 srcCh = 0u;
+                    if (targetCh >= 0 && keel::as<keel::u32>(targetCh) < cbClip->channels) {
+                        srcCh = keel::as<keel::u32>(targetCh);
+                    } else if (oc < cbClip->channels) {
+                        srcCh = oc;
+                    }
+                    const keel::usize base = keel::as<keel::usize>(srcCh) * cbClip->windowFrames;
+                    if (base + idx1 < cbClip->planar.size()) {
+                        const keel::f32 s0 = cbClip->planar[base + idx0];
+                        const keel::f32 s1 = cbClip->planar[base + idx1];
+                        pctx.out_channel<keel::f32>(oc)[f] = s0 + (s1 - s0) * frac;
+                    }
+                }
+                curMilli += (stepMilli > 0u ? stepMilli : 1000ULL);
+            }
+            cbClip->playCursorMilliFrames.store(curMilli);
+            return keel::audiodevice::CallbackResult::Continue;
+        }
+    );
+    if (streamRes) {
+        m_player->clip = keel::move(shared);
+        m_player->stream = keel::move(streamRes.value());
+        if (!m_player->stream.start()) {
+            m_player->stream.close();
+            if (m_player->clip) {
+                m_player->clip->active.store(0u);
+            }
+        }
+    }
+#else
+    keel::discard(meta);
+#endif
 }
 
 void SignalInspectorView::setSettings(SignalInspectorSettings s) noexcept {
@@ -103,6 +294,7 @@ void SignalInspectorView::setSettings(SignalInspectorSettings s) noexcept {
 }
 
 void SignalInspectorView::resetForTarget() noexcept {
+    stopPlayback();
     m_channelInitialized = false;
     m_selectedChannel = -1;
     m_waveformGain = 1.0f;
@@ -430,6 +622,27 @@ void SignalInspectorView::renderToolbarControls(
     const WireSignalMeta& meta = inspect.signal_meta;
     const keel::u32 channels = keel::max<keel::u32>(1u, meta.channels);
 
+    // 0. Live Audio Preview Play / Stop Button
+#if defined(NUMKIT_IDE_HAS_AUDIODEVICE)
+    {
+        const bool playing = isPlaying();
+        if (guikit::Button(ui, {
+            .text = playing ? "Stop" : "Play",
+            .icon = playing ? guikit::Icon::Stop() : guikit::Icon::Play(),
+            .tooltip = playing
+                ? "Stop audio preview (Space)"
+                : "Play active window or time selection (Space)",
+            .disabled = !m_hasWindow || m_windowFrames == 0u,
+            .size = guikit::UiSize::Sm,
+            .style = playing ? guikit::ButtonStyle::Solid : guikit::ButtonStyle::Soft,
+            .variant = playing ? guikit::UiVariant::Danger : guikit::UiVariant::Success
+        })) {
+            startOrTogglePlayback(meta);
+            ui.RequestRepaint(2);
+        }
+    }
+#endif
+
     // 1. Display Mode Segmented Control (`Split`, `Spectrogram`, `Waveform`, `Samples`)
     {
         const guikit::SegmentedItem mode_items[4] = {
@@ -628,6 +841,18 @@ void SignalInspectorView::render(
     const keel::f32 fs_f32 = (meta.sample_rate_hz > 0.0)
         ? keel::as<keel::f32>(meta.sample_rate_hz)
         : 48000.0f;
+
+    if (!ui.WantsTextInput() && !ui.GetOpenPopupId().IsValid() && ui.ConsumeKey(guikit::Key::Space)) {
+        startOrTogglePlayback(meta);
+    }
+    if (isPlaying() && m_player && m_player->clip) {
+        const keel::u64 curMilli = m_player->clip->playCursorMilliFrames.load();
+        const keel::f64 curFrames = keel::as<keel::f64>(m_player->clip->globalOffsetFrames) +
+                                    (keel::as<keel::f64>(curMilli) * 0.001);
+        const keel::f64 fs = meta.sample_rate_hz > 1.0 ? meta.sample_rate_hz : 48000.0;
+        m_playheadSec = curFrames / fs;
+        ui.RequestRepaint(1);
+    }
 
     guikit::SignalDisplayMode gk_mode = guikit::SignalDisplayMode::Split;
     if (m_settings.display_mode == SignalInspectorMode::Spectrogram) {

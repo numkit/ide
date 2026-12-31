@@ -4,6 +4,8 @@
 #include <guikit/core/navigation_history.hpp>
 #include <guikit/core/sizing.hpp>
 #include <guikit/fields/address_bar.hpp>
+#include <guikit/inspector/inspect_source.hpp>
+#include <guikit/inspector/views/inspector_view.hpp>
 #include <guikit/style/state_color.hpp>
 #include <keel/array.h>
 #include <keel/core.h>
@@ -124,6 +126,18 @@ public:
     /// Convenience wrapper opening an external data or audio file `file_path` at optional drill-in `path`.
     void openDataFile(keel::StringRef file_path, keel::ArrayRef<InspectStep> path = {});
 
+    /// True if `path_or_ext` is inspectable in-process via `guikit::inspector::FileInspectSource`
+    /// (MAT, HDF5/NDE, WAV/FLAC/MP3/AIFF/CAF/W64, PNG/JPEG/WebP/TIFF/BMP/GIF, DICOM, CSV/TSV, XLS/XLSX).
+    [[nodiscard]] static bool canInspectLocalFile(keel::StringRef path_or_ext) noexcept;
+
+    /// True if `path_or_ext` is a binary data/media/medical/spreadsheet file that should open in the
+    /// Inspector rather than the text code editor on double-click / `IdeApp::openFile`.
+    [[nodiscard]] static bool isBinaryLocalInspectableFile(keel::StringRef path_or_ext) noexcept;
+
+    [[nodiscard]] guikit::inspector::InspectorView& localFileInspector() noexcept { return m_localFileInspector; }
+    [[nodiscard]] const guikit::inspector::InspectorView& localFileInspector() const noexcept { return m_localFileInspector; }
+    [[nodiscard]] guikit::inspector::FileInspectSource& localFileSource() noexcept { return m_localFileSource; }
+
     /// Clears the active document if its root matches Workspace variable `var_name`.
     void closeVariable(keel::StringRef var_name) noexcept;
 
@@ -217,6 +231,7 @@ public:
         if (m_doc != nullptr) {
             m_doc->signal_view.setSettings(m_signalSettings);
         }
+        syncSignalSettingsToLocalFileInspector();
     }
 
     [[nodiscard]] keel::u32 listColumnsMask() const noexcept { return m_listColsMask; }
@@ -255,6 +270,8 @@ private:
         const InspectRoot& root,
         keel::ArrayRef<InspectStep> path
     );
+    void syncSignalSettingsToLocalFileInspector() noexcept;
+    void syncSignalSettingsFromLocalFileInspector() noexcept;
 
     keel::Arc<bool> m_alive{keel::make_arc<bool>(true)};
     bool m_workspaceRootActive = false;
@@ -275,6 +292,9 @@ private:
     SignalInspectorSettings m_signalSettings{};
     keel::u32 m_listColsMask = kDefaultInspectorListColMask;
     keel::u32 m_savedListStatsMask = 0u;
+    guikit::inspector::FileInspectSource m_localFileSource{true};
+    guikit::inspector::InspectorView m_localFileInspector{};
+    keel::u64 m_localFileSyncedWatchGen = 0u;
 };
 
 } // namespace numkit::ide

@@ -854,7 +854,8 @@ void IdeApp::pollCompanionServer(guikit::Context& ui, guikit::MainWindow* window
             }
         },
         .on_open_file = [this, &ui, window](keel::StringRef path, keel::u32 line, keel::u32 col) {
-            const bool is_data = m_session.isInspectableDataFile(path);
+            const bool is_data = m_session.isInspectableDataFile(path) ||
+                                 InspectorView::isBinaryLocalInspectableFile(path);
             if (openFile(path, line, col)) {
                 if (window != nullptr && (!is_data || effectiveWorkspaceMode() == IdeSurfaceMode::ModalDialog)) {
                     window->Focus();
@@ -1893,7 +1894,8 @@ void IdeApp::openDataFile(keel::StringRef file_path, keel::ArrayRef<InspectStep>
 }
 
 bool IdeApp::openFile(keel::StringRef file_path, keel::u32 line, keel::u32 col) {
-    if (m_session.isInspectableDataFile(file_path)) {
+    if (m_session.isInspectableDataFile(file_path) ||
+        InspectorView::isBinaryLocalInspectableFile(file_path)) {
         openDataFile(file_path);
         return true;
     }

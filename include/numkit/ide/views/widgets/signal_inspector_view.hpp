@@ -53,13 +53,15 @@ public:
     static constexpr keel::u32 kDefaultWindowFrames = 524288u;
     using DrillStepCallback = keel::Function<void(InspectStep step)>;
 
-    SignalInspectorView() = default;
+    SignalInspectorView();
     ~SignalInspectorView() noexcept;
 
     SignalInspectorView(const SignalInspectorView&) = delete;
     SignalInspectorView& operator=(const SignalInspectorView&) = delete;
 
     void resetForTarget() noexcept;
+    void stopPlayback() noexcept;
+    [[nodiscard]] bool isPlaying() const noexcept;
 
     /// Synchronizes overview envelope cache, triggers initial or panned sample-window fetches,
     /// and prepares the embedded `/Samples` matrix grid when in `SamplesGrid` mode.
@@ -133,8 +135,12 @@ private:
         const WireSignalMeta& meta,
         bool selection_only
     );
+    void startOrTogglePlayback(const WireSignalMeta& meta);
     [[nodiscard]] WorkspaceVarEntry buildSamplesMatrixMeta(const InspectPathResponse& inspect) const;
     [[nodiscard]] keel::Array<InspectStep> buildSamplesChildPath(keel::ArrayRef<InspectStep> path) const;
+
+    struct AudioPlayerState;
+    keel::UniquePtr<AudioPlayerState> m_player{};
 
     keel::Arc<bool> m_alive{keel::make_arc<bool>(true)};
     SignalInspectorSettings m_settings{};

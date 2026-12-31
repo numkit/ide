@@ -167,6 +167,63 @@ inline constexpr keel::StringRef kWorkspaceHistoryToken = ":workspace";
     return s.substr(lo, hi - lo);
 }
 
+[[nodiscard]] guikit::inspector::InspectStep toGuikitInspectStep(const InspectStep& step) {
+    using GkKind = guikit::inspector::InspectStepKind;
+    guikit::inspector::InspectStep out{};
+    switch (step.kind) {
+        case StepKind::Field:
+        case StepKind::ChildNode:
+        case StepKind::Attribute:
+        case StepKind::DecodedView: {
+            out.kind = GkKind::Child;
+            keel::StringRef nm = step.field_name.as_ref();
+            while (!nm.empty() && nm[0] == '/') {
+                nm = nm.substr(1u);
+            }
+            out.name = keel::String::from(nm);
+            break;
+        }
+        case StepKind::StructElem:
+        case StepKind::CellElem:
+            out.kind = GkKind::Index;
+            out.index = step.index;
+            break;
+    }
+    return out;
+}
+
+[[nodiscard]] InspectStep fromGuikitInspectStep(const guikit::inspector::InspectStep& step) {
+    using GkKind = guikit::inspector::InspectStepKind;
+    InspectStep out{};
+    switch (step.kind) {
+        case GkKind::Child:
+            out.kind = StepKind::ChildNode;
+            out.field_name = step.name.clone();
+            break;
+        case GkKind::Index:
+            out.kind = StepKind::CellElem;
+            out.index = step.index;
+            break;
+    }
+    return out;
+}
+
+[[nodiscard]] bool inspectPathsMatchGuikit(
+    keel::ArrayRef<InspectStep> ide_path,
+    keel::ArrayRef<guikit::inspector::InspectStep> gk_path
+) {
+    if (ide_path.size() != gk_path.size()) {
+        return false;
+    }
+    for (keel::usize i = 0u; i < ide_path.size(); ++i) {
+        const guikit::inspector::InspectStep conv = toGuikitInspectStep(ide_path[i]);
+        if (conv != gk_path[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
 void fillDepthCacheSlot(
     InspectorDepthCache& slot,
     keel::StringRef prefix_key,
@@ -422,6 +479,25 @@ void InspectorView::openDataFile(keel::StringRef file_path, keel::ArrayRef<Inspe
     openTarget(InspectRoot::dataFile(file_path), path);
 }
 
+bool InspectorView::canInspectLocalFile(keel::StringRef path_or_ext) noexcept {
+    return guikit::inspector::FileInspectSource::CanInspectFile(path_or_ext);
+}
+
+bool InspectorView::isBinaryLocalInspectableFile(keel::StringRef path_or_ext) noexcept {
+    if (!guikit::inspector::FileInspectSource::CanInspectFile(path_or_ext)) {
+        return false;
+    }
+    keel::StringRef ext = keel::path_extension(path_or_ext);
+    if (ext.empty() && !path_or_ext.empty() && path_or_ext[0] == '.') {
+        ext = path_or_ext;
+    }
+    if (keel::ascii_equals_ignore_case(ext, ".csv") ||
+        keel::ascii_equals_ignore_case(ext, ".tsv")) {
+        return false;
+    }
+    return true;
+}
+
 void InspectorView::closeVariable(keel::StringRef var_name) noexcept {
     if (m_doc != nullptr && m_doc->root.isWorkspaceVar() && m_doc->root.target == var_name) {
         clear();
@@ -437,6 +513,7 @@ void InspectorView::closeTarget(const InspectRoot& root) noexcept {
 void InspectorView::clear() noexcept {
     m_workspaceRootActive = false;
     m_workspacePathInput.clear();
+    m_localFileInspector.Clear();
     if (m_doc != nullptr) {
         m_retiredDocs.push_back(keel::move(m_doc));
     }
@@ -926,6 +1003,56 @@ void InspectorView::triggerImportNodeToWorkspace(
     ));
 }
 
+void InspectorView::syncSignalSettingsToLocalFileInspector() noexcept {
+    auto& gk_sig = m_localFileInspector.SignalView();
+    using GkMode = guikit::inspector::SignalViewSubMode;
+    switch (m_signalSettings.display_mode) {
+        case SignalInspectorMode::Split:
+            gk_sig.SetSubMode(GkMode::Split);
+            break;
+        case SignalInspectorMode::Spectrogram:
+            gk_sig.SetSubMode(GkMode::Spectrogram);
+            break;
+        case SignalInspectorMode::Waveform:
+            gk_sig.SetSubMode(GkMode::Waveform);
+            break;
+        case SignalInspectorMode::SamplesGrid:
+            gk_sig.SetSubMode(GkMode::SamplesGrid);
+            break;
+    }
+    gk_sig.SetFftSize(m_signalSettings.fft_size);
+    gk_sig.SetFftWindow(m_signalSettings.fft_window);
+    gk_sig.SetFreqScale(m_signalSettings.freq_scale);
+    gk_sig.SetAmpScale(m_signalSettings.amp_scale);
+    gk_sig.SetColormap(m_signalSettings.colormap);
+    gk_sig.SetSplitRatio(m_signalSettings.split_ratio);
+}
+
+void InspectorView::syncSignalSettingsFromLocalFileInspector() noexcept {
+    const auto& gk_sig = m_localFileInspector.SignalView();
+    using GkMode = guikit::inspector::SignalViewSubMode;
+    switch (gk_sig.SubMode()) {
+        case GkMode::Split:
+            m_signalSettings.display_mode = SignalInspectorMode::Split;
+            break;
+        case GkMode::Spectrogram:
+            m_signalSettings.display_mode = SignalInspectorMode::Spectrogram;
+            break;
+        case GkMode::Waveform:
+            m_signalSettings.display_mode = SignalInspectorMode::Waveform;
+            break;
+        case GkMode::SamplesGrid:
+            m_signalSettings.display_mode = SignalInspectorMode::SamplesGrid;
+            break;
+    }
+    m_signalSettings.fft_size = gk_sig.FftSize();
+    m_signalSettings.fft_window = gk_sig.FftWindow();
+    m_signalSettings.freq_scale = gk_sig.FreqScale();
+    m_signalSettings.amp_scale = gk_sig.AmpScale();
+    m_signalSettings.colormap = gk_sig.GetColormap();
+    m_signalSettings.split_ratio = keel::clamp(gk_sig.SplitRatio(), 0.15f, 0.85f);
+}
+
 void InspectorView::render(
     guikit::Context& ui,
     EngineSession& session,
@@ -938,7 +1065,36 @@ void InspectorView::render(
         openWorkspace();
     }
 
-    if (m_doc != nullptr) {
+    const keel::u64 file_watch_gen = session.dataFileWatcherGeneration();
+    if (file_watch_gen != m_localFileSyncedWatchGen) {
+        m_localFileSource.InvalidateAll();
+        m_localFileSyncedWatchGen = file_watch_gen;
+    }
+    if (m_localFileSource.Pump()) {
+        ui.RequestRepaint(2);
+    }
+
+    const bool use_local_file_inspector =
+        (m_doc != nullptr && m_doc->root.isDataFile()) &&
+        (!session.isConnected() || !session.isInspectableDataFile(m_doc->root.target.as_ref())) &&
+        guikit::inspector::FileInspectSource::CanInspectFile(m_doc->root.target.as_ref());
+
+    if (use_local_file_inspector) {
+        InspectorDocument& doc = *m_doc;
+        if (m_localFileInspector.RootUri() != doc.root.target.as_ref()) {
+            keel::Array<guikit::inspector::InspectStep> gk_steps{};
+            gk_steps.reserve(doc.path.size());
+            for (keel::usize i = 0u; i < doc.path.size(); ++i) {
+                gk_steps.push_back(toGuikitInspectStep(doc.path[i]));
+            }
+            m_localFileInspector.OpenTarget(doc.root.target.as_ref(), gk_steps.as_ref());
+        } else if (!inspectPathsMatchGuikit(doc.path.as_ref(), m_localFileInspector.Path())) {
+            // Keep `doc.path` synchronized when `openDataFile(file, path)` or `goBack()` changed `doc.path`
+            if (doc.inspect_pending) {
+                doc.inspect_pending = false;
+            }
+        }
+    } else if (m_doc != nullptr) {
         InspectorDocument& doc = *m_doc;
         const keel::u64 target_gen = session.inspectTargetGeneration(doc.root);
         if (!doc.has_data || doc.synced_generation != target_gen) {
@@ -1135,6 +1291,107 @@ void InspectorView::render(
 
         const bool on_ws_root = isWorkspaceRoot();
         const bool is_data_file_doc = (m_doc != nullptr && m_doc->root.isDataFile());
+
+        if (use_local_file_inspector && m_doc != nullptr) {
+            InspectorDocument& doc = *m_doc;
+            const keel::StringRef ext = keel::path_extension(doc.root.target.as_ref());
+            const bool is_tabular_ext =
+                keel::ascii_equals_ignore_case(ext, ".csv") ||
+                keel::ascii_equals_ignore_case(ext, ".tsv") ||
+                keel::ascii_equals_ignore_case(ext, ".xls") ||
+                keel::ascii_equals_ignore_case(ext, ".xlsx");
+            const bool can_import_host = session.isConnected() &&
+                (session.isInspectableDataFile(doc.root.target.as_ref()) || is_tabular_ext);
+
+            guikit::inspector::InspectHostAction host_act{};
+            if (can_import_host) {
+                host_act.id = keel::String::from("load_to_workspace");
+                host_act.label = keel::String::from("Load to Workspace");
+                host_act.tooltip = keel::String::from("Import inspected data into the NumKit Workspace");
+                host_act.primary = true;
+            }
+
+            guikit::inspector::InspectorViewOptions gk_opts{};
+            gk_opts.showTitleBar = false;
+            gk_opts.showFullscreenButton = !opts.show_title_bar && opts.show_fullscreen_button;
+            gk_opts.showCloseButton = !opts.show_title_bar && opts.show_close_button;
+            gk_opts.isFullscreen = opts.is_fullscreen;
+            gk_opts.width = guikit::SizeMode::Stretch;
+            gk_opts.height = guikit::SizeMode::Stretch;
+            if (can_import_host) {
+                gk_opts.hostActions = keel::ArrayRef<guikit::inspector::InspectHostAction>(&host_act, 1u);
+                gk_opts.onHostAction = [this, &ui, &session, &doc, is_tabular_ext](
+                    const guikit::inspector::InspectActionContext& ctx
+                ) {
+                    if (ctx.actionId != "load_to_workspace" || !session.isConnected()) {
+                        return;
+                    }
+                    if (session.isInspectableDataFile(doc.root.target.as_ref())) {
+                        keel::Array<InspectStep> imp_path{};
+                        imp_path.reserve(ctx.path.size());
+                        for (keel::usize i = 0u; i < ctx.path.size(); ++i) {
+                            imp_path.push_back(fromGuikitInspectStep(ctx.path[i]));
+                        }
+                        triggerImportNodeToWorkspace(ui, session, doc.root, imp_path.as_ref());
+                        return;
+                    }
+                    if (is_tabular_ext) {
+                        const keel::StringRef stem = keel::path_stem(doc.root.target.as_ref());
+                        keel::String ident{};
+                        for (keel::usize i = 0u; i < stem.size(); ++i) {
+                            const char c = stem[i];
+                            const bool alnum = (c >= 'a' && c <= 'z') ||
+                                               (c >= 'A' && c <= 'Z') ||
+                                               (c >= '0' && c <= '9') ||
+                                               c == '_';
+                            ident.push_back(alnum ? c : '_');
+                        }
+                        if (ident.empty() || (ident[0] >= '0' && ident[0] <= '9')) {
+                            ident = keel::format("tbl_{}", ident);
+                        }
+                        keel::String escaped{};
+                        for (keel::usize i = 0u; i < doc.root.target.size(); ++i) {
+                            const char c = doc.root.target[i];
+                            if (c == '\'') {
+                                escaped.append("''");
+                            } else {
+                                escaped.push_back(c);
+                            }
+                        }
+                        const keel::String cmd = keel::format("{} = readtable('{}');", ident, escaped);
+                        keel::discard(session.eval(cmd.as_ref(), true));
+                        keel::discard(guikit::ShowToast(ui, {
+                            .title = "Loaded to Workspace",
+                            .message = ui.AllocString(
+                                ui.Format("Imported '{}' as '{}'", keel::path_basename(doc.root.target.as_ref()), ident)
+                            ),
+                            .variant = guikit::UiVariant::Success,
+                            .duration = 3.0f
+                        }));
+                    }
+                };
+            }
+            if (opts.on_toggle_fullscreen) {
+                gk_opts.onToggleFullscreen = [&opts]() { opts.on_toggle_fullscreen(); };
+            }
+            if (opts.on_close) {
+                gk_opts.onClose = [&opts]() { opts.on_close(); };
+            }
+            m_localFileInspector.Render(ui, m_localFileSource, gk_opts);
+            syncSignalSettingsFromLocalFileInspector();
+
+            // Mirror inner drill-down path onto `m_doc->path` so window titles and `canGoBack()` stay accurate
+            const auto gk_cur_path = m_localFileInspector.Path();
+            if (!inspectPathsMatchGuikit(m_doc->path.as_ref(), gk_cur_path)) {
+                m_doc->path.clear();
+                m_doc->path.reserve(gk_cur_path.size());
+                for (keel::usize i = 0u; i < gk_cur_path.size(); ++i) {
+                    m_doc->path.push_back(fromGuikitInspectStep(gk_cur_path[i]));
+                }
+                m_doc->path_input = formatInspectTargetTitle(m_doc->root, m_doc->path.as_ref());
+            }
+            return;
+        }
 
         // ── 2. Unified Inspector AddressBar (variables & file:// data/signal paths) ─
         if (auto nav_bar = guikit::Box(ui, {

@@ -19,6 +19,7 @@
 #include <keel/time.h>
 #include <keel/utf8.h>
 #include <numkit/ide/app_branding.hpp>
+#include <numkit/ide/engine_inspect_source.hpp>
 #include <numkit/ide/ide_app.hpp>
 #include <numkit/ide/views/modals/modal_surface_host.hpp>
 #include <guikit/plot.hpp>
@@ -11433,11 +11434,144 @@ int main() {
         }
     }
 
+    // ── Test 57: Direct engine-free guikit::inspector integration (Image / DICOM / CSV / offline MAT) ──
+    {
+        CHECK(InspectorView::canInspectLocalFile("scan.png"));
+        CHECK(InspectorView::canInspectLocalFile("ct_slice.dcm"));
+        CHECK(InspectorView::canInspectLocalFile("sheet.xlsx"));
+        CHECK(InspectorView::canInspectLocalFile("table.csv"));
+        CHECK(InspectorView::isBinaryLocalInspectableFile("scan.png"));
+        CHECK(InspectorView::isBinaryLocalInspectableFile("ct_slice.dcm"));
+        CHECK(InspectorView::isBinaryLocalInspectableFile("sheet.xlsx"));
+        CHECK(!InspectorView::isBinaryLocalInspectableFile("table.csv"));
+        CHECK(!InspectorView::canInspectLocalFile("script.m"));
+
+        const keel::String tmp_dir = keel::path_join(
+            keel::fs_temp_dir().value_or(keel::String::from(".")).as_ref(),
+            keel::format("nk_ide_gk_insp_{}", keel::monotonic_ms()).as_ref()
+        );
+        keel::discard(keel::fs_create_dirs(tmp_dir.as_ref()));
+
+        // Synthesize a valid 4x4 24-bit uncompressed BMP image on disk
+        const keel::String bmp_path = keel::path_join(tmp_dir.as_ref(), "probe_img.bmp");
+        {
+            keel::Array<keel::u8> bmp{};
+            bmp.resize(54u + 4u * 12u, 0u);
+            bmp[0u] = 'B';
+            bmp[1u] = 'M';
+            const keel::u32 fsz = 54u + 48u;
+            bmp[2u] = keel::as<keel::u8>(fsz & 0xFFu);
+            bmp[10u] = 54u; // pixel data offset
+            bmp[14u] = 40u; // BITMAPINFOHEADER size
+            bmp[18u] = 4u;  // width = 4
+            bmp[22u] = 4u;  // height = 4
+            bmp[26u] = 1u;  // planes = 1
+            bmp[28u] = 24u; // bpp = 24
+            for (keel::usize p = 54u; p < bmp.size(); p += 3u) {
+                bmp[p] = 40u;
+                bmp[p + 1u] = 140u;
+                bmp[p + 2u] = 220u;
+            }
+            CHECK(keel::fs_write_file(bmp_path.as_ref(), bmp.as_ref()).is_ok());
+        }
+
+        const keel::String csv_path = keel::path_join(tmp_dir.as_ref(), "sensors.csv");
+        CHECK(keel::fs_write_text(
+            csv_path.as_ref(),
+            "t,ch1,ch2\n0.0,1.25,-0.5\n0.1,2.50,0.75\n"
+        ).is_ok());
+
+        IdeApp l_app;
+        l_app.setWorkspaceMode(IdeSurfaceMode::ModalDialog);
+        CHECK(!l_app.session().isConnected());
+
+        guikit::TestDriver l_drv({1280.0f, 800.0f});
+        l_drv.Mount([&](guikit::Context& ui) {
+            l_app.render(ui, nullptr, "Headless Local Inspector");
+        }, 2u);
+
+        // `openFile` on binary image routes straight to `InspectorModal` (not `ScriptEditorPanel`) without an engine!
+        CHECK(l_app.openFile(bmp_path.as_ref()));
+        CHECK(l_app.inspectorModal().isOpen());
+        CHECK(pumpUntil(l_drv, l_app, [&]() {
+            const auto& snap = l_app.inspectorModal().view().localFileInspector().Snapshot();
+            return snap.ok &&
+                   snap.kind == guikit::inspector::InspectNodeKind::Image &&
+                   l_drv.Exists("Inspector \xE2\x80\x94 probe_img.bmp");
+        }, 5000ULL));
+
+        // `openDataFile` on `.csv` inspects tabular rows/columns directly via `guikit::inspector::TensorInspectorView`
+        l_app.openDataFile(csv_path.as_ref());
+        CHECK(pumpUntil(l_drv, l_app, [&]() {
+            const auto& snap = l_app.inspectorModal().view().localFileInspector().Snapshot();
+            return snap.ok &&
+                   (snap.kind == guikit::inspector::InspectNodeKind::Table ||
+                    snap.kind == guikit::inspector::InspectNodeKind::Tensor) &&
+                   l_drv.Exists("Inspector \xE2\x80\x94 sensors.csv");
+        }, 5000ULL));
+
+        // Connect live engine -> `"Load to Workspace"` host action imports `sensors.csv` as `sensors` table,
+        // and `EngineInspectSource` exposes live Workspace variables directly to `guikit::inspector::InspectorView`!
+        CHECK(l_app.startEngine(numkit_exe.as_ref()));
+        CHECK(pumpUntil(l_drv, l_app, [&]() {
+            return l_app.session().isConnected() && l_drv.Exists("Load to Workspace");
+        }, 8000ULL));
+        CHECK(l_drv.Click("Load to Workspace"));
+        CHECK(pumpUntil(l_drv, l_app, [&]() {
+            const auto ws = l_app.session().workspace();
+            for (keel::usize i = 0u; i < ws.size(); ++i) {
+                if (ws[i].name == "sensors") return true;
+            }
+            return false;
+        }, 8000ULL));
+
+        keel::discard(l_app.session().eval("GkMat = [10 20; 30 40]; GkStruct = struct('alpha', [1 2 3]);", true));
+        CHECK(pumpUntil(l_drv, l_app, [&]() { return !l_app.session().isBusy(); }, 8000ULL));
+
+        {
+            EngineInspectSource eng_src(l_app.session());
+            guikit::inspector::InspectorView gk_eng_view{};
+            gk_eng_view.OpenTarget("GkMat");
+
+            guikit::TestDriver gk_drv({960.0f, 640.0f});
+            gk_drv.Mount([&](guikit::Context& ui) {
+                if (eng_src.Pump()) {
+                    ui.RequestRepaint(1);
+                }
+                gk_eng_view.Render(ui, eng_src);
+            }, 2u);
+
+            CHECK(pumpUntil(gk_drv, l_app, [&]() {
+                return gk_eng_view.Snapshot().ok &&
+                       gk_eng_view.Snapshot().kind == guikit::inspector::InspectNodeKind::Tensor &&
+                       gk_drv.ContainsText("40");
+            }, 8000ULL));
+
+            keel::String mut_err{};
+            guikit::inspector::InspectSliceSpec def_slice{};
+            CHECK(eng_src.CommitTensorCell("GkMat", {}, def_slice, 1u, 1u, "99", mut_err));
+            CHECK(pumpUntil(gk_drv, l_app, [&]() {
+                return gk_drv.ContainsText("99");
+            }, 8000ULL));
+
+            gk_eng_view.OpenTarget("GkStruct");
+            CHECK(pumpUntil(gk_drv, l_app, [&]() {
+                return gk_eng_view.Snapshot().ok &&
+                       gk_eng_view.Snapshot().kind == guikit::inspector::InspectNodeKind::Container &&
+                       gk_drv.ContainsText("alpha");
+            }, 8000ULL));
+        }
+
+        l_app.inspectorModal().close();
+        l_app.session().stop();
+        keel::discard(keel::fs_remove_all(tmp_dir.as_ref()));
+    }
+
     CHECK(keel::validate_heap());
     CHECK(keel::memory_stats().violation_count == 0u);
 
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 56 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 57 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

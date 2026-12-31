@@ -4,6 +4,7 @@
 #include <guikit/overlays/toast.hpp>
 #include <keel/format.h>
 #include <keel/fs.h>
+#include <numkit/ide/views/widgets/inspector_view.hpp>
 
 namespace numkit::ide {
 
@@ -32,6 +33,67 @@ namespace {
     return {};
 }
 
+[[nodiscard]] keel::StringRef localInspectBadgeForExt(keel::StringRef ext) noexcept {
+    if (keel::ascii_equals_ignore_case(ext, ".png")) return "PNG";
+    if (keel::ascii_equals_ignore_case(ext, ".jpg") || keel::ascii_equals_ignore_case(ext, ".jpeg")) return "JPG";
+    if (keel::ascii_equals_ignore_case(ext, ".webp")) return "WEBP";
+    if (keel::ascii_equals_ignore_case(ext, ".tif") || keel::ascii_equals_ignore_case(ext, ".tiff")) return "TIFF";
+    if (keel::ascii_equals_ignore_case(ext, ".bmp")) return "BMP";
+    if (keel::ascii_equals_ignore_case(ext, ".gif")) return "GIF";
+    if (keel::ascii_equals_ignore_case(ext, ".tga")) return "TGA";
+    if (keel::ascii_equals_ignore_case(ext, ".pnm") ||
+        keel::ascii_equals_ignore_case(ext, ".pgm") ||
+        keel::ascii_equals_ignore_case(ext, ".ppm") ||
+        keel::ascii_equals_ignore_case(ext, ".pbm")) return "PNM";
+    if (keel::ascii_equals_ignore_case(ext, ".dcm") ||
+        keel::ascii_equals_ignore_case(ext, ".dicom") ||
+        keel::ascii_equals_ignore_case(ext, ".ima")) return "DICOM";
+    if (keel::ascii_equals_ignore_case(ext, ".xlsx") || keel::ascii_equals_ignore_case(ext, ".xls")) return "XLS";
+    if (keel::ascii_equals_ignore_case(ext, ".mat")) return "MAT";
+    if (keel::ascii_equals_ignore_case(ext, ".h5") ||
+        keel::ascii_equals_ignore_case(ext, ".hdf5") ||
+        keel::ascii_equals_ignore_case(ext, ".he5")) return "HDF5";
+    if (keel::ascii_equals_ignore_case(ext, ".nde")) return "NDE";
+    if (keel::ascii_equals_ignore_case(ext, ".wav") ||
+        keel::ascii_equals_ignore_case(ext, ".w64") ||
+        keel::ascii_equals_ignore_case(ext, ".rf64") ||
+        keel::ascii_equals_ignore_case(ext, ".bw64")) return "WAV";
+    if (keel::ascii_equals_ignore_case(ext, ".flac")) return "FLAC";
+    if (keel::ascii_equals_ignore_case(ext, ".mp3")) return "MP3";
+    if (keel::ascii_equals_ignore_case(ext, ".aiff") || keel::ascii_equals_ignore_case(ext, ".aif")) return "AIFF";
+    if (keel::ascii_equals_ignore_case(ext, ".caf")) return "CAF";
+    if (keel::ascii_equals_ignore_case(ext, ".au")) return "AU";
+    return "DATA";
+}
+
+[[nodiscard]] guikit::Icon localInspectIconForExt(keel::StringRef ext) noexcept {
+    if (keel::ascii_equals_ignore_case(ext, ".wav") ||
+        keel::ascii_equals_ignore_case(ext, ".flac") ||
+        keel::ascii_equals_ignore_case(ext, ".mp3") ||
+        keel::ascii_equals_ignore_case(ext, ".aiff") ||
+        keel::ascii_equals_ignore_case(ext, ".aif") ||
+        keel::ascii_equals_ignore_case(ext, ".caf") ||
+        keel::ascii_equals_ignore_case(ext, ".w64") ||
+        keel::ascii_equals_ignore_case(ext, ".au")) {
+        return guikit::Icon::LineChart();
+    }
+    if (keel::ascii_equals_ignore_case(ext, ".png") ||
+        keel::ascii_equals_ignore_case(ext, ".jpg") ||
+        keel::ascii_equals_ignore_case(ext, ".jpeg") ||
+        keel::ascii_equals_ignore_case(ext, ".webp") ||
+        keel::ascii_equals_ignore_case(ext, ".tif") ||
+        keel::ascii_equals_ignore_case(ext, ".tiff") ||
+        keel::ascii_equals_ignore_case(ext, ".bmp") ||
+        keel::ascii_equals_ignore_case(ext, ".gif") ||
+        keel::ascii_equals_ignore_case(ext, ".tga") ||
+        keel::ascii_equals_ignore_case(ext, ".dcm") ||
+        keel::ascii_equals_ignore_case(ext, ".dicom") ||
+        keel::ascii_equals_ignore_case(ext, ".ima")) {
+        return guikit::Icon::Eye();
+    }
+    return guikit::Icon::Table();
+}
+
 [[nodiscard]] keel::usize numkitTypeGroupBucket(
     const EngineSession& session,
     keel::StringRef name,
@@ -40,7 +102,7 @@ namespace {
     if (is_dir) return 0u;
     const keel::StringRef ext = keel::path_extension(name);
     if (keel::ascii_equals_ignore_case(ext, ".m") || keel::ascii_equals_ignore_case(ext, ".nk")) return 1u;
-    if (session.isInspectableDataFile(ext)) return 2u;
+    if (session.isInspectableDataFile(ext) || InspectorView::isBinaryLocalInspectableFile(ext)) return 2u;
     if (keel::ascii_equals_ignore_case(ext, ".csv") ||
         keel::ascii_equals_ignore_case(ext, ".json") ||
         keel::ascii_equals_ignore_case(ext, ".txt") ||
@@ -211,6 +273,15 @@ void FilesystemTreeWidget::render(
             v.typeLabel = fmt->type_label.as_ref();
             return v;
         }
+        if (InspectorView::isBinaryLocalInspectableFile(ext)) {
+            v.icon = localInspectIconForExt(ext);
+            const keel::StringRef b = localInspectBadgeForExt(ext);
+            if (!show_type_col) {
+                v.badge = b;
+            }
+            v.typeLabel = b;
+            return v;
+        }
         if (!show_type_col) {
             v.badge = scriptOrTextBadge(ext);
         }
@@ -232,7 +303,7 @@ void FilesystemTreeWidget::render(
     };
 
     auto onActivateFn = [&session, &pending](keel::StringRef full_path, keel::StringRef ext) -> bool {
-        if (session.isInspectableDataFile(ext)) {
+        if (session.isInspectableDataFile(ext) || InspectorView::isBinaryLocalInspectableFile(ext)) {
             pending.kind = DeferredSearchPathAction::Kind::OpenFile;
             pending.path = keel::String::from(full_path);
             return true;
@@ -324,6 +395,14 @@ void FilesystemTreeWidget::render(
                     .disabled = !session.isConnected()
                 })) {
                     pending.kind = DeferredSearchPathAction::Kind::LoadDataFileToWorkspace;
+                    pending.path = keel::String::from(full_path);
+                }
+            } else if (InspectorView::isBinaryLocalInspectableFile(ext)) {
+                if (menu.Item("Open in Inspector", {
+                    .shortcut = "Enter",
+                    .icon = localInspectIconForExt(ext)
+                })) {
+                    pending.kind = DeferredSearchPathAction::Kind::OpenFile;
                     pending.path = keel::String::from(full_path);
                 }
             }
