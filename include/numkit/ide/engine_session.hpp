@@ -78,6 +78,10 @@ public:
     /// Connects as an auxiliary IPC client to an already-running `numkit` multi-client endpoint.
     [[nodiscard]] keel::Result<void> connect(keel::StringRef endpoint, WakeFn ui_wake = {});
 
+    /// Starts an owned in-process engine session over a pre-connected `IpcChannel::create_pair()` end,
+    /// performing the full workspace/figures/cwd/search-path handshake and sending `ShutdownReq` on `stop()`.
+    [[nodiscard]] keel::Result<void> startOwnedChannel(keel::ipc::IpcChannel channel, WakeFn ui_wake = {});
+
     /// Attaches an already-connected `IpcChannel` (primarily for deterministic channel-pair tests).
     void attachChannel(keel::ipc::IpcChannel channel, WakeFn ui_wake = {});
 

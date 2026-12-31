@@ -42,6 +42,17 @@ public:
     IdeApp(const IdeApp&) = delete;
     IdeApp& operator=(const IdeApp&) = delete;
 
+    using InProcessEngineStarter = keel::Function<bool(EngineSession& session, EngineSession::WakeFn ui_wake)>;
+
+    /// Configures an in-process engine starter invoked by `startEngine()` and all `"Restart Engine"` UI actions.
+    void setInProcessEngineStarter(InProcessEngineStarter starter) {
+        m_inProcessStarter = keel::move(starter);
+    }
+
+    /// Configures embedded shell mode (hides window TitleBar and forces in-window modals/dialogs without OS child processes).
+    void setEmbeddedInHostShell(bool embedded) noexcept;
+    [[nodiscard]] bool isEmbeddedInHostShell() const noexcept { return m_embeddedInHostShell; }
+
     /// Discovers/spawns `numkit --ide-connect` using `explicit_exe` hint and `ui_wake` callback.
     [[nodiscard]] bool startEngine(
         keel::StringRef explicit_exe = {},
@@ -323,6 +334,8 @@ private:
     guikit::FileClipboardData m_fsClipboard{};
     mutable keel::Mutex m_wakeMutex{};
     EngineSession::WakeFn m_savedWake{};
+    InProcessEngineStarter m_inProcessStarter{};
+    bool m_embeddedInHostShell = false;
     keel::String m_exeHint{};
     keel::Array<keel::ChildProcess> m_workspaceChildren{};
     keel::Array<keel::ChildProcess> m_figuresChildren{};

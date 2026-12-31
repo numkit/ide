@@ -652,6 +652,17 @@ bool IdeApp::saveSessionState(const guikit::MainWindow* window) {
 }
 
 void IdeApp::applyPendingTheme(guikit::Context& ui, guikit::MainWindow* window) {
+    if (m_embeddedInHostShell) {
+        m_themePreset = ui.GetTheme().preset;
+        m_syntaxPreset = ui.GetTheme().syntaxPreset;
+        m_themeInitialized = true;
+        m_syntaxInitialized = true;
+        m_pendingThemeApply = false;
+        m_pendingSyntaxApply = false;
+        m_pendingUiScaleApply = false;
+        return;
+    }
+
     if (!m_themeInitialized && !m_pendingThemeApply) {
         m_themePreset = (window != nullptr)
             ? window->GetShellThemePreset()
@@ -715,12 +726,25 @@ void IdeApp::triggerUiWake() noexcept {
     }
 }
 
+void IdeApp::setEmbeddedInHostShell(bool embedded) noexcept {
+    m_embeddedInHostShell = embedded;
+    if (embedded) {
+        m_caps.companion_windows = false;
+        m_caps.window_close = false;
+        m_caps.native_file_dialogs = false;
+        m_caps.file_manager_reveal = false;
+        if (m_companion.isRunning()) {
+            m_companion.stop();
+        }
+    }
+}
+
 void IdeApp::ensureCompanionServerStarted() {
     auto wake_fn = [this]() {
         triggerUiWake();
     };
     m_fsWatcher.set_wake_callback(wake_fn);
-    if (!m_caps.companion_windows) {
+    if (!m_caps.companion_windows || m_embeddedInHostShell) {
         if (m_companion.isRunning()) {
             m_companion.stop();
         }
@@ -989,8 +1013,13 @@ bool IdeApp::startEngine(keel::StringRef explicit_exe, EngineSession::WakeFn ui_
             triggerUiWake();
         };
     }
-    auto res = m_session.start(m_exeHint.as_ref(), keel::move(wake_copy));
-    if (res.is_ok()) {
+    bool started_ok = false;
+    if (m_inProcessStarter) {
+        started_ok = m_inProcessStarter(m_session, keel::move(wake_copy));
+    } else {
+        started_ok = m_session.start(m_exeHint.as_ref(), keel::move(wake_copy)).is_ok();
+    }
+    if (started_ok) {
         m_lastHandledRaiseSerial = 0u;
         m_lastKnownFigureCount = 0u;
         m_figuresModal.view().clear();
@@ -1000,7 +1029,7 @@ bool IdeApp::startEngine(keel::StringRef explicit_exe, EngineSession::WakeFn ui_
             pushCompanionStateToClient(0u);
         }
     }
-    return res.is_ok();
+    return started_ok;
 }
 
 void IdeApp::reapFinishedCompanions() noexcept {
@@ -2481,6 +2510,12 @@ void IdeApp::render(
     keel::discard(backend_summary);
     m_activeWindow = window;
     m_caps = IdeHostCapabilities::detect(ui, window);
+    if (m_embeddedInHostShell) {
+        m_caps.companion_windows = false;
+        m_caps.window_close = false;
+        m_caps.native_file_dialogs = false;
+        m_caps.file_manager_reveal = false;
+    }
     if (!m_caps.companion_windows && m_companion.isRunning()) {
         m_companion.stop();
     }
@@ -2640,11 +2675,13 @@ void IdeApp::render(
         const ScriptDocument* active_doc = m_editor.activeDocument();
 
         // ── 1. Window Title Bar (CSD) ───────────────────────────────────────
-        m_titleBar.render(ui, window, TitleBarParams{
-            .window_title = "NumKit IDE",
-            .active_document_title = (active_doc != nullptr) ? active_doc->title.as_ref() : keel::StringRef{},
-            .active_document_dirty = (active_doc != nullptr) && active_doc->isDirty()
-        });
+        if (!m_embeddedInHostShell) {
+            m_titleBar.render(ui, window, TitleBarParams{
+                .window_title = "NumKit IDE",
+                .active_document_title = (active_doc != nullptr) ? active_doc->title.as_ref() : keel::StringRef{},
+                .active_document_dirty = (active_doc != nullptr) && active_doc->isDirty()
+            });
+        }
 
         // ── 2. Unified Top IDE Toolbar ──────────────────────────────────────
         const bool has_active_doc = (active_doc != nullptr);

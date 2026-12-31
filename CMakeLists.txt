@@ -89,15 +89,21 @@ foreach(_dep_spec IN ITEMS
 endforeach()
 
 # ── 2. GuiKit Core, Text & Native Backends (text must precede native!) ──────
-foreach(_gk_spec IN ITEMS
+set(_NUMKIT_IDE_GK_SPECS
     "guikit|guikit::core|../../../guikit/bundle/guikit|../../guikit/bundle/guikit|../../guikit/guikit|https://github.com/guikit/guikit.git|3b44c3116e8f547ac742320bef49dbc1ed452fd0"
     "guikit_text|guikit::text|../../../guikit/bundle/text|../../guikit/bundle/text|../../guikit/text|https://github.com/guikit/text.git|71d75663344fefc41d72f0576abc63491c8d6676"
     "guikit_plot|guikit::plot|../../../guikit/bundle/plot|../../guikit/bundle/plot|../../guikit/plot|https://github.com/guikit/plot.git|d57041cc8adbf221a89225fbc3c125b44f742e4c"
     "guikit_signal|guikit::signal|../../../guikit/bundle/signal|../../guikit/bundle/signal|../../guikit/signal|https://github.com/guikit/signal.git|b530e2296ffba94aff6efb2073242fb1bbf611f5"
-    "guikit_gl|guikit::gl|../../../guikit/bundle/gl|../../guikit/bundle/gl|../../guikit/gl|https://github.com/guikit/gl.git|58d229061d1336456378fa03b5988af058cf96b3"
-    "guikit_native|guikit::native|../../../guikit/bundle/native|../../guikit/bundle/native|../../guikit/native|https://github.com/guikit/native.git|ba74b906592fb3498abab40dfa9235f20536fc1b"
-    "guikit_webview|guikit::webview|../../../guikit/bundle/webview|../../guikit/bundle/webview|../../guikit/webview|https://github.com/guikit/webview.git|9ce8f2839afff4f7eb683d8bff47054e39f15551"
 )
+if(NUMKIT_IDE_BUILD_APP)
+    list(APPEND _NUMKIT_IDE_GK_SPECS
+        "guikit_gl|guikit::gl|../../../guikit/bundle/gl|../../guikit/bundle/gl|../../guikit/gl|https://github.com/guikit/gl.git|58d229061d1336456378fa03b5988af058cf96b3"
+        "guikit_native|guikit::native|../../../guikit/bundle/native|../../guikit/bundle/native|../../guikit/native|https://github.com/guikit/native.git|ba74b906592fb3498abab40dfa9235f20536fc1b"
+        "guikit_webview|guikit::webview|../../../guikit/bundle/webview|../../guikit/bundle/webview|../../guikit/webview|https://github.com/guikit/webview.git|9ce8f2839afff4f7eb683d8bff47054e39f15551"
+    )
+endif()
+
+foreach(_gk_spec IN LISTS _NUMKIT_IDE_GK_SPECS)
     string(REPLACE "|" ";" _parts "${_gk_spec}")
     list(GET _parts 0 _name)
     list(GET _parts 1 _target)

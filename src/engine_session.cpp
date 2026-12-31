@@ -559,6 +559,65 @@ keel::Result<void> EngineSession::connect(keel::StringRef endpoint, WakeFn ui_wa
     return {};
 }
 
+keel::Result<void> EngineSession::startOwnedChannel(keel::ipc::IpcChannel channel, WakeFn ui_wake) {
+    const bool is_restart = m_hasStartedOnce;
+    stop();
+
+    if (!channel.is_open()) {
+        m_lastError = keel::String::from("In-process IPC channel is closed");
+        if (is_restart) {
+            m_console.AppendError(m_lastError.as_ref());
+        }
+        return keel::Error{keel::ErrorCode::InvalidArgument, 0};
+    }
+
+    m_isolatedWorkerVfs = false;
+    m_ownsEngine = true;
+    m_hasStartedOnce = true;
+    m_workspace.clear();
+    m_figures.clear();
+    m_pushedFigureViews.clear();
+    m_receivedPushSeq = 0u;
+    m_pendingAckPushSeq = 0u;
+    m_currentFigureId = -1;
+    m_figureRaiseSerial = 0u;
+    m_raisedFigureId = -1;
+    m_raisedForceShow = false;
+    m_figureListLoaded = false;
+    m_awaitFigureListReqId = 0u;
+    ++m_workspaceGen;
+    ++m_figureListRev;
+    ++m_debugRev;
+
+    attachChannel(keel::move(channel), keel::move(ui_wake));
+
+    if (is_restart) {
+        m_console.AppendInfo("Engine restarted and connected (in-process).");
+    }
+
+    if (!m_cwd.empty() && keel::fs_is_dir(m_cwd.as_ref())) {
+        keel::discard(setCwd(m_cwd.as_ref()));
+    } else {
+        keel::discard(requestCwd());
+    }
+    if (!m_userSearchPaths.empty()) {
+        ModifySearchPathRequest sp_req;
+        sp_req.op = SearchPathOp::ReplaceAll;
+        sp_req.paths.reserve(m_userSearchPaths.size());
+        for (keel::usize i = 0u; i < m_userSearchPaths.size(); ++i) {
+            sp_req.paths.push_back(m_userSearchPaths[i].clone());
+        }
+        if (auto f = encode_modify_search_path_req(nextReqId(), sp_req); f.is_ok()) {
+            keel::discard(m_channel.send(f.value()));
+        }
+    } else {
+        keel::discard(requestSearchPaths());
+    }
+    keel::discard(refreshWorkspace());
+    keel::discard(awaitFreshFigureList());
+    return {};
+}
+
 namespace {
 
 [[nodiscard]] EvalResponse cloneEvalResponse(const EvalResponse& src) {
