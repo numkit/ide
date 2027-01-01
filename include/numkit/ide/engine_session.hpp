@@ -256,6 +256,8 @@ public:
     /// @return True if the last figure raise should surface even when auto-open is disabled.
     [[nodiscard]] bool raisedFigureForceShow() const noexcept { return m_raisedForceShow; }
 
+    /// Returns true if `path` contains a `.numkit` directory segment.
+    [[nodiscard]] static bool isPackageTreePath(keel::StringRef path) noexcept;
     /// Returns true when the connected engine runs inside an isolated sandbox VFS (e.g. Web Worker).
     [[nodiscard]] bool usesIsolatedWorkerVfs() const noexcept { return m_isolatedWorkerVfs; }
     /// Enables or disables incremental VFS delta sync over NKIP (primarily for Web Worker or isolated-directory tests).
@@ -263,7 +265,7 @@ public:
     /// Captures and pushes any local VFS deltas to the isolated worker immediately.
     void syncLocalVfsToWorker(bool include_packages = false);
     /// Notifies the session that the local VFS tree changed (pushes deltas if connected and bumps `vfsRevision()`).
-    void notifyLocalVfsMutated(bool include_packages = false);
+    void notifyLocalVfsMutated(bool include_packages = false, keel::StringRef mutated_path_hint = {});
     [[nodiscard]] const WireNkUiTree& nkUiTree() const noexcept { return m_nkUiTree; }
     [[nodiscard]] keel::u64 nkUiTreeRevision() const noexcept { return m_nkUiTreeRev; }
     [[nodiscard]] bool isNkUiActive() const noexcept { return m_connected && m_nkUiTree.active; }
@@ -392,6 +394,7 @@ private:
     keel::u64 m_dataFileWatchGen = 1u;
     mutable keel::Array<DataFileStatProbeEntry> m_dataFileProbes{};
     bool m_isolatedWorkerVfs = false;
+    bool m_pendingPackageVfsSync = false;
     VfsSyncTracker m_vfsTracker{};
     keel::u64 m_evalErrorRev = 0u;
     keel::u64 m_scriptErrorSeq = 0u;

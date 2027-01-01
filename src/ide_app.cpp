@@ -310,7 +310,7 @@ keel::u64 IdeApp::computeSessionDirtyHash() const noexcept {
         m_showTerminal,
         m_session.cwd(),
         m_session.configuredSearchPaths().size(),
-        m_session.searchPathRevision(),
+        m_session.configuredSearchPathRevision(),
         m_toolbar.workingDirBar().historyRevision(),
         m_layout.PersistentRevision(),
         m_editor.activeIndex()
@@ -483,6 +483,8 @@ void IdeApp::applySessionState(const IdeSessionState& state) {
     m_filesystemModal.tree().setShowType(state.filesystem_settings.show_type);
     m_filesystemModal.tree().setShowSize(state.filesystem_settings.show_size);
     m_filesystemModal.tree().setShowHiddenFiles(state.filesystem_settings.show_hidden_files);
+    m_filesystem.setShowHiddenFiles(state.filesystem_settings.show_hidden_files);
+    m_lastSyncedShowHiddenFiles = state.filesystem_settings.show_hidden_files;
     m_filesystemModal.tree().setSortKey(state.filesystem_settings.sort_key);
     m_filesystemModal.tree().setSortAscending(state.filesystem_settings.sort_ascending);
     m_filesystemModal.tree().setGroupMode(state.filesystem_settings.group_mode);
@@ -493,22 +495,77 @@ void IdeApp::applySessionState(const IdeSessionState& state) {
     m_terminal.setAutoExecuteOnPaste(state.terminal_auto_execute_paste);
     m_terminalModal.view().console().setAutoExecuteOnPaste(state.terminal_auto_execute_paste);
 
+    keel::String legacy_home_base = m_hasExplicitVfsRootBoundary
+        ? m_explicitVfsRootBoundary.clone()
+        : (keel::fs_home_dir().is_ok() ? keel::path_normalize(keel::fs_home_dir().value().as_ref()) : keel::String{});
+    keel::String legacy_proj_dir = !legacy_home_base.empty()
+        ? keel::path_normalize(keel::path_join(legacy_home_base.as_ref(), "projects").as_ref())
+        : keel::String{};
+    auto migrateLegacyWorkspacePath = [&legacy_proj_dir](keel::StringRef raw) -> keel::String {
+        if (raw.empty()) {
+            return {};
+        }
+        if (!legacy_proj_dir.empty() && !keel::fs_exists(raw) &&
+            (raw == "/workspace" || raw.starts_with("/workspace/"))) {
+            if (raw == "/workspace") {
+                return legacy_proj_dir.clone();
+            }
+            return keel::path_normalize(keel::path_join(legacy_proj_dir.as_ref(), raw.substr(11u)).as_ref());
+        }
+        return keel::String::from(raw);
+    };
+
     if (!state.recent_working_dirs.empty()) {
-        m_toolbar.workingDirBar().setRecentDirectories(state.recent_working_dirs.as_ref());
+        keel::Array<keel::String> migrated_recent;
+        migrated_recent.reserve(state.recent_working_dirs.size());
+        for (keel::usize i = 0u; i < state.recent_working_dirs.size(); ++i) {
+            migrated_recent.push_back(migrateLegacyWorkspacePath(state.recent_working_dirs[i].as_ref()));
+        }
+        m_toolbar.workingDirBar().setRecentDirectories(migrated_recent.as_ref());
     }
 
-    if (!state.working_directory.empty() && keel::fs_is_dir(state.working_directory.as_ref())) {
-        m_session.setInitialCwd(state.working_directory.as_ref());
+    keel::String restored_cwd = migrateLegacyWorkspacePath(state.working_directory.as_ref());
+    if (!restored_cwd.empty() && !keel::fs_is_dir(restored_cwd.as_ref()) &&
+        !legacy_proj_dir.empty() &&
+        (state.working_directory.as_ref() == "/workspace" ||
+         state.working_directory.as_ref().starts_with("/workspace/")) &&
+        keel::fs_is_dir(legacy_proj_dir.as_ref())) {
+        restored_cwd = legacy_proj_dir.clone();
+    }
+
+    if (!restored_cwd.empty() && keel::fs_is_dir(restored_cwd.as_ref())) {
+        m_session.setInitialCwd(restored_cwd.as_ref());
         if (m_session.isConnected()) {
-            keel::discard(m_session.setCwd(state.working_directory.as_ref()));
+            keel::discard(m_session.setCwd(restored_cwd.as_ref()));
         }
         m_filesystem.refresh();
     }
 
-    m_session.setConfiguredSearchPaths(state.search_paths.as_ref());
+    keel::Array<keel::String> migrated_search_paths;
+    migrated_search_paths.reserve(state.search_paths.size());
+    for (keel::usize i = 0u; i < state.search_paths.size(); ++i) {
+        migrated_search_paths.push_back(migrateLegacyWorkspacePath(state.search_paths[i].as_ref()));
+    }
+    m_session.setConfiguredSearchPaths(migrated_search_paths.as_ref());
 
-    m_editor.importSavedBreakpoints(state.breakpoints.as_ref());
-    keel::discard(m_editor.restoreSavedFiles(state.open_files.as_ref(), state.active_file.as_ref()));
+    keel::Array<IdeSavedBreakpointFile> migrated_bps;
+    migrated_bps.reserve(state.breakpoints.size());
+    for (keel::usize i = 0u; i < state.breakpoints.size(); ++i) {
+        IdeSavedBreakpointFile bp = state.breakpoints[i].clone();
+        bp.path = migrateLegacyWorkspacePath(bp.path.as_ref());
+        migrated_bps.push_back(keel::move(bp));
+    }
+    m_editor.importSavedBreakpoints(migrated_bps.as_ref());
+
+    keel::Array<IdeSavedOpenFile> migrated_open;
+    migrated_open.reserve(state.open_files.size());
+    for (keel::usize i = 0u; i < state.open_files.size(); ++i) {
+        IdeSavedOpenFile of = state.open_files[i].clone();
+        of.path = migrateLegacyWorkspacePath(of.path.as_ref());
+        migrated_open.push_back(keel::move(of));
+    }
+    const keel::String migrated_active = migrateLegacyWorkspacePath(state.active_file.as_ref());
+    keel::discard(m_editor.restoreSavedFiles(migrated_open.as_ref(), migrated_active.as_ref()));
 
     const auto docs = m_editor.documents();
     const keel::String migrated_layout = migrateIdeDockLayoutTokens(state.dock_layout.as_ref());
@@ -2210,18 +2267,60 @@ void IdeApp::renderCloseConfirmModal(guikit::Context& ui, guikit::MainWindow* wi
     }
 }
 
+void IdeApp::setVirtualFsRootBoundary(keel::StringRef root_boundary) {
+    if (root_boundary.empty()) {
+        m_explicitVfsRootBoundary.clear();
+        m_hasExplicitVfsRootBoundary = false;
+    } else {
+        m_explicitVfsRootBoundary = guikit::NormalizePathOrExpandTilde(root_boundary);
+        m_hasExplicitVfsRootBoundary = !m_explicitVfsRootBoundary.empty();
+    }
+}
+
+keel::String IdeApp::effectiveVirtualFsRootBoundary() const {
+    if (m_hasExplicitVfsRootBoundary) {
+        return m_explicitVfsRootBoundary.clone();
+    }
+    if (m_caps.host_folder_navigation) {
+        return {};
+    }
+    if (auto hd = keel::fs_home_dir(); hd.is_ok() && !hd.value().empty()) {
+        keel::String norm = keel::path_normalize(hd.value().as_ref());
+        if (!norm.empty() && norm.as_ref() != "/") {
+            return norm;
+        }
+    }
+    return {};
+}
+
 void IdeApp::importFilesIntoDirectory(guikit::Context& ui, keel::StringRef target_dir) {
+    const keel::String boundary = effectiveVirtualFsRootBoundary();
+    auto resolveDefaultProjectsDir = [&]() -> keel::String {
+        const keel::String base = !boundary.empty()
+            ? boundary.clone()
+            : (keel::fs_home_dir().is_ok() ? keel::path_normalize(keel::fs_home_dir().value().as_ref()) : keel::String{});
+        if (!base.empty()) {
+            keel::String proj = keel::path_normalize(keel::path_join(base.as_ref(), "projects").as_ref());
+            if (keel::fs_is_dir(proj.as_ref())) {
+                return proj;
+            }
+            if (keel::fs_is_dir(base.as_ref())) {
+                return base.clone();
+            }
+        }
+        if (keel::fs_is_dir("/examples") && guikit::IsPathWithinBoundary("/examples", boundary.as_ref())) {
+            return keel::String::from("/examples");
+        }
+        return !boundary.empty() ? boundary.clone() : keel::String::from("/");
+    };
+
     keel::String dest;
     if (!target_dir.empty()) {
-        dest = keel::path_normalize(target_dir);
+        dest = guikit::ClampPathToBoundary(target_dir, boundary.as_ref());
     } else if (!m_session.cwd().empty()) {
-        dest = keel::path_normalize(m_session.cwd());
-    } else if (keel::fs_is_dir("/workspace")) {
-        dest = keel::String::from("/workspace");
-    } else if (keel::fs_is_dir("/examples")) {
-        dest = keel::String::from("/examples");
+        dest = guikit::ClampPathToBoundary(m_session.cwd(), boundary.as_ref());
     } else {
-        dest = keel::String::from("/");
+        dest = resolveDefaultProjectsDir();
     }
 
     const keel::String all_data_pat = m_session.buildDataFormatsWildcardPattern();
@@ -2296,11 +2395,21 @@ void IdeApp::handleDroppedHostFiles(guikit::Context& ui) {
     }
 
     if (m_caps.virtual_file_transfer) {
+        const keel::String boundary = effectiveVirtualFsRootBoundary();
+        const keel::String home_base = !boundary.empty()
+            ? boundary.clone()
+            : (keel::fs_home_dir().is_ok()
+                ? keel::path_normalize(keel::fs_home_dir().value().as_ref())
+                : keel::String::from("/home/user"));
+        const keel::String proj_fallback = keel::path_normalize(keel::path_join(home_base.as_ref(), "projects").as_ref());
         const keel::String dest_dir = !m_session.cwd().empty()
-            ? keel::path_normalize(m_session.cwd())
-            : (keel::fs_is_dir("/workspace")
-                ? keel::String::from("/workspace")
-                : (keel::fs_is_dir("/examples") ? keel::String::from("/examples") : keel::String::from("/")));
+            ? guikit::ClampPathToBoundary(m_session.cwd(), boundary.as_ref())
+            : (keel::fs_is_dir(proj_fallback.as_ref())
+                ? proj_fallback.clone()
+                : (keel::fs_is_dir(home_base.as_ref()) ? home_base.clone() : keel::String::from("/")));
+        const keel::String staging_dir = keel::path_normalize(
+            keel::path_join(home_base.as_ref(), ".numkit", ".staging").as_ref()
+        );
         keel::discard(keel::fs_create_dirs(dest_dir.as_ref()));
         keel::String first_imported{};
         keel::String first_nkpkg{};
@@ -2311,7 +2420,7 @@ void IdeApp::handleDroppedHostFiles(guikit::Context& ui) {
                 continue;
             }
             const bool is_nkpkg = keel::ascii_equals_ignore_case(keel::path_extension(base), ".nkpkg");
-            const keel::String target_folder = is_nkpkg ? keel::String::from("/packages/.staging") : dest_dir.clone();
+            const keel::String target_folder = is_nkpkg ? staging_dir.clone() : dest_dir.clone();
             keel::discard(keel::fs_create_dirs(target_folder.as_ref()));
             const keel::String dst = keel::path_normalize(keel::path_join(target_folder.as_ref(), base).as_ref());
             if (keel::fs_copy_file(src, dst.as_ref()).is_ok()) {
@@ -2520,6 +2629,49 @@ void IdeApp::render(
     }
     if (!m_caps.companion_windows && m_companion.isRunning()) {
         m_companion.stop();
+    }
+    if (m_filesystem.showHiddenFiles() != m_lastSyncedShowHiddenFiles) {
+        m_lastSyncedShowHiddenFiles = m_filesystem.showHiddenFiles();
+        m_filesystemModal.tree().setShowHiddenFiles(m_lastSyncedShowHiddenFiles);
+    } else if (m_filesystemModal.tree().showHiddenFiles() != m_lastSyncedShowHiddenFiles) {
+        m_lastSyncedShowHiddenFiles = m_filesystemModal.tree().showHiddenFiles();
+        m_filesystem.setShowHiddenFiles(m_lastSyncedShowHiddenFiles);
+    }
+    const keel::String vfs_root_boundary = effectiveVirtualFsRootBoundary();
+    m_toolbar.workingDirBar().setRootBoundary(vfs_root_boundary.as_ref());
+    m_toolbar.workingDirBar().setShowHiddenFiles(m_lastSyncedShowHiddenFiles);
+    m_filesystem.tree().setRootBoundary(vfs_root_boundary.as_ref());
+    m_filesystemModal.tree().setRootBoundary(vfs_root_boundary.as_ref());
+    ui.SetVirtualFsRootBoundary(vfs_root_boundary.as_ref());
+    ui.SetVirtualFsShowHiddenFiles(m_lastSyncedShowHiddenFiles);
+    if (window != nullptr) {
+        window->SetVirtualFsRootBoundary(vfs_root_boundary.as_ref());
+    }
+    if (!vfs_root_boundary.empty() && !m_session.cwd().empty()) {
+        if (guikit::IsPathWithinBoundary(m_session.cwd(), vfs_root_boundary.as_ref())) {
+            m_hasCompletedInitialVfsClamp = true;
+            m_lastClampedBoundary.clear();
+        } else {
+            const keel::String proj_dir = keel::path_normalize(
+                keel::path_join(vfs_root_boundary.as_ref(), "projects").as_ref()
+            );
+            const keel::String clamped_cwd = (!m_hasCompletedInitialVfsClamp && keel::fs_is_dir(proj_dir.as_ref()))
+                ? proj_dir.clone()
+                : vfs_root_boundary.clone();
+            m_hasCompletedInitialVfsClamp = true;
+            if (m_session.isConnected()) {
+                const keel::u64 cur_rev = m_session.cwdRevision();
+                if (m_lastClampedCwdRev != cur_rev || m_lastClampedBoundary != vfs_root_boundary) {
+                    m_lastClampedCwdRev = cur_rev;
+                    m_lastClampedBoundary = vfs_root_boundary.clone();
+                    keel::discard(m_session.setCwd(clamped_cwd.as_ref()));
+                }
+            } else if (keel::fs_is_dir(clamped_cwd.as_ref())) {
+                m_session.setInitialCwd(clamped_cwd.as_ref());
+            }
+        }
+    } else {
+        m_lastClampedBoundary.clear();
     }
     const bool supports_separate_windows = m_caps.companion_windows;
     applyPendingTheme(ui, window);
@@ -2767,7 +2919,11 @@ void IdeApp::render(
                 },
                 .on_save_script = [this, &ui]() {
                     m_editor.saveActiveDocumentAsync(ui, m_session.cwd(), [this, &ui]() {
-                        m_session.notifyLocalVfsMutated();
+                        const ScriptDocument* saved_doc = m_editor.activeDocument();
+                        m_session.notifyLocalVfsMutated(
+                            false,
+                            saved_doc != nullptr ? saved_doc->file_path.as_ref() : keel::StringRef{}
+                        );
                         guikit::SyncVirtualFilesystem(ui);
                         m_filesystem.refresh();
                         m_filesystemModal.refresh();
@@ -2776,7 +2932,11 @@ void IdeApp::render(
                 },
                 .on_save_script_as = [this, &ui]() {
                     m_editor.saveActiveDocumentAsAsync(ui, m_session.cwd(), [this, &ui]() {
-                        m_session.notifyLocalVfsMutated();
+                        const ScriptDocument* saved_doc = m_editor.activeDocument();
+                        m_session.notifyLocalVfsMutated(
+                            false,
+                            saved_doc != nullptr ? saved_doc->file_path.as_ref() : keel::StringRef{}
+                        );
                         guikit::SyncVirtualFilesystem(ui);
                         m_filesystem.refresh();
                         m_filesystemModal.refresh();
@@ -2823,7 +2983,12 @@ void IdeApp::render(
                     m_editor.dispatchDebugAction(m_session, action);
                 },
                 .on_open_virtual_folder_picker = [this](keel::StringRef cur_dir) {
-                    m_folderPicker.Open(cur_dir, {.title = "Choose Working Directory"});
+                    const keel::String bound = effectiveVirtualFsRootBoundary();
+                    m_folderPicker.Open(cur_dir, {
+                        .title = "Choose Working Directory",
+                        .rootBoundary = bound.as_ref(),
+                        .showHiddenFiles = m_filesystem.showHiddenFiles()
+                    });
                 },
                 .on_cwd_changed = [this](keel::StringRef) {
                     syncObservedCwdChanges();
@@ -2930,6 +3095,7 @@ void IdeApp::render(
                         m_filesystemModal.refresh();
                         m_companion.broadcastFsMutated(m_session.cwd());
                     };
+                    const bool prev_dock_hidden = m_filesystem.showHiddenFiles();
                     m_filesystem.render(
                         ui,
                         m_session,
@@ -2947,6 +3113,12 @@ void IdeApp::render(
                         {},
                         m_caps.virtual_file_transfer
                     );
+                    if (m_filesystem.showHiddenFiles() != prev_dock_hidden) {
+                        m_lastSyncedShowHiddenFiles = m_filesystem.showHiddenFiles();
+                        m_filesystemModal.tree().setShowHiddenFiles(m_lastSyncedShowHiddenFiles);
+                        m_toolbar.workingDirBar().setShowHiddenFiles(m_lastSyncedShowHiddenFiles);
+                        ui.SetVirtualFsShowHiddenFiles(m_lastSyncedShowHiddenFiles);
+                    }
                 }
             }
 
@@ -3169,8 +3341,9 @@ void IdeApp::render(
                         m_pendingTabActionDockId = doc.dock_id.clone();
                         ui.RequestRepaint(2);
                         if (p_doc) {
-                            m_editor.renderDocument(ui, doc, m_session, window, [this, &ui]() {
-                                m_session.notifyLocalVfsMutated();
+                            ScriptDocument* doc_ptr = &doc;
+                            m_editor.renderDocument(ui, doc, m_session, window, [this, &ui, doc_ptr]() {
+                                m_session.notifyLocalVfsMutated(false, doc_ptr->file_path.as_ref());
                                 guikit::SyncVirtualFilesystem(ui);
                                 m_filesystem.refresh();
                                 m_filesystemModal.refresh();
@@ -3180,8 +3353,9 @@ void IdeApp::render(
                         pending_close_doc = i;
                     }
                 } else if (p_doc) {
-                    m_editor.renderDocument(ui, doc, m_session, window, [this, &ui]() {
-                        m_session.notifyLocalVfsMutated();
+                    ScriptDocument* doc_ptr = &doc;
+                    m_editor.renderDocument(ui, doc, m_session, window, [this, &ui, doc_ptr]() {
+                        m_session.notifyLocalVfsMutated(false, doc_ptr->file_path.as_ref());
                         guikit::SyncVirtualFilesystem(ui);
                         m_filesystem.refresh();
                         m_filesystemModal.refresh();
@@ -3304,7 +3478,11 @@ void IdeApp::render(
             !ui.GetOpenPopupId().IsValid();
         if (allow_global_shortcuts) {
             auto on_saved_cb = [this, &ui]() {
-                m_session.notifyLocalVfsMutated();
+                const ScriptDocument* saved_doc = m_editor.activeDocument();
+                m_session.notifyLocalVfsMutated(
+                    false,
+                    saved_doc != nullptr ? saved_doc->file_path.as_ref() : keel::StringRef{}
+                );
                 guikit::SyncVirtualFilesystem(ui);
                 m_filesystem.refresh();
                 m_filesystemModal.refresh();
@@ -3405,6 +3583,43 @@ void IdeApp::render(
                 m_filesystem.refresh();
                 m_filesystemModal.refresh();
                 ui.RequestRepaint(2);
+            },
+            [this, &ui](keel::StringRef pkg_dir) {
+                if (m_layout.HasExpandedPanel() && !m_layout.IsPanelExpanded("filesystem")) {
+                    keel::discard(m_layout.RestoreExpanded());
+                }
+                if (!m_showFilesystem) {
+                    m_showFilesystem = true;
+                    reopenBuiltinPanel("filesystem");
+                } else {
+                    keel::discard(m_layout.SetPanelCollapsed("filesystem", false));
+                    keel::discard(m_layout.SetActivePanel("filesystem"));
+                }
+                m_toolbar.workingDirBar().selectDirectory(
+                    ui,
+                    m_session,
+                    pkg_dir,
+                    [this](keel::StringRef) {
+                        syncObservedCwdChanges();
+                        m_filesystem.refresh();
+                        m_filesystemModal.refresh();
+                    }
+                );
+                ui.RequestRepaint(2);
+            },
+            [this, &ui](keel::StringRef safe_dir) {
+                m_fsWatcher.set_watched_dir(safe_dir);
+                m_fsWatcher.clear_dirty();
+                m_toolbar.workingDirBar().selectDirectory(
+                    ui,
+                    m_session,
+                    safe_dir,
+                    [this](keel::StringRef) {
+                        syncObservedCwdChanges();
+                        m_filesystem.refresh();
+                        m_filesystemModal.refresh();
+                    }
+                );
             }
         );
 
@@ -3431,6 +3646,7 @@ void IdeApp::render(
         auto fs_restart_fn = [this]() {
             keel::discard(startEngine());
         };
+        const bool prev_modal_hidden = m_filesystemModal.tree().showHiddenFiles();
         m_filesystemModal.render(
             ui,
             m_session,
@@ -3449,7 +3665,12 @@ void IdeApp::render(
                 }
             },
             [this](keel::StringRef cur_dir) {
-                m_folderPicker.Open(cur_dir, {.title = "Choose Working Directory"});
+                const keel::String bound = effectiveVirtualFsRootBoundary();
+                m_folderPicker.Open(cur_dir, {
+                    .title = "Choose Working Directory",
+                    .rootBoundary = bound.as_ref(),
+                    .showHiddenFiles = m_filesystemModal.tree().showHiddenFiles()
+                });
             },
             [this](keel::StringRef) {
                 syncObservedCwdChanges();
@@ -3466,6 +3687,12 @@ void IdeApp::render(
             m_caps.host_folder_navigation,
             m_caps.virtual_file_transfer
         );
+        if (m_filesystemModal.tree().showHiddenFiles() != prev_modal_hidden) {
+            m_lastSyncedShowHiddenFiles = m_filesystemModal.tree().showHiddenFiles();
+            m_filesystem.setShowHiddenFiles(m_lastSyncedShowHiddenFiles);
+            m_toolbar.workingDirBar().setShowHiddenFiles(m_lastSyncedShowHiddenFiles);
+            ui.SetVirtualFsShowHiddenFiles(m_lastSyncedShowHiddenFiles);
+        }
 
         auto term_restart_fn = [this]() {
             keel::discard(startEngine());
@@ -3495,7 +3722,12 @@ void IdeApp::render(
                 }
             },
             [this](keel::StringRef cur_dir) {
-                m_folderPicker.Open(cur_dir, {.title = "Choose Working Directory"});
+                const keel::String bound = effectiveVirtualFsRootBoundary();
+                m_folderPicker.Open(cur_dir, {
+                    .title = "Choose Working Directory",
+                    .rootBoundary = bound.as_ref(),
+                    .showHiddenFiles = m_filesystemModal.tree().showHiddenFiles()
+                });
             },
             [this](keel::StringRef) {
                 syncObservedCwdChanges();

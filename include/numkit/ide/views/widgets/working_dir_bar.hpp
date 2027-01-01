@@ -48,6 +48,9 @@ public:
     }
 
     [[nodiscard]] keel::StringRef currentPath() const noexcept { return m_bar.CurrentPath(); }
+    [[nodiscard]] keel::StringRef rootBoundary() const noexcept { return m_bar.RootBoundary(); }
+    void setRootBoundary(keel::StringRef root_boundary) { m_bar.SetRootBoundary(root_boundary); }
+    void setShowHiddenFiles(bool show) noexcept { m_showHiddenFiles = show; }
 
     [[nodiscard]] bool canGoBack() const noexcept { return m_bar.CanGoBack(); }
     [[nodiscard]] bool canGoForward() const noexcept { return m_bar.CanGoForward(); }
@@ -78,6 +81,7 @@ private:
     );
 
     guikit::PathAddressBar m_bar{};
+    bool m_showHiddenFiles = false;
     keel::u64 m_syncedCwdRev = 0u;
     keel::String m_lastSessionCwd{};
 };

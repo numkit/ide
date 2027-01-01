@@ -84,8 +84,15 @@ public:
     [[nodiscard]] InspectorModal& workspaceModal() noexcept { return m_inspectorModal; }
     [[nodiscard]] FiguresModal& figuresModal() noexcept { return m_figuresModal; }
     [[nodiscard]] TerminalModal& terminalModal() noexcept { return m_terminalModal; }
+    [[nodiscard]] PackageManagerModal& packageManagerModal() noexcept { return m_packageManagerModal; }
+    [[nodiscard]] ExamplesGalleryModal& examplesGalleryModal() noexcept { return m_examplesGalleryModal; }
     [[nodiscard]] guikit::FolderPickerModal& folderPicker() noexcept { return m_folderPicker; }
     [[nodiscard]] guikit::DockLayout& dockLayout() noexcept { return m_layout; }
+
+    /// Overrides the sandboxed root boundary used in Web / Virtual FS mode (`!host_folder_navigation`).
+    /// Pass empty string `{}` to restore the default `$HOME` (`/home/user`) boundary.
+    void setVirtualFsRootBoundary(keel::StringRef root_boundary);
+    [[nodiscard]] keel::String effectiveVirtualFsRootBoundary() const;
 
     [[nodiscard]] bool isDockEdgeOpen(guikit::DockSide side) const noexcept;
     void toggleDockEdge(guikit::DockSide side);
@@ -409,6 +416,12 @@ private:
     keel::u64 m_lastHandledRaiseSerial = 0u;
 
     keel::String m_sessionFilePath{};
+    keel::String m_explicitVfsRootBoundary{};
+    bool m_hasExplicitVfsRootBoundary = false;
+    bool m_hasCompletedInitialVfsClamp = false;
+    bool m_lastSyncedShowHiddenFiles = false;
+    keel::u64 m_lastClampedCwdRev = 0u;
+    keel::String m_lastClampedBoundary{};
     keel::i32 m_lastWindowWidth = 1440;
     keel::i32 m_lastWindowHeight = 860;
     bool m_lastWindowMaximized = false;

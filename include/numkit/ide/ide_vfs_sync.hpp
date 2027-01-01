@@ -273,7 +273,10 @@ public:
         for (keel::usize i = 0u; i < batch.ops.size(); ++i) {
             const WireVfsOp& op = batch.ops[i];
             const keel::String vpath = normalizeVirtualPath(op.path.as_ref());
-            if (vpath.empty() || vpath == "/") {
+            if (vpath.empty() || vpath == "/" || isConfigSubtreePath(vpath.as_ref())) {
+                continue;
+            }
+            if (m_sandboxRoot.as_ref() == "/" && isExcludedSystemPath(vpath.as_ref())) {
                 continue;
             }
             const keel::String local_path = virtualToLocal(vpath.as_ref());
@@ -345,6 +348,12 @@ public:
                 break;
             }
             case VfsOpKind::Remove: {
+                if (m_sandboxRoot.as_ref() == "/") {
+                    const keel::String home_vp = resolveRealHomeVirtualPath();
+                    if (vpath.as_ref() == home_vp.as_ref() || isStrictChildPath(vpath.as_ref(), home_vp.as_ref())) {
+                        break;
+                    }
+                }
                 if (keel::fs_exists(local_path.as_ref())) {
                     keel::discard(keel::fs_remove_all(local_path.as_ref()));
                     summary.any_changed = true;
@@ -384,13 +393,39 @@ private:
         return candidate.starts_with(parent) && candidate[parent.size()] == '/';
     }
 
+    [[nodiscard]] static bool isConfigSubtreePath(keel::StringRef vpath) noexcept {
+        return vpath == "/.config" ||
+               vpath.starts_with("/.config/") ||
+               vpath.ends_with("/.config") ||
+               vpath.contains("/.config/");
+    }
+
+    [[nodiscard]] static bool isPackagesSubtreePath(keel::StringRef vpath) noexcept {
+        return vpath == "/.numkit" ||
+               vpath.starts_with("/.numkit/") ||
+               vpath.ends_with("/.numkit") ||
+               vpath.contains("/.numkit/");
+    }
+
+    [[nodiscard]] static keel::String resolveRealHomeVirtualPath() {
+        if (auto hd = keel::fs_home_dir(); hd.is_ok() && !hd.value().empty()) {
+            keel::String norm = normalizeVirtualPath(hd.value().as_ref());
+            if (!norm.empty() && norm.as_ref() != "/") {
+                return norm;
+            }
+        }
+        return keel::String::from("/home/user");
+    }
+
     [[nodiscard]] static bool isExcludedSystemPath(keel::StringRef vpath) noexcept {
         if (vpath == "/dev" || vpath.starts_with("/dev/") ||
             vpath == "/proc" || vpath.starts_with("/proc/") ||
             vpath == "/tmp" || vpath.starts_with("/tmp/") ||
-            vpath == "/home" || vpath.starts_with("/home/") ||
+            vpath == "/home/web_user" || vpath.starts_with("/home/web_user/") ||
             vpath == "/.builtin_examples" || vpath.starts_with("/.builtin_examples/") ||
-            vpath == "/.builtin_workspace" || vpath.starts_with("/.builtin_workspace/")) {
+            vpath == "/.builtin_starter" || vpath.starts_with("/.builtin_starter/") ||
+            vpath == "/.builtin_workspace" || vpath.starts_with("/.builtin_workspace/") ||
+            isConfigSubtreePath(vpath)) {
             return true;
         }
         return false;
@@ -503,6 +538,8 @@ private:
     }
 
     void ensureParentDirsTracked(keel::StringRef vpath) {
+        const bool is_real_root = (m_sandboxRoot.as_ref() == "/");
+        const keel::String home_vp = is_real_root ? resolveRealHomeVirtualPath() : keel::String{};
         keel::usize pos = 1u;
         while (pos < vpath.size()) {
             const keel::usize slash = vpath.find('/', pos);
@@ -510,7 +547,8 @@ private:
                 break;
             }
             const keel::StringRef dir_vp = vpath.substr(0u, slash);
-            if (!dir_vp.empty() && findEntry(m_known.as_ref(), dir_vp) == keel::kInvalidIndex) {
+            const bool skip_parent = is_real_root && !home_vp.empty() && isStrictChildPath(dir_vp, home_vp.as_ref());
+            if (!dir_vp.empty() && !skip_parent && findEntry(m_known.as_ref(), dir_vp) == keel::kInvalidIndex) {
                 upsertEntry(EntryMeta{
                     .vpath = keel::String::from(dir_vp),
                     .is_dir = true,
@@ -561,7 +599,12 @@ private:
         }
     }
 
-    void scanDirRecursive(keel::StringRef local_dir, keel::StringRef virtual_dir, keel::Array<EntryMeta>& out) const {
+    void scanDirRecursive(
+        keel::StringRef local_dir,
+        keel::StringRef virtual_dir,
+        keel::Array<EntryMeta>& out,
+        bool include_packages
+    ) const {
         if (!keel::fs_is_dir(local_dir)) {
             return;
         }
@@ -591,6 +634,12 @@ private:
                 child_vp.append(child_names[i].as_ref());
             }
 
+            if (isConfigSubtreePath(child_vp.as_ref())) {
+                continue;
+            }
+            if (!include_packages && isPackagesSubtreePath(child_vp.as_ref())) {
+                continue;
+            }
             if (is_real_root && isExcludedSystemPath(child_vp.as_ref())) {
                 continue;
             }
@@ -612,7 +661,7 @@ private:
                     .small_hash = 0u,
                     .has_small_hash = false
                 });
-                scanDirRecursive(child_local.as_ref(), child_vp.as_ref(), out);
+                scanDirRecursive(child_local.as_ref(), child_vp.as_ref(), out, include_packages);
             } else {
                 auto st = keel::fs_stat(child_local.as_ref());
                 if (!st.is_ok() || !st.value().is_file) {
@@ -635,10 +684,6 @@ private:
         }
     }
 
-    [[nodiscard]] static bool isPackagesSubtreePath(keel::StringRef vpath) noexcept {
-        return vpath == "/packages" || isStrictChildPath("/packages", vpath);
-    }
-
     [[nodiscard]] static EntryMeta cloneEntryMeta(const EntryMeta& src) {
         return EntryMeta{
             .vpath = src.vpath.clone(),
@@ -654,51 +699,35 @@ private:
         out.clear();
         const keel::String root_local = m_sandboxRoot.clone();
         if (root_local.as_ref() == "/") {
-            // Sync user workspace on every pass; scan `/packages` only when requested by package events.
-            static constexpr keel::StringRef kFastRoots[] = {"/workspace", "/examples"};
+            // Sync `$HOME` (`/home/user`) and `/examples` on every pass; scan `~/.numkit` only on package events.
+            const keel::String home_vp = resolveRealHomeVirtualPath();
+            const keel::StringRef roots[2] = {home_vp.as_ref(), keel::StringRef("/examples")};
             for (keel::usize r = 0u; r < 2u; ++r) {
-                if (keel::fs_is_dir(kFastRoots[r])) {
+                if (!roots[r].empty() && roots[r] != "/" && keel::fs_is_dir(roots[r])) {
                     keel::i64 mt = 0;
-                    if (auto st = keel::fs_stat(kFastRoots[r]); st.is_ok()) {
+                    if (auto st = keel::fs_stat(roots[r]); st.is_ok()) {
                         mt = st.value().mtime_ns;
                     }
                     out.push_back(EntryMeta{
-                        .vpath = keel::String::from(kFastRoots[r]),
+                        .vpath = keel::String::from(roots[r]),
                         .is_dir = true,
                         .size = 0u,
                         .mtime_ns = mt,
                         .small_hash = 0u,
                         .has_small_hash = false
                     });
-                    scanDirRecursive(kFastRoots[r], kFastRoots[r], out);
-                }
-            }
-            if (include_packages) {
-                static constexpr keel::StringRef kPkgRoot = "/packages";
-                if (keel::fs_is_dir(kPkgRoot)) {
-                    keel::i64 mt = 0;
-                    if (auto st = keel::fs_stat(kPkgRoot); st.is_ok()) {
-                        mt = st.value().mtime_ns;
-                    }
-                    out.push_back(EntryMeta{
-                        .vpath = keel::String::from(kPkgRoot),
-                        .is_dir = true,
-                        .size = 0u,
-                        .mtime_ns = mt,
-                        .small_hash = 0u,
-                        .has_small_hash = false
-                    });
-                    scanDirRecursive(kPkgRoot, kPkgRoot, out);
-                }
-            } else {
-                for (keel::usize i = 0u; i < m_known.size(); ++i) {
-                    if (isPackagesSubtreePath(m_known[i].vpath.as_ref())) {
-                        out.push_back(cloneEntryMeta(m_known[i]));
-                    }
+                    scanDirRecursive(roots[r], roots[r], out, include_packages);
                 }
             }
         } else {
-            scanDirRecursive(root_local.as_ref(), "/", out);
+            scanDirRecursive(root_local.as_ref(), "/", out, include_packages);
+        }
+        if (!include_packages) {
+            for (keel::usize i = 0u; i < m_known.size(); ++i) {
+                if (isPackagesSubtreePath(m_known[i].vpath.as_ref())) {
+                    out.push_back(cloneEntryMeta(m_known[i]));
+                }
+            }
         }
         keel::sort(out.begin(), out.end(), [](const EntryMeta& a, const EntryMeta& b) {
             return a.vpath < b.vpath;

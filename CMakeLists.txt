@@ -3,11 +3,18 @@ project(numkit_ide VERSION 0.1.0 LANGUAGES CXX C)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+option(NUMKIT_WASM_LTO "Enable whole-program LTO and Binaryen wasm-opt for WebAssembly" OFF)
 if(EMSCRIPTEN)
     set(CMAKE_POSITION_INDEPENDENT_CODE OFF)
     if(PROJECT_IS_TOP_LEVEL)
-        add_compile_options(-fno-exceptions -msimd128 $<$<CONFIG:Release>:-Oz> $<$<CONFIG:Release>:-flto>)
-        add_link_options(-fno-exceptions -msimd128 $<$<CONFIG:Release>:-Oz> $<$<CONFIG:Release>:-flto>)
+        add_compile_options(-fno-exceptions -msimd128 $<$<CONFIG:Release>:-Oz>)
+        add_link_options(-fno-exceptions -msimd128)
+        if(NUMKIT_WASM_LTO)
+            add_compile_options($<$<CONFIG:Release>:-flto>)
+            add_link_options($<$<CONFIG:Release>:-Oz> $<$<CONFIG:Release>:-flto>)
+        else()
+            add_link_options($<$<CONFIG:Release>:-O1>)
+        endif()
     endif()
 else()
     set(CMAKE_POSITION_INDEPENDENT_CODE ON)
@@ -304,9 +311,12 @@ if(NUMKIT_IDE_BUILD_APP)
             SUFFIX ".html"
         )
         target_compile_options(numkit_ide PRIVATE -fno-exceptions "$<$<CONFIG:Release>:-O2>")
+        set(_NUMKIT_IDE_WASM_LINK_OPT "$<$<CONFIG:Release>:-O1>")
+        if(NUMKIT_WASM_LTO)
+            set(_NUMKIT_IDE_WASM_LINK_OPT "$<$<CONFIG:Release>:-O2>" "$<$<CONFIG:Release>:-flto>")
+        endif()
         target_link_options(numkit_ide PRIVATE
-            "$<$<CONFIG:Release>:-O2>"
-            "$<$<CONFIG:Release>:-flto>"
+            ${_NUMKIT_IDE_WASM_LINK_OPT}
             "$<$<CONFIG:Release>:-Wl,--strip-all>"
             "-sASSERTIONS=0"
             # Emscripten 7.0.1 LTO can materialize fputc.o inside libc.a after archive scan.

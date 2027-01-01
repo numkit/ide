@@ -43,6 +43,12 @@ public:
     }
 
     void refresh() noexcept { m_explorer.Refresh(); }
+    void setRootBoundary(keel::StringRef root_boundary) {
+        m_rootBoundary = root_boundary.empty()
+            ? keel::String{}
+            : guikit::NormalizePathOrExpandTilde(root_boundary);
+    }
+    [[nodiscard]] keel::StringRef rootBoundary() const noexcept { return m_rootBoundary.as_ref(); }
 
     void revealFile(keel::StringRef full_path, keel::StringRef await_root_dir = {}) {
         m_explorer.RevealFile(full_path, await_root_dir);
@@ -101,6 +107,7 @@ private:
     keel::Arc<bool> m_alive{keel::make_arc<bool>(true)};
     bool m_pendingFsMutated = false;
     keel::String m_pendingImportedReveal{};
+    keel::String m_rootBoundary{};
 };
 
 } // namespace numkit::ide

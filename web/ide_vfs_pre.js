@@ -122,14 +122,23 @@
         try { FS.rmdir(dirPath); } catch (e) {}
     }
 
-    function seedStarterWorkspaceFiles() {
-        var builtinRoot = '/.builtin_workspace';
+    var starterSeededDone = false;
+
+    function seedStarterProjectFiles() {
+        if (starterSeededDone || typeof FS === 'undefined') {
+            return;
+        }
+        starterSeededDone = true;
+
+        ensureDir('/home/user/projects');
+        ensureDir('/home/user/.config/numkit');
+        ensureDir('/home/user/.numkit/modules');
+
+        var builtinRoot = '/.builtin_starter';
         var builtinFiles = [];
         snapshotEmbeddedDir(builtinRoot, builtinFiles);
         if (builtinFiles.length > 0) {
-            ensureDir('/workspace');
-            ensureDir('/home/web_user/.config/numkit');
-            var markerPath = '/home/web_user/.config/numkit/seeded_workspace.json';
+            var markerPath = '/home/user/.config/numkit/seeded_projects.json';
             var seeded = {};
             try {
                 var raw = FS.readFile(markerPath, { encoding: 'utf8' });
@@ -144,7 +153,7 @@
             for (var i = 0; i < builtinFiles.length; ++i) {
                 var item = builtinFiles[i];
                 var rel = item.path.substring(builtinRoot.length);
-                var dst = '/workspace' + rel;
+                var dst = '/home/user/projects' + rel;
                 if (seeded[dst]) continue;
                 var exists = false;
                 try { FS.stat(dst); exists = true; } catch (e) {}
@@ -173,31 +182,41 @@
     if (typeof Module !== 'undefined') {
         Module['preRun'] = Module['preRun'] || [];
         Module['preRun'].push(function() {
-            if (typeof IDBFS === 'undefined' || typeof FS === 'undefined') {
+            if (typeof ENV !== 'undefined') {
+                ENV['HOME'] = '/home/user';
+            }
+            if (typeof FS === 'undefined') {
                 return;
             }
 
-            reportPhase('Restoring local workspace...', 88);
+            ensureDir('/home/user');
 
-            ensureDir('/workspace');
-            ensureDir('/packages');
-            ensureDir('/home/web_user');
+            if (typeof IDBFS === 'undefined') {
+                seedStarterProjectFiles();
+                return;
+            }
 
-            try { FS.mount(IDBFS, {}, '/workspace'); } catch (e) {}
-            try { FS.mount(IDBFS, {}, '/packages'); } catch (e) {}
-            try { FS.mount(IDBFS, {}, '/home/web_user'); } catch (e) {}
+            reportPhase('Restoring local home directory...', 88);
+
+            try { FS.mount(IDBFS, {}, '/home/user'); } catch (e) {}
 
             if (typeof addRunDependency === 'function') {
                 addRunDependency('numkit_idbfs_init');
             }
             try {
                 FS.syncfs(true, function(/*err*/) {
+                    try {
+                        seedStarterProjectFiles();
+                    } catch (e) {}
                     reportPhase('Initializing WebGL2...', 96);
                     if (typeof removeRunDependency === 'function') {
                         removeRunDependency('numkit_idbfs_init');
                     }
                 });
             } catch (e) {
+                try {
+                    seedStarterProjectFiles();
+                } catch (e2) {}
                 reportPhase('Initializing WebGL2...', 96);
                 if (typeof removeRunDependency === 'function') {
                     removeRunDependency('numkit_idbfs_init');
@@ -208,9 +227,7 @@
         var prevOnRuntimeInit = Module['onRuntimeInitialized'];
         Module['onRuntimeInitialized'] = function() {
             try {
-                if (typeof FS !== 'undefined') {
-                    seedStarterWorkspaceFiles();
-                }
+                seedStarterProjectFiles();
             } catch (e) {}
             if (typeof prevOnRuntimeInit === 'function') {
                 return prevOnRuntimeInit.apply(this, arguments);

@@ -390,10 +390,18 @@ keel::Result<void> EngineSession::start(keel::StringRef numkit_exe_path, WakeFn 
                 m_console.AppendInfo("Engine restarted and connected (Web Worker).");
             }
             if (m_cwd.empty()) {
-                if (keel::fs_is_dir("/workspace")) {
-                    m_cwd = keel::String::from("/workspace");
-                    ++m_cwdRev;
-                } else if (keel::fs_is_dir("/examples")) {
+                if (auto hd = keel::fs_home_dir(); hd.is_ok() && !hd.value().empty()) {
+                    const keel::String home_norm = keel::path_normalize(hd.value().as_ref());
+                    const keel::String proj_dir = keel::path_normalize(keel::path_join(home_norm.as_ref(), "projects").as_ref());
+                    if (keel::fs_is_dir(proj_dir.as_ref())) {
+                        m_cwd = proj_dir.clone();
+                        ++m_cwdRev;
+                    } else if (home_norm.as_ref() != "/" && keel::fs_is_dir(home_norm.as_ref())) {
+                        m_cwd = home_norm.clone();
+                        ++m_cwdRev;
+                    }
+                }
+                if (m_cwd.empty() && keel::fs_is_dir("/examples")) {
                     m_cwd = keel::String::from("/examples");
                     ++m_cwdRev;
                 }
@@ -890,8 +898,26 @@ void EngineSession::handleDisconnect(keel::StringRef reason) {
     failAllPendingRequests(m_lastError.as_ref());
 }
 
+bool EngineSession::isPackageTreePath(keel::StringRef path) noexcept {
+    keel::usize i = 0u;
+    while (i < path.size()) {
+        while (i < path.size() && (path[i] == '/' || path[i] == '\\')) {
+            ++i;
+        }
+        const keel::usize start = i;
+        while (i < path.size() && path[i] != '/' && path[i] != '\\') {
+            ++i;
+        }
+        if (i > start && keel::ascii_equals_ignore_case(path.substr(start, i - start), ".numkit")) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void EngineSession::setIsolatedWorkerVfs(bool enabled, keel::StringRef sandbox_root) {
     m_isolatedWorkerVfs = enabled;
+    m_pendingPackageVfsSync = false;
     if (!sandbox_root.empty()) {
         m_vfsTracker.setSandboxRoot(sandbox_root);
     }
@@ -902,25 +928,39 @@ void EngineSession::setIsolatedWorkerVfs(bool enabled, keel::StringRef sandbox_r
 }
 
 void EngineSession::syncLocalVfsToWorker(bool include_packages) {
+    const bool effective_include_pkgs = include_packages ||
+        m_pendingPackageVfsSync ||
+        isPackageTreePath(m_cwd.as_ref());
     if (!m_isolatedWorkerVfs || !m_connected || !m_channel.is_open()) {
+        if (include_packages) {
+            m_pendingPackageVfsSync = true;
+        }
         return;
     }
+    m_pendingPackageVfsSync = false;
     keel::Array<keel::ipc::Frame> frames;
-    if (!m_vfsTracker.captureDeltaFrames(IdeMsgType::VfsSyncReq, 0u, frames, include_packages)) {
+    if (!m_vfsTracker.captureDeltaFrames(IdeMsgType::VfsSyncReq, 0u, frames, effective_include_pkgs)) {
         return;
     }
     for (keel::usize i = 0u; i < frames.size(); ++i) {
         if (!m_channel.send(frames[i]).is_ok()) {
+            m_pendingPackageVfsSync = effective_include_pkgs;
             handleDisconnect("Lost IPC connection sending VfsSyncReq");
             return;
         }
     }
 }
 
-void EngineSession::notifyLocalVfsMutated(bool include_packages) {
+void EngineSession::notifyLocalVfsMutated(bool include_packages, keel::StringRef mutated_path_hint) {
+    const bool touches_pkg = include_packages ||
+        isPackageTreePath(mutated_path_hint) ||
+        isPackageTreePath(m_cwd.as_ref());
+    if (touches_pkg) {
+        m_pendingPackageVfsSync = true;
+    }
     ++m_vfsRev;
     ++m_dataFileWatchGen;
-    syncLocalVfsToWorker(include_packages);
+    syncLocalVfsToWorker(touches_pkg);
 }
 
 void EngineSession::appendTranscriptLine(keel::StringRef line) {
@@ -996,7 +1036,7 @@ keel::u32 EngineSession::eval(
     if (!m_connected) {
         return 0u;
     }
-    syncLocalVfsToWorker();
+    syncLocalVfsToWorker(isPackageTreePath(script_file) || isPackageTreePath(script_dir));
     if (!m_connected) {
         return 0u;
     }
@@ -1049,7 +1089,7 @@ keel::u32 EngineSession::evalSection(
     if (!m_connected) {
         return 0u;
     }
-    syncLocalVfsToWorker();
+    syncLocalVfsToWorker(isPackageTreePath(script_file) || isPackageTreePath(script_dir));
     if (!m_connected) {
         return 0u;
     }
@@ -1258,7 +1298,7 @@ keel::u32 EngineSession::requestCwd() {
 
 keel::u32 EngineSession::setCwd(keel::StringRef path) {
     if (!m_connected) return 0u;
-    syncLocalVfsToWorker();
+    syncLocalVfsToWorker(isPackageTreePath(path));
     if (!m_connected) return 0u;
     const keel::u32 id = nextReqId();
     auto frame = encode_set_cwd_req(id, path);
@@ -1562,7 +1602,7 @@ keel::u32 EngineSession::addSearchPath(keel::StringRef dir, bool include_subfold
     if (!m_connected) {
         return 0u;
     }
-    syncLocalVfsToWorker();
+    syncLocalVfsToWorker(isPackageTreePath(norm.as_ref()));
     if (!m_connected) {
         return 0u;
     }
@@ -1613,7 +1653,7 @@ keel::u32 EngineSession::removeSearchPath(keel::StringRef dir, bool include_subf
     if (!m_connected) {
         return 0u;
     }
-    syncLocalVfsToWorker();
+    syncLocalVfsToWorker(isPackageTreePath(norm.as_ref()));
     if (!m_connected) {
         return 0u;
     }
@@ -1648,7 +1688,7 @@ keel::u32 EngineSession::checkSyntax(keel::StringRef code, SyntaxCallback on_don
 
 keel::u32 EngineSession::resolveDefinition(const ResolveDefinitionRequest& req, DefinitionCallback on_done) {
     if (!m_connected) return 0u;
-    syncLocalVfsToWorker();
+    syncLocalVfsToWorker(isPackageTreePath(req.script_file.as_ref()) || isPackageTreePath(req.script_dir.as_ref()));
     if (!m_connected) return 0u;
     const keel::u32 id = nextReqId();
     auto frame = encode_resolve_definition_req(id, req);
@@ -1690,7 +1730,7 @@ bool EngineSession::syncBreakpoints(keel::ArrayRef<WireBreakpoint> breakpoints, 
 
 keel::u32 EngineSession::debugStart(const DebugStartRequest& req) {
     if (!m_connected || m_busy) return 0u;
-    syncLocalVfsToWorker();
+    syncLocalVfsToWorker(isPackageTreePath(req.script_file.as_ref()) || isPackageTreePath(req.script_dir.as_ref()));
     if (!m_connected) return 0u;
     const keel::u32 id = nextReqId();
     auto frame = encode_debug_start_req(id, req);

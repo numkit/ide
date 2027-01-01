@@ -10720,6 +10720,7 @@ int main() {
         if (tmp_res.is_ok()) {
             const keel::String tmp_dir = keel::path_normalize(tmp_res.value().as_ref());
             IdeApp web_app;
+            web_app.setVirtualFsRootBoundary(tmp_dir.as_ref());
             web_app.session().setInitialCwd(tmp_dir.as_ref());
             guikit::TestDriver w_drv({1440.0f, 860.0f});
 
@@ -11530,7 +11531,7 @@ int main() {
 
         {
             EngineInspectSource eng_src(l_app.session());
-            guikit::inspector::InspectorView gk_eng_view{};
+            guikit::inspector::DataInspector gk_eng_view{};
             gk_eng_view.OpenTarget("GkMat");
 
             guikit::TestDriver gk_drv({960.0f, 640.0f});
@@ -11567,11 +11568,298 @@ int main() {
         keel::discard(keel::fs_remove_all(tmp_dir.as_ref()));
     }
 
+    // 58. Web VFS `/home/user` Architecture: Root Boundary Confinement, Hidden `.config`/`.numkit`, & Lazy VFS Sync
+    {
+        auto outer_res = keel::fs_create_temp_dir("nk_web_home_root_");
+        CHECK(outer_res.is_ok());
+        if (outer_res.is_ok()) {
+            const keel::String outer_dir = keel::path_normalize(outer_res.value().as_ref());
+            const keel::String home_user = keel::path_normalize(keel::path_join(outer_dir.as_ref(), "home", "user").as_ref());
+            const keel::String projects_dir = keel::path_normalize(keel::path_join(home_user.as_ref(), "projects").as_ref());
+            const keel::String cfg_dir = keel::path_normalize(keel::path_join(home_user.as_ref(), ".config", "numkit").as_ref());
+            const keel::String mods_root = keel::path_normalize(keel::path_join(home_user.as_ref(), ".numkit", "modules").as_ref());
+            const keel::String pkg_mod_dir = keel::path_normalize(keel::path_join(mods_root.as_ref(), "demo_pkg").as_ref());
+            const keel::String welcome_m = keel::path_normalize(keel::path_join(projects_dir.as_ref(), "welcome.m").as_ref());
+            const keel::String sess_json = keel::path_normalize(keel::path_join(cfg_dir.as_ref(), "ide_session.json").as_ref());
+            const keel::String pkg_file = keel::path_normalize(keel::path_join(pkg_mod_dir.as_ref(), "manifest.json").as_ref());
+            const keel::String pkg_script = keel::path_normalize(keel::path_join(pkg_mod_dir.as_ref(), "demo_pkg_fn.m").as_ref());
+
+            CHECK(keel::fs_create_dirs(projects_dir.as_ref()).is_ok());
+            CHECK(keel::fs_create_dirs(cfg_dir.as_ref()).is_ok());
+            CHECK(keel::fs_create_dirs(pkg_mod_dir.as_ref()).is_ok());
+            CHECK(keel::fs_write_text(welcome_m.as_ref(), "x = 1;\n").is_ok());
+            CHECK(keel::fs_write_text(sess_json.as_ref(), "{}\n").is_ok());
+            CHECK(keel::fs_write_text(
+                pkg_file.as_ref(),
+                "{\"name\":\"demo_pkg\",\"version\":\"1.2.0\",\"description\":\"Demo installed toolbox\"}\n"
+            ).is_ok());
+            CHECK(keel::fs_write_text(pkg_script.as_ref(), "function y = demo_pkg_fn(x)\ny = x + 1;\nend\n").is_ok());
+
+            // 58a. VfsSyncTracker excludes `.config` always and scans `.numkit` lazily only when `include_packages == true`
+            auto wk_res = keel::fs_create_temp_dir("nk_web_home_worker_");
+            CHECK(wk_res.is_ok());
+            if (wk_res.is_ok()) {
+                const keel::String wk_dir = keel::path_normalize(wk_res.value().as_ref());
+                VfsSyncTracker ui_tracker;
+                VfsSyncTracker wk_tracker;
+                ui_tracker.setSandboxRoot(home_user.as_ref());
+                wk_tracker.setSandboxRoot(wk_dir.as_ref());
+
+                // Fast pass (`include_packages == false`): syncs `projects/welcome.m`, skips `.config` and `.numkit`
+                keel::Array<keel::ipc::Frame> fast_frames;
+                CHECK(ui_tracker.captureDeltaFrames(IdeMsgType::VfsSyncReq, 1u, fast_frames, /*include_packages=*/false));
+                for (keel::usize fi = 0u; fi < fast_frames.size(); ++fi) {
+                    keel::discard(wk_tracker.applySyncFrame(fast_frames[fi].bytes()));
+                }
+                CHECK(keel::fs_is_file(keel::path_join(wk_dir.as_ref(), "projects", "welcome.m").as_ref()));
+                CHECK(!keel::fs_exists(keel::path_join(wk_dir.as_ref(), ".config").as_ref()));
+                CHECK(!keel::fs_exists(keel::path_join(wk_dir.as_ref(), ".numkit").as_ref()));
+
+                // Package pass (`include_packages == true`): syncs `.numkit/modules/demo_pkg/manifest.json`, still excludes `.config`
+                keel::Array<keel::ipc::Frame> pkg_frames;
+                CHECK(ui_tracker.captureDeltaFrames(IdeMsgType::VfsSyncReq, 2u, pkg_frames, /*include_packages=*/true));
+                for (keel::usize fi = 0u; fi < pkg_frames.size(); ++fi) {
+                    keel::discard(wk_tracker.applySyncFrame(pkg_frames[fi].bytes()));
+                }
+                CHECK(keel::fs_is_file(keel::path_join(wk_dir.as_ref(), ".numkit/modules", "demo_pkg", "manifest.json").as_ref()));
+                CHECK(!keel::fs_exists(keel::path_join(wk_dir.as_ref(), ".config").as_ref()));
+
+                // Subsequent fast pass (`include_packages == false`): preserves `.numkit` without emitting spurious removals
+                keel::Array<keel::ipc::Frame> followup_fast;
+                CHECK(!ui_tracker.captureDeltaFrames(IdeMsgType::VfsSyncReq, 3u, followup_fast, /*include_packages=*/false));
+                CHECK(followup_fast.empty());
+                CHECK(keel::fs_is_file(keel::path_join(wk_dir.as_ref(), ".numkit/modules", "demo_pkg", "manifest.json").as_ref()));
+
+                keel::discard(keel::fs_remove_all(wk_dir.as_ref()));
+            }
+
+            // 58b. IdeApp Web VFS mode confines navigation to `home_user`, clamps out-of-boundary cwd to `home_user/projects`,
+            //      and hides `.config` & `.numkit` by default when navigating up to `home_user`
+            {
+                IdeApp web_home_app;
+                web_home_app.setVirtualFsRootBoundary(home_user.as_ref());
+                // Intentionally set initial cwd outside boundary (`outer_dir`): must clamp to `home_user/projects`!
+                web_home_app.session().setInitialCwd(outer_dir.as_ref());
+
+                guikit::TestDriver h_drv({1440.0f, 860.0f});
+                guikit::WindowHostService web_host{};
+                web_host.supportsFileDialogs = []() { return false; };
+                web_host.supportsVirtualFileTransfer = []() { return true; };
+                web_host.supportsMultiWindow = []() { return false; };
+                web_host.supportsWindowClose = []() { return false; };
+                h_drv.GetContext().SetWindowHostService(keel::move(web_host));
+
+                h_drv.Mount([&](guikit::Context& ui) {
+                    web_home_app.render(ui, nullptr);
+                }, 3u);
+
+                CHECK(keel::ascii_equals_ignore_case(web_home_app.session().cwd(), projects_dir.as_ref()));
+                CHECK(keel::ascii_equals_ignore_case(web_home_app.filesystemPanel().displayedPath(), projects_dir.as_ref()));
+                CHECK(h_drv.Exists(".."));
+                CHECK(h_drv.Exists("welcome.m"));
+
+                // Navigate up to `home_user`: ".." disappears at rootBoundary, and `.config` / `.numkit` are hidden by default
+                web_home_app.toolbar().workingDirBar().selectDirectory(
+                    h_drv.GetContext(),
+                    web_home_app.session(),
+                    home_user.as_ref(),
+                    [&](keel::StringRef) {}
+                );
+                h_drv.Settle(3u);
+                CHECK(keel::ascii_equals_ignore_case(web_home_app.session().cwd(), home_user.as_ref()));
+                CHECK(!h_drv.Exists(".."));
+                CHECK(h_drv.Exists("projects"));
+                CHECK(!h_drv.Exists(".config"));
+                CHECK(!h_drv.Exists(".numkit"));
+
+                // Attempting to escape above `home_user` to `outer_dir` is blocked
+                guikit::ClearToasts(h_drv.GetContext());
+                web_home_app.toolbar().workingDirBar().selectDirectory(
+                    h_drv.GetContext(),
+                    web_home_app.session(),
+                    outer_dir.as_ref(),
+                    [&](keel::StringRef) {}
+                );
+                h_drv.Settle(2u);
+                CHECK(h_drv.Exists("Cannot Open Folder"));
+                CHECK(keel::ascii_equals_ignore_case(web_home_app.session().cwd(), home_user.as_ref()));
+
+                // Subsequent upward escape (e.g. `cd ..` from `/home/user` -> `/home`) clamps at `home_user`, NOT `projects`
+                web_home_app.session().setInitialCwd(outer_dir.as_ref());
+                h_drv.Settle(2u);
+                CHECK(keel::ascii_equals_ignore_case(web_home_app.session().cwd(), home_user.as_ref()));
+
+                // Toggling `showHiddenFiles` on docked `FilesystemPanel` syncs to `FilesystemModal`, `Context`, and `captureSessionState`
+                web_home_app.filesystemPanel().setShowHiddenFiles(true);
+                web_home_app.filesystemPanel().refresh();
+                h_drv.Settle(2u);
+                CHECK(web_home_app.filesystemModal().tree().showHiddenFiles());
+                CHECK(h_drv.GetContext().GetVirtualFsShowHiddenFiles());
+                CHECK(keel::ascii_equals_ignore_case(h_drv.GetContext().GetVirtualFsRootBoundary(), home_user.as_ref()));
+                CHECK(h_drv.Exists(".config"));
+                CHECK(h_drv.Exists(".numkit"));
+                const IdeSessionState captured_hidden = web_home_app.captureSessionState(nullptr);
+                CHECK(captured_hidden.filesystem_settings.show_hidden_files);
+
+                // Full legacy `/workspace/...` session migration (`working_directory`, `open_files`, `active_file`, `search_paths`, `breakpoints`)
+                IdeSessionState legacy_ws{};
+                legacy_ws.filesystem_settings.show_hidden_files = false;
+                legacy_ws.working_directory = keel::String::from("/workspace");
+                legacy_ws.search_paths.push_back(keel::String::from("/workspace"));
+                legacy_ws.recent_working_dirs.push_back(keel::String::from("/workspace"));
+                IdeSavedOpenFile leg_of{};
+                leg_of.path = keel::String::from("/workspace/welcome.m");
+                leg_of.dock_id = keel::String::from("doc_1");
+                leg_of.breakpoints.push_back(1u);
+                legacy_ws.open_files.push_back(keel::move(leg_of));
+                legacy_ws.active_file = keel::String::from("/workspace/welcome.m");
+                IdeSavedBreakpointFile leg_bp{};
+                leg_bp.path = keel::String::from("/workspace/welcome.m");
+                leg_bp.lines.push_back(1u);
+                legacy_ws.breakpoints.push_back(keel::move(leg_bp));
+
+                IdeApp migrated_app;
+                migrated_app.setVirtualFsRootBoundary(home_user.as_ref());
+                migrated_app.applySessionState(legacy_ws);
+                CHECK(!migrated_app.filesystemPanel().showHiddenFiles());
+                CHECK(!migrated_app.filesystemModal().tree().showHiddenFiles());
+                CHECK(keel::ascii_equals_ignore_case(migrated_app.session().cwd(), projects_dir.as_ref()));
+                CHECK(migrated_app.session().configuredSearchPaths().size() == 1u &&
+                      keel::ascii_equals_ignore_case(migrated_app.session().configuredSearchPaths()[0u].as_ref(), projects_dir.as_ref()));
+                CHECK(migrated_app.editorPanel().activeDocument() != nullptr &&
+                      keel::fs_same_file(migrated_app.editorPanel().activeDocument()->file_path.as_ref(), welcome_m.as_ref()));
+            }
+
+            // 58c. PackageManagerModal `modules_dir` wire round-trip + 1-click `Browse` into `.numkit/modules/demo_pkg`
+            //      (even with `showHiddenFiles == false`) + WorkingDirBar Back button returning to `projects`
+            {
+                PackagesCatalogResponse cat_wire{};
+                cat_wire.ok = true;
+                cat_wire.host_platform = keel::String::from("wasm");
+                cat_wire.modules_dir = mods_root.clone();
+                WirePackageItem wp{};
+                wp.name = keel::String::from("demo_pkg");
+                wp.version = keel::String::from("1.2.0");
+                wp.installed_version = keel::String::from("1.2.0");
+                wp.is_installed = true;
+                cat_wire.packages.push_back(keel::move(wp));
+                auto enc_cat = encode_packages_catalog_resp(42u, cat_wire);
+                CHECK(enc_cat.is_ok());
+                if (enc_cat.is_ok()) {
+                    auto dec_cat = decode_packages_catalog_resp(enc_cat.value().bytes());
+                    CHECK(dec_cat.is_ok());
+                    if (dec_cat.is_ok()) {
+                        CHECK(dec_cat.value().modules_dir == mods_root);
+                        CHECK(dec_cat.value().packages.size() == 1u);
+                    }
+                }
+
+                const auto prev_mods_env = keel::env_get("NUMKIT_MODULES_PATH");
+                keel::discard(keel::env_set("NUMKIT_MODULES_PATH", mods_root.as_ref()));
+
+                IdeApp pkg_nav_app;
+                pkg_nav_app.setVirtualFsRootBoundary(home_user.as_ref());
+                pkg_nav_app.session().setInitialCwd(projects_dir.as_ref());
+
+                guikit::TestDriver p_drv({1440.0f, 860.0f});
+                p_drv.Mount([&](guikit::Context& ui) {
+                    pkg_nav_app.render(ui, nullptr);
+                }, 2u);
+
+                CHECK(!pkg_nav_app.filesystemPanel().showHiddenFiles());
+                CHECK(pkg_nav_app.startEngine(numkit_exe.as_ref()));
+                CHECK(pumpUntil(p_drv, pkg_nav_app, [&]() {
+                    return pkg_nav_app.session().isConnected() &&
+                           keel::fs_same_file(pkg_nav_app.session().cwd(), projects_dir.as_ref());
+                }, 8000ULL));
+
+                pkg_nav_app.packageManagerModal().open(pkg_nav_app.session());
+                CHECK(pumpUntil(p_drv, pkg_nav_app, [&]() {
+                    return pkg_nav_app.packageManagerModal().isOpen() &&
+                           !pkg_nav_app.packageManagerModal().resolvedModulesDir().empty() &&
+                           p_drv.Exists("Installed");
+                }, 8000ULL));
+                CHECK(p_drv.Click("Installed"));
+                CHECK(pumpUntil(p_drv, pkg_nav_app, [&]() {
+                    return p_drv.Exists("demo_pkg") &&
+                           p_drv.Exists("Browse");
+                }, 8000ULL));
+                CHECK(keel::fs_same_file(pkg_nav_app.packageManagerModal().resolvedModulesDir().as_ref(), mods_root.as_ref()));
+                CHECK(keel::fs_same_file(
+                    pkg_nav_app.packageManagerModal().resolvedPackageDir("demo_pkg").as_ref(),
+                    pkg_mod_dir.as_ref()
+                ));
+                CHECK(EngineSession::isPackageTreePath("/home/user/.numkit/modules/demo_pkg/demo_pkg_fn.m"));
+                CHECK(EngineSession::isPackageTreePath(pkg_mod_dir.as_ref()));
+                CHECK(!EngineSession::isPackageTreePath("/home/user/projects/my.numkit.m"));
+
+                // Maximize a non-filesystem dock pane before clicking `Browse`: `Browse` must restore expanded layout
+                // so the docked `Filesystem` panel is immediately visible!
+                CHECK(pkg_nav_app.dockLayout().ExpandPanel("terminal"));
+                CHECK(pkg_nav_app.dockLayout().HasExpandedPanel());
+
+                // Click `Browse` on `demo_pkg` -> closes modal, restores expanded dock, switches Filesystem directly
+                // into `.numkit/modules/demo_pkg` while keeping `showHiddenFiles() == false`, and enables `[← Back]`!
+                CHECK(p_drv.Click("Browse"));
+                CHECK(pumpUntil(p_drv, pkg_nav_app, [&]() {
+                    return !pkg_nav_app.packageManagerModal().isOpen() &&
+                           !pkg_nav_app.dockLayout().HasExpandedPanel() &&
+                           keel::fs_same_file(pkg_nav_app.session().cwd(), pkg_mod_dir.as_ref()) &&
+                           p_drv.Exists("demo_pkg_fn.m") &&
+                           p_drv.Exists("manifest.json");
+                }, 8000ULL));
+                CHECK(!pkg_nav_app.filesystemPanel().showHiddenFiles());
+                CHECK(pkg_nav_app.toolbar().workingDirBar().canGoBack());
+
+                // Click Back button in WorkingDirBar -> returns cleanly to `projects_dir`!
+                const guikit::Rect back_r = p_drv.GetBounds(pkg_nav_app.toolbar().workingDirBar().backButtonId());
+                CHECK(back_r.w > 1.0f);
+                p_drv.Click(back_r.Center());
+                CHECK(pumpUntil(p_drv, pkg_nav_app, [&]() {
+                    return keel::fs_same_file(pkg_nav_app.session().cwd(), projects_dir.as_ref()) &&
+                           p_drv.Exists("welcome.m");
+                }, 8000ULL));
+
+                // Click Forward button -> returns into `.numkit/modules/demo_pkg`, then reopen Package Manager
+                // and click `Remove` while `cwd` & `FsWatcher` are actively inside `demo_pkg`:
+                // `cwd` + `FsWatcher` evacuate cleanly to `projects_dir` and `demo_pkg` is removed on disk!
+                const guikit::Rect fwd_r = p_drv.GetBounds(pkg_nav_app.toolbar().workingDirBar().forwardButtonId());
+                CHECK(fwd_r.w > 1.0f);
+                p_drv.Click(fwd_r.Center());
+                CHECK(pumpUntil(p_drv, pkg_nav_app, [&]() {
+                    return keel::fs_same_file(pkg_nav_app.session().cwd(), pkg_mod_dir.as_ref());
+                }, 8000ULL));
+
+                pkg_nav_app.packageManagerModal().open(pkg_nav_app.session());
+                CHECK(pumpUntil(p_drv, pkg_nav_app, [&]() {
+                    return pkg_nav_app.packageManagerModal().isOpen() &&
+                           p_drv.Exists("demo_pkg") &&
+                           p_drv.Exists("Remove");
+                }, 8000ULL));
+                CHECK(p_drv.Click("Remove"));
+                CHECK(pumpUntil(p_drv, pkg_nav_app, [&]() {
+                    return !keel::fs_exists(pkg_mod_dir.as_ref()) &&
+                           keel::fs_same_file(pkg_nav_app.session().cwd(), projects_dir.as_ref());
+                }, 8000ULL));
+                pkg_nav_app.packageManagerModal().close();
+
+                pkg_nav_app.session().stop();
+                if (prev_mods_env.has_value()) {
+                    keel::discard(keel::env_set("NUMKIT_MODULES_PATH", prev_mods_env->as_ref()));
+                } else {
+                    keel::discard(keel::env_unset("NUMKIT_MODULES_PATH"));
+                }
+            }
+
+            keel::discard(keel::fs_remove_all(outer_dir.as_ref()));
+        }
+    }
+
     CHECK(keel::validate_heap());
     CHECK(keel::memory_stats().violation_count == 0u);
 
     if (g_failures == 0) {
-        keel::println("[PASS] test_ide: all 57 end-to-end IDE integration scenarios passed.");
+        keel::println("[PASS] test_ide: all 58 end-to-end IDE integration scenarios passed.");
         return 0;
     }
     keel::eprintln("[FAIL] test_ide: {} assertion(s) failed.", g_failures);

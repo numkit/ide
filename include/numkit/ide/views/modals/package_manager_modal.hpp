@@ -16,6 +16,8 @@ namespace numkit::ide {
 class PackageManagerModal {
 public:
     using CatalogChangedCallback = keel::Function<void()>;
+    using BrowseDirectoryCallback = keel::Function<void(keel::StringRef dir_path)>;
+    using EvacuateDirectoryCallback = keel::Function<void(keel::StringRef safe_dir_path)>;
 
     PackageManagerModal() = default;
     ~PackageManagerModal() noexcept {
@@ -42,11 +44,15 @@ public:
         EngineSession& session,
         guikit::MainWindow* window,
         const IdeHostCapabilities& host_caps,
-        CatalogChangedCallback on_changed = {}
+        CatalogChangedCallback on_changed = {},
+        BrowseDirectoryCallback on_browse_dir = {},
+        EvacuateDirectoryCallback on_evacuate_dir = {}
     );
 
     [[nodiscard]] bool isOpen() const noexcept { return m_open; }
     [[nodiscard]] bool isFullscreen() const noexcept { return m_fullscreen; }
+    [[nodiscard]] keel::String resolvedModulesDir() const;
+    [[nodiscard]] keel::String resolvedPackageDir(keel::StringRef package_name) const;
 
 private:
     enum class FilterTab : keel::u8 {
@@ -73,6 +79,7 @@ private:
     keel::String m_busyTarget{};
     keel::String m_searchQuery{};
     keel::String m_hostPlatform{};
+    keel::String m_modulesDir{};
     keel::String m_statusMsg{};
     keel::String m_errorMsg{};
     keel::Array<WirePackageItem> m_packages{};

@@ -15,6 +15,7 @@
 #include <guikit/surfaces/box.hpp>
 #include <guikit/surfaces/card.hpp>
 #include <keel/format.h>
+#include <keel/fs.h>
 #include <numkit/ide/views/modals/modal_surface_host.hpp>
 
 namespace numkit::ide {
@@ -88,6 +89,7 @@ void PackageManagerModal::refresh(EngineSession& session) {
                 return;
             }
             self->m_hostPlatform = keel::move(resp.host_platform);
+            self->m_modulesDir = keel::move(resp.modules_dir);
             self->m_packages = keel::move(resp.packages);
         }
     );
@@ -95,6 +97,24 @@ void PackageManagerModal::refresh(EngineSession& session) {
         m_loadingCatalog = false;
         m_errorMsg = keel::String::from("Unable to request package catalog.");
     }
+}
+
+keel::String PackageManagerModal::resolvedModulesDir() const {
+    if (!m_modulesDir.empty()) {
+        return keel::path_normalize(m_modulesDir.as_ref());
+    }
+    if (auto hd = keel::fs_home_dir(); hd.is_ok() && !hd.value().empty()) {
+        return keel::path_normalize(keel::path_join(hd.value().as_ref(), ".numkit", "modules").as_ref());
+    }
+    return keel::String::from("/home/user/.numkit/modules");
+}
+
+keel::String PackageManagerModal::resolvedPackageDir(keel::StringRef package_name) const {
+    keel::String base = resolvedModulesDir();
+    if (package_name.empty()) {
+        return base;
+    }
+    return keel::path_normalize(keel::path_join(base.as_ref(), package_name).as_ref());
 }
 
 void PackageManagerModal::dispatchPackageOp(
@@ -181,12 +201,15 @@ void PackageManagerModal::render(
     EngineSession& session,
     guikit::MainWindow* window,
     const IdeHostCapabilities& host_caps,
-    CatalogChangedCallback on_changed
+    CatalogChangedCallback on_changed,
+    BrowseDirectoryCallback on_browse_dir,
+    EvacuateDirectoryCallback on_evacuate_dir
 ) {
     const ModalSurfaceFrame frame = prepareModalSurfaceFrame(
         ui, m_open, m_fullscreen, m_opBusy
     );
     const bool was_open = m_open;
+    keel::String pending_browse_dir{};
 
     if (auto modal = guikit::Modal(ui, m_open, frame.modal_opts)) {
         const guikit::ThemePalette& pal = ui.GetTheme().palette;
@@ -251,6 +274,21 @@ void PackageManagerModal::render(
 
                     guikit::Spacer(ui);
 
+                    if (on_browse_dir) {
+                        const keel::String mods_dir = resolvedModulesDir();
+                        if (guikit::Button(ui, {
+                            .icon = guikit::Icon::Folder(),
+                            .square = true,
+                            .tooltip = ui.Format("Open packages folder in Filesystem ({})", mods_dir),
+                            .disabled = m_opBusy || mods_dir.empty(),
+                            .size = guikit::UiSize::Sm,
+                            .style = guikit::ButtonStyle::Soft
+                        })) {
+                            keel::discard(keel::fs_create_dirs(mods_dir.as_ref()));
+                            pending_browse_dir = mods_dir.clone();
+                        }
+                    }
+
                     if (host_caps.native_file_dialogs || host_caps.virtual_file_transfer) {
                         if (guikit::Button(ui, {
                             .text = "Install from .nkpkg...",
@@ -283,6 +321,15 @@ void PackageManagerModal::render(
                                     }
                                 }
                             } else if (host_caps.virtual_file_transfer) {
+                                keel::String staging_dir;
+                                if (auto hd = keel::fs_home_dir(); hd.is_ok() && !hd.value().empty()) {
+                                    staging_dir = keel::path_normalize(
+                                        keel::path_join(hd.value().as_ref(), ".numkit", ".staging").as_ref()
+                                    );
+                                } else {
+                                    staging_dir = keel::String::from("/home/user/.numkit/.staging");
+                                }
+                                keel::discard(keel::fs_create_dirs(staging_dir.as_ref()));
                                 keel::Arc<bool> alive = m_alive;
                                 PackageManagerModal* self = this;
                                 EngineSession* sess_ptr = &session;
@@ -290,7 +337,7 @@ void PackageManagerModal::render(
                                 CatalogChangedCallback changed_cb = keel::move(on_changed);
                                 guikit::ImportVirtualFilesAsync(
                                     ui,
-                                    "/packages/.staging",
+                                    staging_dir.as_ref(),
                                     keel::ArrayRef<guikit::FileDialogFilter>(filters, 2u),
                                     false,
                                     [alive, self, sess_ptr, ui_ptr, changed_cb = keel::move(changed_cb)](guikit::FileDialogResult res) mutable {
@@ -479,6 +526,19 @@ void PackageManagerModal::render(
                             }
 
                             if (has_disk_install) {
+                                const keel::String pkg_dir = resolvedPackageDir(pkg.name.as_ref());
+                                if (on_browse_dir) {
+                                    if (guikit::Button(ui, {
+                                        .text = "Browse",
+                                        .icon = guikit::Icon::Folder(),
+                                        .tooltip = ui.Format("Open package folder in Filesystem ({})", pkg_dir),
+                                        .disabled = m_opBusy || !keel::fs_is_dir(pkg_dir.as_ref()),
+                                        .size = guikit::UiSize::Sm,
+                                        .style = guikit::ButtonStyle::Soft
+                                    })) {
+                                        pending_browse_dir = pkg_dir.clone();
+                                    }
+                                }
                                 if (guikit::Button(ui, {
                                     .text = "Remove",
                                     .icon = guikit::Icon::Trash(),
@@ -487,6 +547,43 @@ void PackageManagerModal::render(
                                     .style = guikit::ButtonStyle::Soft,
                                     .variant = guikit::UiVariant::Danger
                                 })) {
+                                    if (!session.cwd().empty() && !pkg_dir.empty() &&
+                                        guikit::IsPathWithinBoundary(session.cwd(), pkg_dir.as_ref())) {
+                                        keel::String base_home = !ui.GetVirtualFsRootBoundary().empty()
+                                            ? keel::path_normalize(ui.GetVirtualFsRootBoundary())
+                                            : (keel::fs_home_dir().is_ok()
+                                                ? keel::path_normalize(keel::fs_home_dir().value().as_ref())
+                                                : keel::String{});
+                                        keel::String safe_dir{};
+                                        if (!base_home.empty()) {
+                                            const keel::String proj = keel::path_normalize(
+                                                keel::path_join(base_home.as_ref(), "projects").as_ref()
+                                            );
+                                            if (keel::fs_is_dir(proj.as_ref()) &&
+                                                !guikit::IsPathWithinBoundary(proj.as_ref(), pkg_dir.as_ref())) {
+                                                safe_dir = proj.clone();
+                                            }
+                                        }
+                                        if (safe_dir.empty()) {
+                                            const keel::String mods = resolvedModulesDir();
+                                            if (!mods.empty() && keel::fs_is_dir(mods.as_ref()) &&
+                                                !guikit::IsPathWithinBoundary(mods.as_ref(), pkg_dir.as_ref())) {
+                                                safe_dir = mods.clone();
+                                            }
+                                        }
+                                        if (safe_dir.empty() && !base_home.empty() &&
+                                            keel::fs_is_dir(base_home.as_ref()) &&
+                                            !guikit::IsPathWithinBoundary(base_home.as_ref(), pkg_dir.as_ref())) {
+                                            safe_dir = base_home.clone();
+                                        }
+                                        if (!safe_dir.empty()) {
+                                            if (on_evacuate_dir) {
+                                                on_evacuate_dir(safe_dir.as_ref());
+                                            } else {
+                                                keel::discard(session.setCwd(safe_dir.as_ref()));
+                                            }
+                                        }
+                                    }
                                     dispatchPackageOp(ui, session, WirePackageOp::Remove, pkg.name.as_ref(), false, keel::move(on_changed));
                                 }
                             }
@@ -509,7 +606,13 @@ void PackageManagerModal::render(
     }
 
     finalizeModalSurfaceFrame(ui, frame);
-    if (was_open && !m_open) {
+    if (!pending_browse_dir.empty()) {
+        close();
+        if (on_browse_dir) {
+            on_browse_dir(pending_browse_dir.as_ref());
+        }
+        ui.RequestRepaint(2);
+    } else if (was_open && !m_open) {
         close();
     }
 }

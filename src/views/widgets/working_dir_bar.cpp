@@ -45,6 +45,8 @@ void WorkingDirBar::render(
     opts.browseTooltip = "Choose working directory...";
     opts.virtualBrowseTooltip = "Choose working directory (virtual filesystem)...";
     opts.dialogTitle = "Choose Working Directory";
+    opts.rootBoundary = m_bar.RootBoundary();
+    opts.showHiddenFiles = m_showHiddenFiles;
 
     m_bar.Render(
         ui,

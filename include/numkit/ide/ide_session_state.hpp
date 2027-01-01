@@ -16,7 +16,7 @@ struct IdeFilesystemSettings {
     bool show_date_modified = true;
     bool show_type = true;
     bool show_size = true;
-    bool show_hidden_files = true;
+    bool show_hidden_files = false;
     FilesystemSortKey sort_key = FilesystemSortKey::Name;
     bool sort_ascending = true;
     FilesystemGroupMode group_mode = FilesystemGroupMode::None;

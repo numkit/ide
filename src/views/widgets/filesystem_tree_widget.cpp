@@ -482,6 +482,7 @@ void FilesystemTreeWidget::render(
     }
     opts.onExtendItemOpenMenu = onExtendItemFn;
     opts.onExtendBackgroundTopMenu = onExtendBgFn;
+    opts.rootBoundary = m_rootBoundary.as_ref();
 
     m_explorer.Render(ui, session.cwd(), opts);
 

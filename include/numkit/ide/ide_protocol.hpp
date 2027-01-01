@@ -5191,6 +5191,7 @@ struct PackagesCatalogResponse {
     keel::String error_msg{};
     keel::Array<WirePackageItem> packages{};
     keel::Array<WireExampleItem> examples{};
+    keel::String modules_dir{};
 };
 
 struct PackageOpRequest {
@@ -5265,6 +5266,7 @@ struct PackageOpResponse {
         w.write_u64(e.archive_bytes);
         w.write_bool(e.is_installed);
     }
+    w.write_str(resp.modules_dir.as_ref());
     return w.finish_frame(keel::to_underlying(IdeMsgType::PackagesCatalogResp), req_id);
 }
 
@@ -5328,6 +5330,10 @@ struct PackageOpResponse {
         KEEL_TRY_ASSIGN(e.archive_bytes, r.read_u64());
         KEEL_TRY_ASSIGN(e.is_installed, r.read_bool());
         resp.examples.push_back(keel::move(e));
+    }
+    if (!r.eof()) {
+        KEEL_TRY_ASSIGN(const keel::StringRef md, r.read_str());
+        resp.modules_dir = keel::String::from(md, alloc);
     }
     return resp;
 }
