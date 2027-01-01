@@ -1330,7 +1330,6 @@ void InspectorView::render(
             }
 
             guikit::inspector::DataInspectorOptions gk_opts{};
-            gk_opts.showTitleBar = false;
             gk_opts.showFullscreenButton = !opts.show_title_bar && opts.show_fullscreen_button;
             gk_opts.showCloseButton = !opts.show_title_bar && opts.show_close_button;
             gk_opts.isFullscreen = opts.is_fullscreen;
