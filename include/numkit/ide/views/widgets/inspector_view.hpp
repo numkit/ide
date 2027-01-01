@@ -4,8 +4,8 @@
 #include <guikit/core/navigation_history.hpp>
 #include <guikit/core/sizing.hpp>
 #include <guikit/fields/address_bar.hpp>
+#include <guikit/inspector/data_inspector.hpp>
 #include <guikit/inspector/inspect_source.hpp>
-#include <guikit/inspector/views/inspector_view.hpp>
 #include <guikit/style/state_color.hpp>
 #include <keel/array.h>
 #include <keel/core.h>
@@ -134,8 +134,8 @@ public:
     /// Inspector rather than the text code editor on double-click / `IdeApp::openFile`.
     [[nodiscard]] static bool isBinaryLocalInspectableFile(keel::StringRef path_or_ext) noexcept;
 
-    [[nodiscard]] guikit::inspector::InspectorView& localFileInspector() noexcept { return m_localFileInspector; }
-    [[nodiscard]] const guikit::inspector::InspectorView& localFileInspector() const noexcept { return m_localFileInspector; }
+    [[nodiscard]] guikit::inspector::DataInspector& localFileInspector() noexcept { return m_localFileInspector; }
+    [[nodiscard]] const guikit::inspector::DataInspector& localFileInspector() const noexcept { return m_localFileInspector; }
     [[nodiscard]] guikit::inspector::FileInspectSource& localFileSource() noexcept { return m_localFileSource; }
 
     /// Clears the active document if its root matches Workspace variable `var_name`.
@@ -293,7 +293,7 @@ private:
     keel::u32 m_listColsMask = kDefaultInspectorListColMask;
     keel::u32 m_savedListStatsMask = 0u;
     guikit::inspector::FileInspectSource m_localFileSource{true};
-    guikit::inspector::InspectorView m_localFileInspector{};
+    guikit::inspector::DataInspector m_localFileInspector{};
     keel::u64 m_localFileSyncedWatchGen = 0u;
 };
 

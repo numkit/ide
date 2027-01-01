@@ -7,6 +7,7 @@
 #include <guikit/display/tag.hpp>
 #include <guikit/display/text.hpp>
 #include <guikit/fields/address_bar.hpp>
+#include <guikit/inspector/signal_inspector.hpp>
 #include <guikit/layout/column.hpp>
 #include <guikit/layout/row.hpp>
 #include <guikit/layout/spacer.hpp>
@@ -480,11 +481,15 @@ void InspectorView::openDataFile(keel::StringRef file_path, keel::ArrayRef<Inspe
 }
 
 bool InspectorView::canInspectLocalFile(keel::StringRef path_or_ext) noexcept {
-    return guikit::inspector::FileInspectSource::CanInspectFile(path_or_ext);
+    return guikit::inspector::FileInspectSource::IsRichInspectableFile(path_or_ext);
 }
 
 bool InspectorView::isBinaryLocalInspectableFile(keel::StringRef path_or_ext) noexcept {
-    if (!guikit::inspector::FileInspectSource::CanInspectFile(path_or_ext)) {
+    if (!guikit::inspector::FileInspectSource::IsRichInspectableFile(path_or_ext)) {
+        return false;
+    }
+    const keel::FileTypeInfo info = guikit::inspector::FileInspectSource::ClassifyFile(path_or_ext);
+    if (info.is_text_like()) {
         return false;
     }
     keel::StringRef ext = keel::path_extension(path_or_ext);
@@ -492,7 +497,16 @@ bool InspectorView::isBinaryLocalInspectableFile(keel::StringRef path_or_ext) no
         ext = path_or_ext;
     }
     if (keel::ascii_equals_ignore_case(ext, ".csv") ||
-        keel::ascii_equals_ignore_case(ext, ".tsv")) {
+        keel::ascii_equals_ignore_case(ext, ".tsv") ||
+        keel::ascii_equals_ignore_case(ext, ".json") ||
+        keel::ascii_equals_ignore_case(ext, ".jsonc") ||
+        keel::ascii_equals_ignore_case(ext, ".geojson") ||
+        keel::ascii_equals_ignore_case(ext, ".xml") ||
+        keel::ascii_equals_ignore_case(ext, ".svg") ||
+        keel::ascii_equals_ignore_case(ext, ".bpmn") ||
+        keel::ascii_equals_ignore_case(ext, ".md") ||
+        keel::ascii_equals_ignore_case(ext, ".markdown") ||
+        keel::ascii_equals_ignore_case(ext, ".mdx")) {
         return false;
     }
     return true;
@@ -1004,8 +1018,8 @@ void InspectorView::triggerImportNodeToWorkspace(
 }
 
 void InspectorView::syncSignalSettingsToLocalFileInspector() noexcept {
-    auto& gk_sig = m_localFileInspector.SignalView();
-    using GkMode = guikit::inspector::SignalViewSubMode;
+    auto& gk_sig = m_localFileInspector.Signal();
+    using GkMode = guikit::inspector::SignalSubMode;
     switch (m_signalSettings.display_mode) {
         case SignalInspectorMode::Split:
             gk_sig.SetSubMode(GkMode::Split);
@@ -1029,8 +1043,12 @@ void InspectorView::syncSignalSettingsToLocalFileInspector() noexcept {
 }
 
 void InspectorView::syncSignalSettingsFromLocalFileInspector() noexcept {
-    const auto& gk_sig = m_localFileInspector.SignalView();
-    using GkMode = guikit::inspector::SignalViewSubMode;
+    const auto* gk_sig_ptr = m_localFileInspector.SignalIfAllocated();
+    if (!gk_sig_ptr) {
+        return;
+    }
+    const auto& gk_sig = *gk_sig_ptr;
+    using GkMode = guikit::inspector::SignalSubMode;
     switch (gk_sig.SubMode()) {
         case GkMode::Split:
             m_signalSettings.display_mode = SignalInspectorMode::Split;
@@ -1311,7 +1329,7 @@ void InspectorView::render(
                 host_act.primary = true;
             }
 
-            guikit::inspector::InspectorViewOptions gk_opts{};
+            guikit::inspector::DataInspectorOptions gk_opts{};
             gk_opts.showTitleBar = false;
             gk_opts.showFullscreenButton = !opts.show_title_bar && opts.show_fullscreen_button;
             gk_opts.showCloseButton = !opts.show_title_bar && opts.show_close_button;

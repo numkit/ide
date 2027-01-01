@@ -287,7 +287,7 @@ void convertVarTileToGuikit(
     switch (ir.node_kind) {
         case numkit::ide::InspectNodeKind::MatrixOrScalar: {
             snap.kind = guikit::inspector::InspectNodeKind::Tensor;
-            snap.canViewAsTensor = true;
+            snap.viewMask |= InspectViewMask::Tensor;
             snap.tensor.dtype = toGuikitDType(ir.self_meta.dtype, ir.self_meta.kind);
             snap.tensor.isComplex = (ir.self_meta.dtype == WireDType::Complex64);
             snap.tensor.readOnly = ir.read_only || root.isDataFile();
@@ -299,8 +299,10 @@ void convertVarTileToGuikit(
         }
         case numkit::ide::InspectNodeKind::Table: {
             snap.kind = guikit::inspector::InspectNodeKind::Table;
-            snap.canViewAsTensor = true;
-            snap.canViewAsContainer = !ir.children.empty();
+            snap.viewMask |= InspectViewMask::Tensor;
+            if (!ir.children.empty()) {
+                snap.viewMask |= InspectViewMask::Container;
+            }
             snap.tensor.dtype = InspectDType::Table;
             snap.tensor.readOnly = ir.read_only || root.isDataFile();
             snap.tensor.isTable = true;
@@ -321,8 +323,10 @@ void convertVarTileToGuikit(
         }
         case numkit::ide::InspectNodeKind::Signal: {
             snap.kind = guikit::inspector::InspectNodeKind::Signal;
-            snap.canViewAsSignal = true;
-            snap.canViewAsContainer = !ir.children.empty();
+            snap.viewMask |= InspectViewMask::Signal;
+            if (!ir.children.empty()) {
+                snap.viewMask |= InspectViewMask::Container;
+            }
             snap.signal.sampleRate = ir.signal_meta.sample_rate_hz > 0.0
                 ? ir.signal_meta.sample_rate_hz
                 : 48000.0;
@@ -349,7 +353,7 @@ void convertVarTileToGuikit(
         case numkit::ide::InspectNodeKind::CellArray:
         default: {
             snap.kind = guikit::inspector::InspectNodeKind::Container;
-            snap.canViewAsContainer = true;
+            snap.viewMask |= InspectViewMask::Container;
             break;
         }
     }
